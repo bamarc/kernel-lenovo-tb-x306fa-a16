@@ -71,8 +71,7 @@ static int sdcardfs_statfs(struct dentry *dentry, struct kstatfs *buf)
 {
 	int err;
 	struct path lower_path;
-	u32 min_blocks;
-	struct sdcardfs_sb_info *sbi = SDCARDFS_SB(dentry->d_sb);
+	//struct sdcardfs_sb_info *sbi = SDCARDFS_SB(dentry->d_sb);
 
 	sdcardfs_get_lower_path(dentry, &lower_path);
 	err = vfs_statfs(&lower_path, buf);
