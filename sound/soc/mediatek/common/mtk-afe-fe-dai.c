@@ -1,17 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * mtk-afe-fe-dais.c  --  Mediatek afe fe dai operator
  *
  * Copyright (c) 2016 MediaTek Inc.
  * Author: Garlic Tseng <garlic.tseng@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/io.h>
@@ -19,8 +11,8 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <sound/soc.h>
+#include "mtk-afe-platform-driver.h"
 #include <sound/pcm_params.h>
-
 #include "mtk-afe-fe-dai.h"
 #include "mtk-base-afe.h"
 
@@ -38,22 +30,25 @@
 #include "../audio_dsp/mtk-dsp-common.h"
 #endif
 
+#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+#include "adsp_helper.h"
+#endif
+
 #if defined(CONFIG_SND_SOC_MTK_SCP_SMARTPA)
 #include "../scp_spk/mtk-scp-spk-mem-control.h"
 #endif
 
 #define AFE_BASE_END_OFFSET 8
 
-int mtk_regmap_update_bits(struct regmap *map, int reg,
-			   unsigned int mask,
-			   unsigned int val)
+static int mtk_regmap_update_bits(struct regmap *map, int reg,
+				  unsigned int mask, unsigned int val)
 {
 	if (reg < 0)
 		return 0;
 	return regmap_update_bits(map, reg, mask, val);
 }
 
-int mtk_regmap_write(struct regmap *map, int reg, unsigned int val)
+static int mtk_regmap_write(struct regmap *map, int reg, unsigned int val)
 {
 	if (reg < 0)
 		return 0;
@@ -126,7 +121,7 @@ void mtk_afe_fe_shutdown(struct snd_pcm_substream *substream,
 			 struct snd_soc_dai *dai)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_afe *afe = snd_soc_platform_get_drvdata(rtd->platform);
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
 	struct mtk_base_afe_memif *memif = &afe->memif[rtd->cpu_dai->id];
 	int irq_id;
 
@@ -156,7 +151,6 @@ int mtk_afe_fe_hw_params(struct snd_pcm_substream *substream,
 	unsigned int channels = params_channels(params);
 	unsigned int rate = params_rate(params);
 	snd_pcm_format_t format = params_format(params);
-
 #if defined(CONFIG_SND_SOC_MTK_SRAM)
 	/*
 	 * hw_params may be called several time,
@@ -318,9 +312,8 @@ int mtk_afe_fe_hw_free(struct snd_pcm_substream *substream,
 
 #if defined(CONFIG_SND_SOC_MTK_SRAM)
 #if defined(CONFIG_SND_SOC_MTK_SCP_SMARTPA)
-	if (memif->scp_spk_enable) {
+	if (memif->scp_spk_enable)
 		return mtk_scp_spk_free_mem(substream, afe);
-	}
 #endif
 	if (memif->using_sram) {
 		memif->using_sram = 0;
@@ -366,8 +359,7 @@ int mtk_afe_fe_trigger(struct snd_pcm_substream *substream, int cmd,
 	int fs;
 	int ret;
 
-	dev_dbg(afe->dev, "%s(), %s, cmd %d\n",
-		__func__, memif->data->name, cmd);
+	dev_dbg(afe->dev, "%s %s cmd=%d\n", __func__, memif->data->name, cmd);
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
@@ -490,7 +482,7 @@ EXPORT_SYMBOL_GPL(mtk_dynamic_irq_release);
 
 int mtk_afe_dai_suspend(struct snd_soc_dai *dai)
 {
-	struct mtk_base_afe *afe = dev_get_drvdata(dai->dev);
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
 	struct device *dev = afe->dev;
 	struct regmap *regmap = afe->regmap;
 	int i;
@@ -515,7 +507,7 @@ EXPORT_SYMBOL_GPL(mtk_afe_dai_suspend);
 
 int mtk_afe_dai_resume(struct snd_soc_dai *dai)
 {
-	struct mtk_base_afe *afe = dev_get_drvdata(dai->dev);
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
 	struct device *dev = afe->dev;
 	struct regmap *regmap = afe->regmap;
 	int i = 0;
@@ -569,6 +561,105 @@ int mtk_memif_set_disable(struct mtk_base_afe *afe, int id)
 }
 EXPORT_SYMBOL_GPL(mtk_memif_set_disable);
 
+#if defined(CONFIG_MTK_AUDIODSP_SUPPORT)
+int mtk_dsp_memif_set_enable(struct mtk_base_afe *afe, int id)
+{
+	int ret = 0, adsp_sem_ret = 0;
+
+	adsp_sem_ret = get_adsp_semaphore(SEMA_AUDIOREG);
+	/* get sem ok*/
+	if (!adsp_sem_ret) {
+		ret = mtk_memif_set_enable(afe, id);
+		release_adsp_semaphore(SEMA_AUDIOREG);
+	} else {
+		if (adsp_sem_ret == ADSP_SEMAPHORE_BUSY)
+			pr_info("%s adsp_sem_ret[%d]\n",
+				__func__, adsp_sem_ret);
+		ret = mtk_memif_set_enable(afe, id);
+	}
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_dsp_memif_set_enable);
+
+int mtk_dsp_memif_set_disable(struct mtk_base_afe *afe, int id)
+{
+	int ret = 0, adsp_sem_ret = 0;
+
+	adsp_sem_ret = get_adsp_semaphore(SEMA_AUDIOREG);
+	/* get sem ok*/
+	if (!adsp_sem_ret) {
+		ret = mtk_memif_set_disable(afe, id);
+		release_adsp_semaphore(SEMA_AUDIOREG);
+	} else {
+		if (adsp_sem_ret == ADSP_SEMAPHORE_BUSY)
+			pr_info("%s adsp_sem_ret[%d]\n",
+				__func__, adsp_sem_ret);
+		ret = mtk_memif_set_disable(afe, id);
+	}
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_dsp_memif_set_disable);
+
+int mtk_dsp_irq_set_enable(struct mtk_base_afe *afe,
+			   const struct mtk_base_irq_data *irq_data)
+{
+	int ret = 0, adsp_sem_ret = 0;
+
+	if (!afe)
+		return -EPERM;
+	if (!irq_data)
+		return -EPERM;
+
+	adsp_sem_ret = get_adsp_semaphore(SEMA_AUDIOREG);
+	/* get sem ok*/
+	if (!adsp_sem_ret) {
+		regmap_update_bits(afe->regmap, irq_data->irq_en_reg,
+				   1 << irq_data->irq_en_shift,
+				   1 << irq_data->irq_en_shift);
+		release_adsp_semaphore(SEMA_AUDIOREG);
+	} else {
+		if (adsp_sem_ret == ADSP_SEMAPHORE_BUSY)
+			pr_info("%s adsp_sem_ret[%d]\n",
+				__func__, adsp_sem_ret);
+		regmap_update_bits(afe->regmap, irq_data->irq_en_reg,
+				   1 << irq_data->irq_en_shift,
+				   1 << irq_data->irq_en_shift);
+	}
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_dsp_irq_set_enable);
+
+int mtk_dsp_irq_set_disable(struct mtk_base_afe *afe,
+			    const struct mtk_base_irq_data *irq_data)
+{
+	int ret = 0, adsp_sem_ret = 0;
+
+	if (!afe)
+		return -EPERM;
+	if (!irq_data)
+		return -EPERM;
+
+	adsp_sem_ret = get_adsp_semaphore(SEMA_AUDIOREG);
+
+	/* get sem ok*/
+	if (!adsp_sem_ret) {
+		regmap_update_bits(afe->regmap, irq_data->irq_en_reg,
+				   1 << irq_data->irq_en_shift,
+				   0 << irq_data->irq_en_shift);
+		release_adsp_semaphore(SEMA_AUDIOREG);
+	} else {
+		if (adsp_sem_ret == ADSP_SEMAPHORE_BUSY)
+			pr_info("%s adsp_sem_ret[%d]\n",
+				__func__, adsp_sem_ret);
+		regmap_update_bits(afe->regmap, irq_data->irq_en_reg,
+				   1 << irq_data->irq_en_shift,
+				   0 << irq_data->irq_en_shift);
+	}
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_dsp_irq_set_disable);
+#endif
+
 int mtk_memif_set_addr(struct mtk_base_afe *afe, int id,
 		       unsigned char *dma_area,
 		       dma_addr_t dma_addr,
@@ -609,8 +700,8 @@ int mtk_memif_set_addr(struct mtk_base_afe *afe, int id,
 	/* set MSB to 33-bit */
 	if (memif->data->msb_reg >= 0)
 		mtk_regmap_update_bits(afe->regmap, memif->data->msb_reg,
-				       1 << memif->data->msb_shift,
-				       msb_at_bit33 << memif->data->msb_shift);
+				1 << memif->data->msb_shift,
+				msb_at_bit33 << memif->data->msb_shift);
 
 	return 0;
 }
@@ -681,7 +772,9 @@ int mtk_memif_set_rate_substream(struct snd_pcm_substream *substream,
 				 int id, unsigned int rate)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_afe *afe = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	int fs = 0;
 
 	if (!afe->memif_fs) {
@@ -704,6 +797,7 @@ int mtk_memif_set_format(struct mtk_base_afe *afe,
 {
 	struct mtk_base_afe_memif *memif = &afe->memif[id];
 	int hd_audio = 0;
+	int memif_32bit_supported = afe->memif_32bit_supported;
 
 	/* set hd mode */
 	switch (format) {
@@ -713,7 +807,10 @@ int mtk_memif_set_format(struct mtk_base_afe *afe,
 		break;
 	case SNDRV_PCM_FORMAT_S32_LE:
 	case SNDRV_PCM_FORMAT_U32_LE:
-		hd_audio = 1;
+		if (memif_32bit_supported)
+			hd_audio = 2;
+		else
+			hd_audio = 1;
 		break;
 	case SNDRV_PCM_FORMAT_S24_LE:
 	case SNDRV_PCM_FORMAT_U24_LE:
@@ -726,7 +823,7 @@ int mtk_memif_set_format(struct mtk_base_afe *afe,
 	}
 
 	return mtk_regmap_update_bits(afe->regmap, memif->data->hd_reg,
-				      1 << memif->data->hd_shift,
+				      0x3 << memif->data->hd_shift,
 				      hd_audio << memif->data->hd_shift);
 }
 EXPORT_SYMBOL_GPL(mtk_memif_set_format);
@@ -754,4 +851,3 @@ EXPORT_SYMBOL_GPL(mtk_memif_set_pbuf_size);
 MODULE_DESCRIPTION("Mediatek simple fe dai operator");
 MODULE_AUTHOR("Garlic Tseng <garlic.tseng@mediatek.com>");
 MODULE_LICENSE("GPL v2");
-

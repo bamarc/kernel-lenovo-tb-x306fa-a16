@@ -1,15 +1,9 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
+ * Copyright (C) 2019 MediaTek Inc.
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
+
 #ifndef __TSCPU_SETTINGS_H__
 #define __TSCPU_SETTINGS_H__
 
@@ -20,6 +14,7 @@
 
 #include "tzcpu_initcfg.h"
 #include "clatm_initcfg.h"
+#include <linux/platform_device.h>
 
 /*=============================================================
  * Genernal
@@ -113,7 +108,6 @@
 
 /* Define this in tscpu_settings.h enables this feature.
  * It polls CPU TS in hrtimer and run ATM in RT 98 kthread.
- * This is for Everest only.
  */
 #define FAST_RESPONSE_ATM						(1)
 #define THERMAL_INIT_VALUE						(0xDA1)
@@ -178,7 +172,8 @@
 
 /* ADC value to mcu */
 /*chip dependent*/
-#if 1
+#define TSCPU_NEW_FLOW 1
+#if TSCPU_NEW_FLOW
 #define TEMPADC_MCU1	\
 	((TSCON0_bit_29_28_MASK&TSCON0_bit_29_28_00)|(0x07&TSCON1_bit_0_2_000))
 #define TEMPADC_MCU2	\
@@ -207,7 +202,7 @@
 #define CPU_COOLER_NUM 34
 #define MTK_TS_CPU_RT                       (0)
 
-#ifdef CONFIG_MTK_RAM_CONSOLE
+#ifdef CONFIG_MTK_AEE_IPANIC
 #define CONFIG_THERMAL_AEE_RR_REC (1)
 #else
 #define CONFIG_THERMAL_AEE_RR_REC (0)
@@ -226,7 +221,7 @@
 #define MTKTSCPU_TEMP_CRIT 120000 /* 120.000 degree Celsius */
 
 #define y_curr_repeat_times 1
-#define THERMAL_NAME    "mtk-thermal"
+#define THERMAL_NAME    "mtk-thermal-legacy"
 
 #define TS_MS_TO_NS(x) (x * 1000 * 1000)
 
@@ -329,6 +324,7 @@ extern int fast_polling_factor;
 extern int tscpu_cur_fp_factor;
 extern int tscpu_next_fp_factor;
 #endif
+extern struct platform_device *tscpu_pdev;
 
 /*In common/thermal_zones/mtk_ts_cpu.c*/
 extern long long thermal_get_current_time_us(void);
@@ -337,6 +333,7 @@ extern void tscpu_workqueue_start_timer(void);
 
 extern void __iomem  *therm_clk_infracfg_ao_base;
 extern int Num_of_GPU_OPP;
+extern int gpu_max_opp;
 extern struct mt_gpufreq_power_table_info *mtk_gpu_power;
 extern int tscpu_read_curr_temp;
 #if MTKTSCPU_FAST_POLLING
@@ -442,10 +439,14 @@ extern bool mtk_get_gpu_loading(unsigned int *pLoading);
  *It's not our api, ask them to provide header file
  */
 extern int IMM_IsAdcInitReady(void);
+#if defined(CATM_TPCB_EXTEND)
+extern void mtk_thermal_get_turbo(void);
+extern int g_turbo_bin;
+#endif
 /*aee related*/
 #if (CONFIG_THERMAL_AEE_RR_REC == 1)
-extern void aee_rr_init_thermal_temp(int num);
-extern void aee_rr_rec_thermal_temp(int index, s8 val);
+extern int aee_rr_init_thermal_temp(int num);
+extern int aee_rr_rec_thermal_temp(int index, s8 val);
 extern void aee_rr_rec_thermal_status(u8 val);
 extern void aee_rr_rec_thermal_ATM_status(u8 val);
 extern void aee_rr_rec_thermal_ktime(u64 val);
@@ -455,13 +456,12 @@ extern u8 aee_rr_curr_thermal_status(void);
 extern u8 aee_rr_curr_thermal_ATM_status(void);
 extern u64 aee_rr_curr_thermal_ktime(void);
 #endif
-
 /*=============================================================
  * Register macro for internal use
  *=============================================================
  */
 
-#if 1
+#if TSCPU_NEW_FLOW
 extern void __iomem *thermal_base;
 extern void __iomem *auxadc_base;
 extern void __iomem *infracfg_ao_base;
@@ -743,5 +743,6 @@ extern void __iomem *INFRACFG_AO_base;
 
 /*cpu core nums*/
 #define TZCPU_NO_CPU_CORES             CONFIG_NR_CPUS
+
 
 #endif	/* __TSCPU_SETTINGS_H__ */

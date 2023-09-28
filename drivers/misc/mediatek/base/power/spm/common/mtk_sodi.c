@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
-
 #include <linux/kernel.h>
 #include <linux/module.h>
 
@@ -18,7 +9,7 @@
 #include <mtk_idle_internal.h>
 #include <mtk_spm_internal.h> /* mtk_idle_cond_check */
 
-#include <mtk_idle_sysfs.h>
+#include <mtk_idle_fs/mtk_idle_sysfs.h>
 
 static bool sodi_feature_enable = MTK_IDLE_FEATURE_ENABLE_SODI;
 static bool sodi_bypass_idle_cond;
@@ -57,7 +48,8 @@ void mtk_sodi_disable(void)
 /* for display use, abandoned 'spm_enable_sodi' */
 void mtk_idle_disp_is_ready(bool enable)
 {
-	pr_notice("Power/swap - %s not support anymore!\n", __func__);
+	printk_deferred("[name:spm&]Power/swap - %s not support anymore!\n"
+			, __func__);
 }
 
 /* External weak function: implemented in disp driver */
@@ -142,11 +134,11 @@ static ssize_t soidle_state_read(char *ToUserBuf, size_t sz, void *priv)
 	log("\n");
 
 	log("*************** sodi command *********************\n");
-	log("sodi state:    cat /d/cpuidle/soidle_state\n");
-	log("sodi on/off:   echo 1/0 > /d/cpuidle/soidle_state\n");
-	log("bypass cg/pll: echo bypass 1/0 > /d/cpuidle/soidle_state\n");
-	log("cg monitor:    echo cgmon 1/0 > /d/cpuidle/soidle_state\n");
-	log("set log_flag:  echo log [hex] > /d/cpuidle/soidle_state\n");
+	log("sodi state:    cat %s\n", MTK_PROCFS_SODI);
+	log("sodi on/off:   echo 1/0 > %s\n", MTK_PROCFS_SODI);
+	log("bypass cg/pll: echo bypass 1/0 > %s\n", MTK_PROCFS_SODI);
+	log("cg monitor:    echo cgmon 1/0 > %s\n", MTK_PROCFS_SODI);
+	log("set log_flag:  echo log [hex] > %s\n", MTK_PROCFS_SODI);
 	log("               [0] reduced [1] spm res usage [2] disable\n");
 	log("\n");
 
@@ -268,12 +260,12 @@ static ssize_t soidle3_state_read(char *ToUserBuf, size_t sz, void *priv)
 	log("\n");
 
 log("*************** sodi3 command ********************\n");
-log("sodi3 state:	cat /d/cpuidle/soidle3_state\n");
-log("sodi3 on/off:	echo 1/0 > /d/cpuidle/soidle3_state\n");
-log("bypass cg/pll: echo bypass 1/0 > /d/cpuidle/soidle3_state\n");
-log("bypass pwm:	echo bypass_pwm 1/0 > /d/cpuidle/soidle3_state\n");
-log("cg monitor:	echo cgmon 1/0 > /d/cpuidle/soidle3_state\n");
-log("set log_flag:	echo log [hex_value] > /d/cpuidle/soidle3_state\n");
+log("sodi3 state:	cat %s\n", MTK_PROCFS_SODI3);
+log("sodi3 on/off:	echo 1/0 > %s\n", MTK_PROCFS_SODI3);
+log("bypass cg/pll: echo bypass 1/0 > %s\n", MTK_PROCFS_SODI3);
+log("bypass pwm:	echo bypass_pwm 1/0 > %s\n", MTK_PROCFS_SODI3);
+log("cg monitor:	echo cgmon 1/0 > %s\n", MTK_PROCFS_SODI3);
+log("set log_flag:	echo log [hex_value] > %s\n", MTK_PROCFS_SODI3);
 log("				[0] reduced [1] spm res usage [2] disable\n");
 log("\n");
 

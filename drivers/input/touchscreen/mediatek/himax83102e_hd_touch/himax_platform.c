@@ -53,6 +53,7 @@ void (*kp_tpd_gpio_output)(int pinnum, int value);
 int (*kp_tpd_driver_remove)(struct tpd_driver_t *drv);
 struct of_device_id *kp_touch_of_match;
 struct tpd_device **kp_tpd;
+extern char *lcm_detect_name;
 
 #ifndef HX_USE_KSYM
 #define setup_symbol(sym) ({kp_##sym = &(sym); kp_##sym; })
@@ -947,6 +948,10 @@ static struct tpd_driver_t tpd_device_driver = {
 
 static int __init himax_common_init(void)
 {
+	if ( !lcm_detect_name || !strcmp(lcm_detect_name, "mipi_nt36523a_inx_video_800p")) {
+		I("%s:lcm is not himax\n", __func__);
+		return -1;
+	}
 	I("Himax_common touch panel driver init\n");
 	D("Himax check double loading\n");
 	if (g_mmi_refcnt++ > 0) {
@@ -974,7 +979,7 @@ static void __exit himax_common_exit(void)
 	kp_tpd_driver_remove(&tpd_device_driver);
 }
 
-module_init(himax_common_init);
+late_initcall(himax_common_init);
 module_exit(himax_common_exit);
 
 MODULE_DESCRIPTION("Himax_common driver");

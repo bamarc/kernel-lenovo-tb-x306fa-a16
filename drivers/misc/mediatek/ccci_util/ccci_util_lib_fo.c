@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #include <linux/module.h>
@@ -41,11 +33,12 @@
 
 #include <asm/setup.h>
 #include <linux/atomic.h>
+#include "mt-plat/mtk_ccci_common.h"
+#ifndef DISABLE_MTK_BOOT_MODE
 #include <mt-plat/mtk_boot_common.h>
-#include <mt-plat/mtk_ccci_common.h>
+#endif
 
-#include <mt-plat/mtk_memcfg.h>
-#include <mt-plat/mtk_meminfo.h>
+//mtk099077: #include <memory-amms.h>
 #include "ccci_util_log.h"
 #include "ccci_util_lib_main.h"
 /*************************************************************************
@@ -104,12 +97,13 @@ struct _ccci_tag_v2 {
 static unsigned int s_g_md_env_rdy_flag;
 static unsigned int s_g_md_usage_case;
 static unsigned int md_support[MAX_MD_NUM_AT_LK];
+#ifndef DISABLE_MTK_BOOT_MODE
 static unsigned int meta_md_support[MAX_MD_NUM_AT_LK];
+#endif
 static unsigned int meta_boot_arguments[MAX_MD_NUM_AT_LK];
 static unsigned int md_type_at_lk[MAX_MD_NUM_AT_LK];
 
 static unsigned int s_g_lk_load_img_status;
-static unsigned long s_g_dt_chosen_node;
 static int s_g_lk_ld_md_errno;
 static unsigned int s_g_tag_inf_size;
 
@@ -346,39 +340,11 @@ struct fos_item {
 #define MTK_MD1_SUPPORT	(0)
 #endif
 
-/* MD2 */
-#ifdef CONFIG_MTK_MD2_SUPPORT
-#define MTK_MD2_SUPPORT	(CONFIG_MTK_MD2_SUPPORT)
-#else
-#define MTK_MD2_SUPPORT	(0)
-#endif
-
 /* MD3 */
 #ifdef CONFIG_MTK_MD3_SUPPORT
 #define MTK_MD3_SUPPORT	(CONFIG_MTK_MD3_SUPPORT)
 #else
 #define MTK_MD3_SUPPORT	(0)
-#endif
-
-/* MTK_C2K_SUPPORT */
-#if defined(CONFIG_MTK_MD3_SUPPORT) && (CONFIG_MTK_MD3_SUPPORT > 0)
-#define MTK_C2K_SUPPORT	(1)
-#else
-#define MTK_C2K_SUPPORT	(0)
-#endif
-
-/* MD5 */
-#ifdef CONFIG_MTK_MD5_SUPPORT
-#define MTK_MD5_SUPPORT	(CONFIG_MTK_MD5_SUPPORT)
-#else
-#define MTK_MD5_SUPPORT	(3)
-#endif
-
-/* MTK_IRAT_SUPPORT */
-#ifdef CONFIG_MTK_IRAT_SUPPORT
-#define MTK_IRAT_SUPPORT	(1)
-#else
-#define MTK_IRAT_SUPPORT	(0)
 #endif
 
 /* MTK_ECCCI_C2K */
@@ -400,12 +366,12 @@ struct fos_item {
  */
 static struct fos_item ccci_fos_setting[] = {
 	{"opt_md1_support", MTK_MD1_SUPPORT},
-	{"opt_md2_support", MTK_MD2_SUPPORT},
+	{"opt_md2_support", 0}, /* phase out */
 	{"opt_md3_support", MTK_MD3_SUPPORT},
-	{"opt_md5_support", MTK_MD5_SUPPORT},
-	{"opt_irat_support", MTK_IRAT_SUPPORT},
+	{"opt_md5_support", 0}, /* phase out */
+	{"opt_irat_support", 0}, /* phase out */
 	{"opt_eccci_c2k", MTK_ECCCI_C2K},
-	{"opt_c2k_support", MTK_C2K_SUPPORT},
+	{"opt_c2k_support", 0}, /* phase out */
 	{"opt_c2k_lte_mode", MTK_C2K_LTE_MODE},
 };
 
@@ -418,16 +384,17 @@ int ccci_get_opt_val(char *opt_name)
 	for (i = 0; i < ARRAY_SIZE(ccci_fos_setting); i++) {
 		if (strcmp(opt_name, ccci_fos_setting[i].name) == 0) {
 			ret = ccci_fos_setting[i].value;
-			CCCI_UTIL_INF_MSG("ccci_get_opt_val:%s->%d\n",
+			CCCI_UTIL_INF_MSG("%s:%s->%d\n", __func__,
 				opt_name, ret);
 			return ret;
 		}
 	}
 
 	/* not found */
-	CCCI_UTIL_INF_MSG("ccci_get_opt_val:%s->-1\n", opt_name);
+	CCCI_UTIL_INF_MSG("%s:%s->-1\n", __func__, opt_name);
 	return -1;
 }
+EXPORT_SYMBOL(ccci_get_opt_val);
 
 /* ccci option relate private function for option */
 static int ccci_update_opt_tbl(char *opt_name, int val)
@@ -645,16 +612,6 @@ struct _udc_info {
 };
 static struct _udc_info udc_size;
 
-/* non-cacheable share memory */
-struct nc_smem_node {
-	unsigned int ap_offset;
-	unsigned int md_offset;
-	unsigned int size;
-	unsigned int id;
-};
-static struct nc_smem_node *s_nc_layout;
-static unsigned int s_nc_smem_ext_num;
-
 /* cacheable share memory */
 struct _csmem_item {
 	unsigned long long csmem_buffer_addr;
@@ -665,74 +622,7 @@ struct _csmem_item {
 static struct _csmem_item csmem_info;
 static struct _csmem_item *csmem_layout;
 
-
 static unsigned int md_mtee_support;
-
-static void nc_smem_info_parsing(void)
-{
-	unsigned int size, i;
-	unsigned int num = 0;
-
-	if (find_ccci_tag_inf("nc_smem_info_ext_num", (char *)&num,
-		sizeof(unsigned int)) != sizeof(unsigned int)) {
-		CCCI_UTIL_ERR_MSG("nc_smem_info_ext_num get fail\n");
-		s_nc_smem_ext_num = 0;
-		return;
-	}
-
-	s_nc_smem_ext_num = num;
-	size = num * sizeof(struct nc_smem_node);
-	s_nc_layout = kzalloc(size, GFP_KERNEL);
-	if (s_nc_layout == NULL) {
-		CCCI_UTIL_ERR_MSG("nc_layout:alloc nc_layout fail\n");
-		return;
-	}
-
-	if (find_ccci_tag_inf("nc_smem_info_ext", (char *)s_nc_layout,
-		size) != size) {
-		CCCI_UTIL_ERR_MSG("Invalid nc_layout from tag\n");
-		return;
-	}
-
-	for (i = 0; i < num; i++) {
-		CCCI_UTIL_INF_MSG("nc_smem<%d>: ap:0x%08x md:0x%08x[0x%08x]\n",
-			s_nc_layout[i].id, s_nc_layout[i].ap_offset,
-			s_nc_layout[i].md_offset, s_nc_layout[i].size);
-	}
-
-	/* For compatible of legacy design */
-	/* DFD part */
-	if (get_nc_smem_region_info(SMEM_USER_RAW_DFD, NULL, NULL,
-					(unsigned int *)&md1_smem_dfd_size))
-		CCCI_UTIL_INF_MSG("change dfd to: 0x%x\n", md1_smem_dfd_size);
-	/* AMMS POS part */
-	if (get_nc_smem_region_info(SMEM_USER_RAW_AMMS_POS, NULL, NULL,
-					(unsigned int *)&smem_amms_pos_size))
-		CCCI_UTIL_INF_MSG("change POS to: 0x%x\n", smem_amms_pos_size);
-}
-
-
-int get_nc_smem_region_info(unsigned int id, unsigned int *ap_off,
-				unsigned int *md_off, unsigned int *size)
-{
-	int i;
-
-	if (s_nc_layout == NULL || s_nc_smem_ext_num == 0)
-		return 0;
-
-	for (i = 0; i < s_nc_smem_ext_num; i++) {
-		if (s_nc_layout[i].id == id) {
-			if (ap_off)
-				*ap_off = s_nc_layout[i].ap_offset;
-			if (md_off)
-				*md_off = s_nc_layout[i].md_offset;
-			if (size)
-				*size = s_nc_layout[i].size;
-			return 1;
-		}
-	}
-	return 0;
-}
 
 static void cshare_memory_info_parsing(void)
 {
@@ -784,8 +674,10 @@ static void share_memory_info_parsing(void)
 {
 	struct _smem_layout smem_layout;
 	/* Get share memory layout */
-	if (find_ccci_tag_inf("smem_layout", (char *)&smem_layout,
-		sizeof(struct _smem_layout)) != sizeof(struct _smem_layout)) {
+	if (find_ccci_tag_inf("smem_layout",
+						  (char *)&smem_layout,
+						  sizeof(struct _smem_layout))
+			!= sizeof(struct _smem_layout)) {
 		CCCI_UTIL_ERR_MSG("load smem layout fail\n");
 		s_g_lk_load_img_status |= LK_LOAD_MD_ERR_LK_INFO_FAIL;
 		/* Reset to zero if get share memory info fail */
@@ -795,8 +687,10 @@ static void share_memory_info_parsing(void)
 
 	/* Get ccb memory layout */
 	memset(&ccb_info, 0, sizeof(struct _ccb_layout));
-	if (find_ccci_tag_inf("ccb_info", (char *)&ccb_info,
-		sizeof(struct _ccb_layout)) != sizeof(struct _ccb_layout)) {
+	if (find_ccci_tag_inf("ccb_info",
+						  (char *)&ccb_info,
+						  sizeof(struct _ccb_layout))
+			!= sizeof(struct _ccb_layout)) {
 		CCCI_UTIL_ERR_MSG("Invalid ccb info dt para\n");
 	}
 
@@ -814,41 +708,54 @@ static void share_memory_info_parsing(void)
 		"ccci_util get udc: cache_size:0x%x noncache_size:0x%x\n",
 		udc_size.cache_size, udc_size.noncache_size);
 
-
 	/* Get md1_phy_cap_size  */
-	md1_phy_cap_size = 0;
-	if (find_ccci_tag_inf("md1_phy_cap", (char *)&md1_phy_cap_size,
-		sizeof(md1_phy_cap_size)) != sizeof(md1_phy_cap_size))
+	if (find_ccci_tag_inf("md1_phy_cap",
+						  (char *)&md1_phy_cap_size,
+						  sizeof(md1_phy_cap_size))
+			!= sizeof(md1_phy_cap_size))
 		CCCI_UTIL_ERR_MSG("using 0 as phy capture size\n");
 
 	CCCI_UTIL_INF_MSG("ccci_util get md1_phy_cap_size: 0x%x\n",
-			md1_phy_cap_size);
+				md1_phy_cap_size);
 
 	/* Get md1_smem_dfd_size  */
-	md1_smem_dfd_size = -1;
-	if (find_ccci_tag_inf("smem_dfd_size", (char *)&md1_smem_dfd_size,
-		sizeof(md1_smem_dfd_size)) != sizeof(md1_smem_dfd_size))
+	if (find_ccci_tag_inf("smem_dfd_size",
+						(char *)&md1_smem_dfd_size,
+						sizeof(md1_smem_dfd_size))
+			!= sizeof(md1_smem_dfd_size))
 		CCCI_UTIL_ERR_MSG("get smem dfd size fail\n");
 
 	CCCI_UTIL_INF_MSG("ccci_util get md1_smem_dfd_size: %d\n",
 			md1_smem_dfd_size);
 
+	/* Get smem_amms_pos_size  */
+	if (find_ccci_tag_inf("smem_amms_pos_size", (char *)&smem_amms_pos_size,
+		sizeof(smem_amms_pos_size)) != sizeof(smem_amms_pos_size))
+		CCCI_UTIL_ERR_MSG("get smem amms pos size fail\n");
+
+	CCCI_UTIL_INF_MSG("ccci_util get smem_amms_pos_size: %d\n",
+			smem_amms_pos_size);
+
+	/* Get smem_align_padding_size  */
+	if (find_ccci_tag_inf("smem_align_padding_size",
+				(char *)&smem_align_padding_size,
+		sizeof(smem_align_padding_size)) !=
+				sizeof(smem_align_padding_size))
+		CCCI_UTIL_ERR_MSG("get smem align padding size fail\n");
+
+	CCCI_UTIL_INF_MSG("ccci_util get smem_align_padding_size: %d\n",
+			smem_align_padding_size);
+
 	/* Get smem cachable offset  */
 	md1_bank4_cache_offset = 0;
 	if (find_ccci_tag_inf("md1_smem_cahce_offset",
-		(char *)&md1_bank4_cache_offset,
+			(char *)&md1_bank4_cache_offset,
 			sizeof(md1_bank4_cache_offset))
 			!= sizeof(md1_bank4_cache_offset))
 		/* Using 128MB offset as default */
 		md1_bank4_cache_offset = 0x8000000;
 	CCCI_UTIL_INF_MSG("smem cachable offset 0x%X\n",
-			md1_bank4_cache_offset);
-	MTK_MEMCFG_LOG_AND_PRINTK(
-		"[PHY layout]ccci_share_mem at LK:0x%llx - 0x%llx  (0x%llx)\n",
-		smem_layout.base_addr,
-		(smem_layout.base_addr
-		+ (unsigned long long)smem_layout.total_smem_size - 1LL),
-		(unsigned long long)smem_layout.total_smem_size);
+				md1_bank4_cache_offset);
 	/* MD*_SMEM_SIZE */
 	md_resv_smem_size[MD_SYS1] = smem_layout.ap_md1_smem_size;
 	md_resv_smem_size[MD_SYS3] = smem_layout.ap_md3_smem_size;
@@ -901,8 +808,6 @@ static void share_memory_info_parsing(void)
 	else
 		CCCI_UTIL_INF_MSG("MTEE support: 0x%x\n", md_mtee_support);
 
-	nc_smem_info_parsing();
-
 	cshare_memory_info_parsing();
 {
 	int i;
@@ -950,15 +855,6 @@ static void md_mem_info_parsing(void)
 		CCCI_UTIL_INF_MSG("=============================\n");
 		#endif
 		md_id = (int)curr->md_id;
-		if (curr->size) {
-			MTK_MEMCFG_LOG_AND_PRINTK(
-				"[PHY layout]ccci_md%d at LK:0x%llx - 0x%llx  (0x%llx)\n",
-				md_id, curr->base_addr,
-				(curr->base_addr
-				+ (unsigned long long)curr->size - 1LL),
-				(unsigned long long)curr->size);
-		}
-
 		if ((md_id < MAX_MD_NUM_AT_LK)
 				&& (md_resv_mem_size[md_id] == 0)) {
 			md_resv_mem_size[md_id] = curr->size;
@@ -1004,6 +900,14 @@ static int md3_check_hdr_info_size;
 static int md1_raw_img_size;
 static int md3_raw_img_size;
 
+
+void __weak *vmap_reserved_mem(phys_addr_t start,
+		phys_addr_t size, pgprot_t prot)
+{
+	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
+	return NULL;
+}
+
 void __iomem *ccci_map_phy_addr(phys_addr_t phy_addr, unsigned int size)
 {
 	void __iomem *map_addr = NULL;
@@ -1013,18 +917,19 @@ void __iomem *ccci_map_phy_addr(phys_addr_t phy_addr, unsigned int size)
 	if (!pfn_valid(__phys_to_pfn(phy_addr))) {
 		map_addr = ioremap_wc(phy_addr, size);
 		CCCI_UTIL_INF_MSG(
-			"ioremap_wc: (%lx %p %d)\n",
-			(unsigned long)phy_addr, map_addr, size);
+			"ioremap_wc: (%lx %llx %d)\n",
+			(unsigned long)phy_addr, (u64)map_addr, size);
 	} else {
 		prot = pgprot_writecombine(PAGE_KERNEL);
 		map_addr = (void __iomem *)vmap_reserved_mem(
 			phy_addr, size, prot);
 		CCCI_UTIL_INF_MSG(
-			"vmap_reserved_mem: (%lx %p %d)\n",
-			(unsigned long)phy_addr, map_addr, size);
+			"vmap_reserved_mem: (%lx %llx %d)\n",
+			(unsigned long)phy_addr, (u64)map_addr, size);
 	}
 	return map_addr;
 }
+EXPORT_SYMBOL(ccci_map_phy_addr);
 
 static void md_chk_hdr_info_parse(void)
 {
@@ -1287,32 +1192,21 @@ static void dump_retrieve_info(void)
 	}
 }
 
-static int __init early_init_dt_get_chosen(unsigned long node,
-	const char *uname, int depth, void *data)
-{
-	if (depth != 1 || (strcmp(uname, "chosen") != 0
-			&& strcmp(uname, "chosen@0") != 0))
-		return 0;
-	s_g_dt_chosen_node = node;
-	return 1;
-}
-
 static int __init collect_lk_boot_arguments(void)
 {
 	/* Device tree method */
+	struct device_node *node = NULL;
 	int ret;
 	unsigned int *raw_ptr;
 
-	/* This function will initialize s_g_dt_chosen_node */
-	ret = of_scan_flat_dt(early_init_dt_get_chosen, NULL);
-	if (ret == 0) {
-		CCCI_UTIL_INF_MSG("device node no chosen node\n");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+	if (!node) {
+		CCCI_UTIL_INF_MSG("device node no mediatek,mddriver node\n");
 		return -1;
 	}
 
-	raw_ptr =
-		(unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-						"ccci,modem_info_v2", NULL);
+	raw_ptr = (unsigned int *)of_get_property(node, "ccci,modem_info_v2",
+			NULL);
 	if (raw_ptr != NULL) {
 		if (lk_info_parsing_v2(raw_ptr) == 1) /* No md enabled in LK */
 			return 0;
@@ -1320,8 +1214,8 @@ static int __init collect_lk_boot_arguments(void)
 	}
 
 	CCCI_UTIL_INF_MSG("ccci,modem_info_v2 not found, try v1\n");
-	raw_ptr = (unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-				"ccci,modem_info", NULL);
+	raw_ptr = (unsigned int *)of_get_property(node, "ccci,modem_info",
+			NULL);
 	if (raw_ptr != NULL) {
 		lk_info_parsing_v1(raw_ptr);
 		goto _common_process;
@@ -1343,8 +1237,7 @@ _common_process:
 	s_g_curr_ccci_fo_version = CCCI_FO_VER_02;
 
 	/* Get META settings at device tree, only MD1 use this */
-	raw_ptr = (unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-				"atag,mdinfo", NULL);
+	raw_ptr = (unsigned int *)of_get_property(node, "atag,mdinfo", NULL);
 	if (raw_ptr == NULL)
 		CCCI_UTIL_INF_MSG("atag,mdinfo not found\n");
 	else
@@ -1376,14 +1269,26 @@ int get_lk_load_md_info(char buf[], int size)
 	int i;
 	int has_write;
 
-	if (s_g_lk_load_img_status & LK_LOAD_MD_EN)
+	if (s_g_lk_load_img_status & LK_LOAD_MD_EN) {
 		has_write = snprintf(buf, size,
 			"LK Load MD:[Enabled](0x%08x)\n",
 			s_g_lk_load_img_status);
-	else {
+		if (has_write < 0) {
+			CCCI_UTIL_INF_MSG("%s-%d:snprintf fail,has_write=%d,status=%d\n",
+				__func__, __LINE__, has_write, s_g_lk_load_img_status);
+			has_write = 0;
+		} else if (has_write >= size)
+			has_write = size - 1;
+	} else {
 		has_write = snprintf(buf, size,
 			"LK Load MD:[Disabled](0x%08x)\n",
 			s_g_lk_load_img_status);
+		if (has_write < 0) {
+			CCCI_UTIL_INF_MSG("%s-%d:snprintf fail,has_write=%d,status=%d\n",
+				__func__, __LINE__, has_write, s_g_lk_load_img_status);
+			has_write = 0;
+		} else if (has_write >= size)
+			has_write = size - 1;
 		return has_write;
 	}
 
@@ -1436,6 +1341,7 @@ unsigned int get_mtee_is_enabled(void)
 {
 	return md_mtee_support;
 }
+EXPORT_SYMBOL(get_mtee_is_enabled);
 
 int get_md_img_raw_size(int md_id)
 {
@@ -1492,6 +1398,7 @@ int get_md_resv_ccb_info(int md_id, phys_addr_t *ccb_data_base,
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md_resv_ccb_info);
 
 int get_md_resv_udc_info(int md_id, unsigned int *udc_noncache_size,
 	unsigned int *udc_cache_size)
@@ -1501,6 +1408,7 @@ int get_md_resv_udc_info(int md_id, unsigned int *udc_noncache_size,
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md_resv_udc_info);
 
 unsigned int get_md_resv_phy_cap_size(int md_id)
 {
@@ -1509,7 +1417,7 @@ unsigned int get_md_resv_phy_cap_size(int md_id)
 
 	return 0;
 }
-
+EXPORT_SYMBOL(get_md_resv_phy_cap_size);
 
 int get_md_smem_dfd_size(int md_id)
 {
@@ -1518,6 +1426,7 @@ int get_md_smem_dfd_size(int md_id)
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md_smem_dfd_size);
 
 int get_smem_amms_pos_size(int md_id)
 {
@@ -1526,6 +1435,7 @@ int get_smem_amms_pos_size(int md_id)
 
 	return 0;
 }
+EXPORT_SYMBOL(get_smem_amms_pos_size);
 
 int get_smem_align_padding_size(int md_id)
 {
@@ -1534,6 +1444,7 @@ int get_smem_align_padding_size(int md_id)
 
 	return 0;
 }
+EXPORT_SYMBOL(get_smem_align_padding_size);
 
 unsigned int get_md_smem_cachable_offset(int md_id)
 {
@@ -1542,6 +1453,7 @@ unsigned int get_md_smem_cachable_offset(int md_id)
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md_smem_cachable_offset);
 
 int get_md_resv_csmem_info(int md_id, phys_addr_t *buf_base,
 	unsigned int *buf_size)
@@ -1551,6 +1463,7 @@ int get_md_resv_csmem_info(int md_id, phys_addr_t *buf_base,
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md_resv_csmem_info);
 
 int get_md_cache_region_info(int region_id, unsigned int *buf_base,
 	unsigned int *buf_size)
@@ -1571,7 +1484,7 @@ int get_md_cache_region_info(int region_id, unsigned int *buf_base,
 	}
 	return 0;
 }
-
+EXPORT_SYMBOL(get_md_cache_region_info);
 
 int get_md_resv_mem_info(int md_id, phys_addr_t *r_rw_base,
 	unsigned int *r_rw_size, phys_addr_t *srw_base,
@@ -1594,6 +1507,7 @@ int get_md_resv_mem_info(int md_id, phys_addr_t *r_rw_base,
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(get_md_resv_mem_info);
 
 int get_md1_md3_resv_smem_info(int md_id, phys_addr_t *rw_base,
 	unsigned int *rw_size)
@@ -1609,6 +1523,7 @@ int get_md1_md3_resv_smem_info(int md_id, phys_addr_t *rw_base,
 
 	return 0;
 }
+EXPORT_SYMBOL(get_md1_md3_resv_smem_info);
 
 unsigned int get_md_smem_align(int md_id)
 {
@@ -1619,12 +1534,14 @@ unsigned int get_modem_is_enabled(int md_id)
 {
 	return !!(s_g_md_usage_case & (1 << md_id));
 }
+EXPORT_SYMBOL(get_modem_is_enabled);
 
 int get_modem_support_cap(int md_id)
 {
 	int ret = -1;
 
 	if (md_id < MAX_MD_NUM_AT_LK) {
+#ifndef DISABLE_MTK_BOOT_MODE
 		if ((get_boot_mode() == META_BOOT)
 			|| (get_boot_mode() == ADVMETA_BOOT)) {
 			/* using priority */
@@ -1633,6 +1550,7 @@ int get_modem_support_cap(int md_id)
 			else
 				ret = meta_md_support[md_id];
 		} else
+#endif
 			ret = md_support[md_id];
 	}
 
@@ -1649,12 +1567,15 @@ void clear_meta_1st_boot_arg(int md_id)
 int set_modem_support_cap(int md_id, int new_val)
 {
 	if (md_id < MAX_MD_NUM_AT_LK) {
+#ifndef DISABLE_MTK_BOOT_MODE
 		if ((get_boot_mode() == META_BOOT)
 			|| (get_boot_mode() == ADVMETA_BOOT)) {
 			meta_md_support[md_id] = new_val;
 			CCCI_UTIL_INF_MSG("md%d: meta md type:[0x%x]\n",
 				md_id + 1, new_val);
-		} else {
+		} else
+#endif
+		{
 			CCCI_UTIL_INF_MSG("md%d: new mdtype(/wmid):0x%x\n",
 				md_id + 1, new_val);
 			md_support[md_id] = new_val;
@@ -1663,6 +1584,7 @@ int set_modem_support_cap(int md_id, int new_val)
 	}
 	return -1;
 }
+EXPORT_SYMBOL(set_modem_support_cap);
 
 int get_md_type_from_lk(int md_id)
 {
@@ -1670,6 +1592,7 @@ int get_md_type_from_lk(int md_id)
 		return md_type_at_lk[md_id];
 	return 0;
 }
+EXPORT_SYMBOL(get_md_type_from_lk);
 
 struct _mpu_cfg *get_mpu_region_cfg_info(int region_id)
 {
@@ -1691,19 +1614,16 @@ struct _mpu_cfg *get_mpu_region_cfg_info(int region_id)
 int __init ccci_parse_meta_md_setting(void)
 {
 	/* Device tree method */
-	int ret;
+	struct device_node *node = NULL;
 	unsigned int *raw_ptr;
 
-	/* This function will initialize s_g_dt_chosen_node */
-	ret = of_scan_flat_dt(early_init_dt_get_chosen, NULL);
-	if (ret == 0) {
-		CCCI_UTIL_INF_MSG("device node no chosen node\n");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+	if (!node) {
+		CCCI_UTIL_INF_MSG("device node no mediatek,mddriver node\n");
 		return -1;
 	}
 
-	/* Get META settings at device tree, only MD1 use this */
-	raw_ptr = (unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-				"atag,mdinfo", NULL);
+	raw_ptr = (unsigned int *)of_get_property(node, "atag,mdinfo", NULL);
 	if (raw_ptr == NULL)
 		CCCI_UTIL_INF_MSG("atag,mdinfo not found\n");
 	else
@@ -1722,8 +1642,13 @@ static void cal_md_settings(int md_id)
 	struct device_node *node2 = NULL;
 	int val;
 
-	snprintf(tmp_buf, sizeof(tmp_buf),
+	val = snprintf(tmp_buf, sizeof(tmp_buf),
 		"opt_md%d_support", (md_id + 1));
+	if (val < 0 || val >= sizeof(tmp_buf)) {
+		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+			"%s-%d:snprintf fail.val=%d\n", __func__, __LINE__, val);
+		return;
+	}
 	/* MTK_ENABLE_MD* */
 	val = ccci_get_opt_val(tmp_buf);
 	if (val > 0) {
@@ -1739,7 +1664,7 @@ static void cal_md_settings(int md_id)
 	/* MD*_SMEM_SIZE */
 	if (md_id == MD_SYS1) {
 		/* For cldma case */
-		node_name = "mediatek,mdcldma";
+		node_name = "mediatek,mddriver";
 		/* For ccif case */
 		node_name2 = "mediatek,ap_ccif0";
 	} else if (md_id == MD_SYS2) {
@@ -1955,6 +1880,7 @@ _get_wm_id_done:
 	rat_cfg = compatible_convert(rat_cfg);
 	return ap_rat_bitmap_to_md_bitmap(rat_cfg);
 }
+EXPORT_SYMBOL(get_wm_bitmap_for_ubin);
 
 int get_ubin_img_type(void)
 {
@@ -2007,6 +1933,7 @@ int get_md_img_type(int md_id)
 		return md_support_val;
 	return 0;
 }
+EXPORT_SYMBOL(get_md_img_type);
 
 int check_md_type(int data)
 {
@@ -2018,17 +1945,18 @@ int check_md_type(int data)
 		return val;
 	/* check md view md type */
 	if ((val >> 8) == (MD_CAP_ENHANCE >> 8)) {
-			val &= MD_CAP_MASK;
-			val = compatible_convert(val);
-			for (i = 0;
-			i < (sizeof(legacy_ubin_rat_map)/sizeof(unsigned int));
-			i++) {
-				if (val == legacy_ubin_rat_map[i])
-					return LEGACY_UBIN_START_ID + i;
-			}
+		val &= MD_CAP_MASK;
+		val = compatible_convert(val);
+		for (i = 0;
+		i < (sizeof(legacy_ubin_rat_map)/sizeof(unsigned int));
+		i++) {
+			if (val == legacy_ubin_rat_map[i])
+				return LEGACY_UBIN_START_ID + i;
+		}
 	}
 	return 0;
 }
+EXPORT_SYMBOL(check_md_type);
 
 int get_legacy_md_type(int md_id)
 {
@@ -2054,10 +1982,11 @@ int get_legacy_md_type(int md_id)
 	}
 	return val;
 }
+EXPORT_SYMBOL(get_legacy_md_type);
 
 void ccci_md_mem_reserve(void)
 {
-	CCCI_UTIL_INF_MSG("ccci_md_mem_reserve phased out.\n");
+	CCCI_UTIL_INF_MSG("%s phased out.\n", __func__);
 }
 
 #ifdef CONFIG_OF_RESERVED_MEM
@@ -2065,7 +1994,6 @@ void ccci_md_mem_reserve(void)
 #define CCCI_MD2_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md2"
 #define CCCI_MD3_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md3_ccif"
 #define CCCI_MD1MD3_SMEM_RESERVED_KEY "mediatek,reserve-memory-ccci_share"
-#include <mt-plat/mtk_memcfg.h>
 int ccci_reserve_mem_of_init(struct reserved_mem *rmem)
 {
 	phys_addr_t rptr = 0;
@@ -2120,7 +2048,7 @@ int __init ccci_util_fo_init(void)
 	int idx;
 	struct device_node *node = NULL;
 
-	CCCI_UTIL_INF_MSG("ccci_util_fo_init 0.\n");
+	CCCI_UTIL_INF_MSG("%s 0.\n", __func__);
 
 	CCCI_UTIL_INF_MSG("Dump default setting(@P/K)\n");
 	ccci_dump_opt_tbl();
@@ -2143,6 +2071,6 @@ int __init ccci_util_fo_init(void)
 		CCCI_UTIL_INF_MSG("using v2.\n");
 		cal_md_settings_v2(node);
 	}
-	CCCI_UTIL_INF_MSG("ccci_util_fo_init 2.\n");
+	CCCI_UTIL_INF_MSG("%s 2.\n", __func__);
 	return 0;
 }

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -98,10 +90,17 @@ static int has_memory_session;
 
 static unsigned int session_config[MAX_SESSION_COUNT];
 static DEFINE_MUTEX(disp_session_lock);
+static DEFINE_MUTEX(disp_layer_lock);
 
 static dev_t mtk_disp_mgr_devno;
 static struct cdev *mtk_disp_mgr_cdev;
 static struct class *mtk_disp_mgr_class;
+
+/*---------------- variable for repaint start ------------------*/
+static DEFINE_MUTEX(repaint_queue_lock);
+static DECLARE_WAIT_QUEUE_HEAD(repaint_wq);
+static LIST_HEAD(repaint_job_queue);
+static LIST_HEAD(repaint_job_pool);
 
 static int mtk_disp_mgr_open(struct inode *inode, struct file *file)
 {
@@ -127,6 +126,15 @@ static int mtk_disp_mgr_flush(struct file *a_pstFile, fl_owner_t a_id)
 int _session_inited(struct disp_session_config config)
 {
 	return 0;
+}
+
+int disp_mgr_has_mem_session(void)
+{
+#if defined(MTK_FB_SHARE_WDMA0_SUPPORT)
+	return has_memory_session;
+#else
+	return 0;
+#endif
 }
 
 int disp_create_session(struct disp_session_config *config)
@@ -324,7 +332,7 @@ int _ioctl_prepare_present_fence(unsigned long arg)
 {
 	int ret = 0;
 	void __user *argp = (void __user *)arg;
-	struct fence_data data;
+	struct mtk_sync_create_fence_data data;
 	struct disp_present_fence pnt_fence;
 	static unsigned int fence_idx;
 	struct disp_sync_info *layer_info = NULL;
@@ -718,7 +726,7 @@ static int input_config_preprocess(struct disp_frame_cfg_t *cfg)
 
 				cfg->input_cfg[i].src_offset_x = 0;
 				cfg->input_cfg[i].src_offset_y = 0;
-				cfg->input_cfg[i].sur_aen = 0;
+				cfg->input_cfg[i].sur_aen = 1;
 				cfg->input_cfg[i].src_fmt = DISP_FORMAT_RGB888;
 				cfg->input_cfg[i].src_pitch =
 					cfg->input_cfg[i].src_width;
@@ -1002,6 +1010,11 @@ long _frame_config(unsigned long arg)
 		return -EFAULT;
 	}
 
+	if (disp_validate_ioctl_params(frame_cfg)) {
+		kfree(frame_cfg);
+		return -EINVAL;
+	}
+
 	DISPDBG("%s\n", __func__);
 	frame_cfg->setter = SESSION_USER_HWC;
 
@@ -1011,12 +1024,6 @@ long _frame_config(unsigned long arg)
 	}
 	if (frame_cfg->output_en)
 		output_config_preprocess(frame_cfg);
-
-	if (disp_validate_ioctl_params(frame_cfg)) {
-		disp_input_free_dirty_roi(frame_cfg);
-		kfree(frame_cfg);
-		return -EINVAL;
-	}
 
 	if (DISP_SESSION_TYPE(frame_cfg->session_id) == DISP_SESSION_PRIMARY)
 		primary_display_frame_cfg(frame_cfg);
@@ -1183,6 +1190,13 @@ int _ioctl_get_display_caps(unsigned long arg)
 						RSZ_ALIGNMENT_MARGIN;
 		caps_info.rsz_in_max[1] = RSZ_IN_MAX_HEIGHT;
 	}
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+		/*DynFPS*/
+		if (primary_display_is_support_DynFPS()) {
+			caps_info.disp_feature |= DISP_FEATURE_DYNFPS;
+			DISPMSG("%s,support DynFPS feature\n", __func__);
+		}
+#endif
 
 	if (copy_to_user(argp, &caps_info, sizeof(caps_info))) {
 		DISPERR("[FB]: copy_to_user failed! line:%d\n",
@@ -1283,7 +1297,9 @@ static long _ioctl_query_valid_layer(unsigned long arg)
 		return -EINVAL;
 	}
 
+	mutex_lock(&disp_layer_lock);
 	layering_rule_start(&disp_info_user, 0);
+	mutex_unlock(&disp_layer_lock);
 
 	if (copy_to_user(argp, &disp_info_user, sizeof(disp_info_user))) {
 		DISPERR("[FB]: copy_to_user failed! line:%d\n", __LINE__);
@@ -1364,6 +1380,39 @@ int set_session_mode(struct disp_session_config *config_info, int force)
 	return ret;
 }
 
+void trigger_repaint(int type)
+{
+	if (type > WAIT_FOR_REFRESH && type < REFRESH_TYPE_NUM) {
+		struct repaint_job_t *repaint_job;
+
+		/* get a repaint_job_t from pool */
+		mutex_lock(&repaint_queue_lock);
+		if (!list_empty(&repaint_job_pool)) {
+			repaint_job = list_first_entry(&repaint_job_pool,
+				struct repaint_job_t, link);
+			list_del_init(&repaint_job->link);
+		} else { /* create repaint_job_t if pool is empty */
+			repaint_job = kzalloc(sizeof(struct repaint_job_t),
+				GFP_KERNEL);
+			if (IS_ERR_OR_NULL(repaint_job)) {
+				disp_aee_print("allocate repaint_job_t fail\n");
+				return;
+			}
+			INIT_LIST_HEAD(&repaint_job->link);
+			DISPMSG("[REPAINT] allocate a new repaint_job_t\n");
+		}
+
+		/* init & insert repaint_job_t into queue */
+		repaint_job->type = type;
+		list_add_tail(&repaint_job->link, &repaint_job_queue);
+		mutex_unlock(&repaint_queue_lock);
+
+		DISPMSG("[REPAINT] insert repaint_job in queue, type:%d\n",
+				type);
+		wake_up_interruptible(&repaint_wq);
+	}
+}
+
 int _ioctl_set_session_mode(unsigned long arg)
 {
 	int ret = -1;
@@ -1386,7 +1435,38 @@ int _ioctl_set_session_mode(unsigned long arg)
 	}
 	return ret;
 }
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+/*--------------------------DynFPS start-------------------*/
+int _ioctl_get_multi_configs(unsigned long arg)
+{
+	int ret = 0;
+	void __user *argp = (void __user *)arg;
+	struct multi_configs multi_cfgs;
 
+	if (copy_from_user(&multi_cfgs,
+			argp, sizeof(multi_cfgs))) {
+		DISPINFO("[dfps] copy_from_user failed! line:%d\n",
+			__LINE__);
+		return -EFAULT;
+	}
+
+	ret = primary_display_get_multi_configs(&multi_cfgs);
+
+	if (ret != 0) {
+		DISPINFO("[dfps] %s fail! line:%d\n", __func__, __LINE__);
+		ret = -EFAULT;
+		return ret;
+	}
+	if (copy_to_user(argp, &multi_cfgs, sizeof(multi_cfgs))) {
+		DISPINFO("[dfps] copy_to_user failed! line:%d\n", __LINE__);
+		ret = -EFAULT;
+	}
+
+	return ret;
+
+}
+/*--------------------------DynFPS end-------------------*/
+#endif
 const char *_session_ioctl_spy(unsigned int cmd)
 {
 	switch (cmd) {
@@ -1426,6 +1506,8 @@ const char *_session_ioctl_spy(unsigned int cmd)
 		return "DISP_IOCTL_SET_SMARTBACKLIGHT";
 	case DISP_IOCTL_AAL_SET_PARAM:
 		return "DISP_IOCTL_AAL_SET_PARAM";
+	case DISP_IOCTL_AAL_GET_SIZE:
+		return "DISP_IOCTL_AAL_GET_SIZE";
 	case DISP_IOCTL_SET_GAMMALUT:
 		return "DISP_IOCTL_SET_GAMMALUT";
 	case DISP_IOCTL_SET_CCORR:
@@ -1466,6 +1548,8 @@ const char *_session_ioctl_spy(unsigned int cmd)
 		return "DISP_IOCTL_QUERY_VALID_LAYER";
 	case DISP_IOCTL_FRAME_CONFIG:
 		return "DISP_IOCTL_FRAME_CONFIG";
+	case DISP_IOCTL_GET_MULTI_CONFIGS:
+		return "DISP_IOCTL_GET_MULTI_CONFIGS";
 	default:
 		{
 			return "unknown";
@@ -1543,10 +1627,17 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	{
 		return _ioctl_set_scenario(arg);
 	}
+	case DISP_IOCTL_GET_MULTI_CONFIGS:
+	{
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+		return _ioctl_get_multi_configs(arg);
+#endif
+	}
 	case DISP_IOCTL_AAL_EVENTCTL:
 	case DISP_IOCTL_AAL_GET_HIST:
 	case DISP_IOCTL_AAL_INIT_REG:
 	case DISP_IOCTL_AAL_SET_PARAM:
+	case DISP_IOCTL_AAL_GET_SIZE:
 	case DISP_IOCTL_SET_SMARTBACKLIGHT:
 	case DISP_IOCTL_SET_GAMMALUT:
 	case DISP_IOCTL_SET_CCORR:
@@ -1748,6 +1839,7 @@ static long mtk_disp_mgr_compat_ioctl(struct file *file, unsigned int cmd,
 	case DISP_IOCTL_AAL_EVENTCTL:
 	case DISP_IOCTL_AAL_INIT_REG:
 	case DISP_IOCTL_AAL_SET_PARAM:
+	case DISP_IOCTL_AAL_GET_SIZE:
 	case DISP_IOCTL_SET_SMARTBACKLIGHT:
 #ifndef NO_PQ_IOCTL
 		{

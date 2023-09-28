@@ -22,21 +22,11 @@ ccflags-y += -I$(srctree)/drivers/staging/android/ion \
              -I$(srctree)/drivers/staging/android/ion/mtk
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/smi/
 
-obj-y += camera_rsc_dummy.o
-obj-y += engine_request.o
+obj-$(CONFIG_MTK_CAMERA_ISP_RSC_SUPPORT) += camera_rsc.o
+camera_rsc-objs += engine_request.o
 
-ifeq ($(CONFIG_MACH_MT6758),y)
-  obj-$(CONFIG_MTK_CAMERA_ISP_RSC_SUPPORT) += $(MTK_PLATFORM)/camera_rsc.o
-endif
-
-ifeq ($(CONFIG_MACH_MT6771),y)
-  obj-$(CONFIG_MTK_CAMERA_ISP_RSC_SUPPORT) += isp_50/camera_rsc.o
-endif
-
-ifeq ($(CONFIG_MACH_MT6775),y)
-  obj-$(CONFIG_MTK_CAMERA_ISP_RSC_SUPPORT) += isp_50/camera_rsc.o
-
-endif
 ifeq ($(CONFIG_MACH_MT6779),y)
-  obj-$(CONFIG_MTK_CAMERA_ISP_RSC_SUPPORT) += mt6779/camera_rsc.o
+  camera_rsc-objs += $(MTK_PLATFORM)/camera_rsc.o
+else
+  camera_rsc-objs += isp50/camera_rsc.o
 endif

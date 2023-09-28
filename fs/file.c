@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/file.c
  *
@@ -10,18 +11,13 @@
 #include <linux/export.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
-#include <linux/mmzone.h>
-#include <linux/time.h>
-#include <linux/sched.h>
+#include <linux/sched/signal.h>
 #include <linux/slab.h>
-#include <linux/vmalloc.h>
 #include <linux/file.h>
 #include <linux/fdtable.h>
 #include <linux/bitops.h>
-#include <linux/interrupt.h>
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
-#include <linux/workqueue.h>
 
 unsigned int sysctl_nr_open __read_mostly = 1024*1024;
 unsigned int sysctl_nr_open_min = BITS_PER_LONG;
@@ -29,21 +25,6 @@ unsigned int sysctl_nr_open_min = BITS_PER_LONG;
 #define __const_min(x, y) ((x) < (y) ? (x) : (y))
 unsigned int sysctl_nr_open_max =
 	__const_min(INT_MAX, ~(size_t)0/sizeof(void *)) & -BITS_PER_LONG;
-
-static void *alloc_fdmem(size_t size)
-{
-	/*
-	 * Very large allocations can stress page reclaim, so fall back to
-	 * vmalloc() if the allocation size will be considered "large" by the VM.
-	 */
-	if (size <= (PAGE_SIZE << PAGE_ALLOC_COSTLY_ORDER)) {
-		void *data = kmalloc(size, GFP_KERNEL_ACCOUNT |
-				     __GFP_NOWARN | __GFP_NORETRY);
-		if (data != NULL)
-			return data;
-	}
-	return __vmalloc(size, GFP_KERNEL_ACCOUNT | __GFP_HIGHMEM, PAGE_KERNEL);
-}
 
 static void __free_fdtable(struct fdtable *fdt)
 {
@@ -89,7 +70,7 @@ static void copy_fd_bitmaps(struct fdtable *nfdt, struct fdtable *ofdt,
  */
 static void copy_fdtable(struct fdtable *nfdt, struct fdtable *ofdt)
 {
-	unsigned int cpy, set;
+	size_t cpy, set;
 
 	BUG_ON(nfdt->max_fds < ofdt->max_fds);
 
@@ -131,13 +112,14 @@ static struct fdtable * alloc_fdtable(unsigned int nr)
 	if (!fdt)
 		goto out;
 	fdt->max_fds = nr;
-	data = alloc_fdmem(nr * sizeof(struct file *));
+	data = kvmalloc_array(nr, sizeof(struct file *), GFP_KERNEL_ACCOUNT);
 	if (!data)
 		goto out_fdt;
 	fdt->fd = data;
 
-	data = alloc_fdmem(max_t(size_t,
-				 2 * nr / BITS_PER_BYTE + BITBIT_SIZE(nr), L1_CACHE_BYTES));
+	data = kvmalloc(max_t(size_t,
+				 2 * nr / BITS_PER_BYTE + BITBIT_SIZE(nr), L1_CACHE_BYTES),
+				 GFP_KERNEL_ACCOUNT);
 	if (!data)
 		goto out_arr;
 	fdt->open_fds = data;
@@ -404,7 +386,7 @@ static struct fdtable *close_files(struct files_struct * files)
 				struct file * file = xchg(&fdt->fd[i], NULL);
 				if (file) {
 					filp_close(file, files);
-					cond_resched_rcu_qs();
+					cond_resched();
 				}
 			}
 			i++;
@@ -492,148 +474,6 @@ static unsigned int find_next_fd(struct fdtable *fdt, unsigned int start)
 	return find_next_zero_bit(fdt->open_fds, maxfd, start);
 }
 
-#ifdef CONFIG_MTK_FD_LEAK_DETECT
-#define FD_CHECK_NAME_SIZE 256
-/* Declare a radix tree to construct fd set tree */
-static RADIX_TREE(over_fd_tree, GFP_KERNEL);
-static LIST_HEAD(fd_listhead);
-static DEFINE_MUTEX(over_fd_mutex);
-static int dump_current_open_files;
-
-struct over_fd_entry {
-	int num_of_fd;
-	char name[FD_CHECK_NAME_SIZE];
-	int hash;
-	struct list_head fd_link;
-};
-
-/*
- * Get File Name from FD value
- */
-static long get_file_name_from_fd(struct files_struct *files,
-		int fd, int procid, struct over_fd_entry *res_name)
-{
-	char *tmp;
-	char *pathname;
-	struct file *file;
-	struct path path;
-
-	spin_lock(&files->file_lock);
-	file = fget(fd);
-	if (!file) {
-		spin_unlock(&files->file_lock);
-		return 0;
-	}
-	path_get(&file->f_path);
-	path = file->f_path;
-	fput(file);
-	spin_unlock(&files->file_lock);
-	tmp = (char *)__get_free_page(GFP_TEMPORARY);
-	if (!tmp)
-		return 0;
-
-	pathname = d_path(&path, tmp, PAGE_SIZE);
-	path_put(&path);
-
-	if (IS_ERR(pathname)) {
-		free_page((unsigned long)tmp);
-		return PTR_ERR(pathname);
-	}  /* do something here with pathname */
-
-	if (pathname != NULL && res_name->name != NULL) {
-		strncpy(res_name->name, pathname, FD_CHECK_NAME_SIZE - 1);
-		res_name->name[FD_CHECK_NAME_SIZE - 1] = '\0';
-	}
-
-	free_page((unsigned long)tmp);
-	return 1;
-}
-
-static unsigned int get_hash(char *name)
-{
-	return full_name_hash(NULL, name, strlen(name));
-}
-
-static struct over_fd_entry *fd_lookup(unsigned int hash)
-{
-	return radix_tree_lookup(&over_fd_tree, hash);
-}
-
-static void fd_insert(struct over_fd_entry *entry)
-{
-	unsigned int hash = get_hash(entry->name);
-	struct over_fd_entry *find_entry = fd_lookup(hash);
-
-	/* Can't find the element, just add the element */
-	if (!find_entry) {
-		entry->num_of_fd = 1;
-		entry->hash = hash;
-		list_add_tail(&entry->fd_link, &fd_listhead);
-		radix_tree_insert(&over_fd_tree, hash, (void *)entry);
-	} else {	/* Cover the original element */
-		find_entry->num_of_fd = find_entry->num_of_fd+1;
-		kfree(entry);
-	}
-}
-
-static void fd_delete(unsigned int hash)
-{
-	radix_tree_delete(&over_fd_tree, hash);
-}
-
-void fd_show_open_files(pid_t pid,
-		struct files_struct *files, struct fdtable *fdt)
-{
-	int i = 0;
-	struct over_fd_entry *lentry;
-	long result;
-	int num_of_entry;
-	int sum_fds_of_pid = 0;
-
-	mutex_lock(&over_fd_mutex);
-	for (i = 0; i < fdt->max_fds; i++) {
-		struct over_fd_entry *entry = kzalloc(
-				sizeof(struct over_fd_entry), GFP_KERNEL);
-
-		if (entry) {
-			memset(entry->name, 0, sizeof(entry->name));
-			result = get_file_name_from_fd(files, i, pid, entry);
-			if (result == 1) {
-				fd_insert(entry);
-				sum_fds_of_pid++;
-			}
-		}
-	}
-
-	for (; ;) {
-		if (list_empty(&fd_listhead))
-			break;
-
-		lentry = list_entry((&fd_listhead)->next,
-				struct over_fd_entry, fd_link);
-		if (lentry != NULL) {
-			num_of_entry = lentry->num_of_fd;
-			if (lentry->name != NULL)
-				pr_info("[FDLEAK]OverAllocFDError(PID:%d  fileName:%s Num:%d)\n",
-						pid, lentry->name,
-						num_of_entry);
-			else
-				pr_info("[FDLEAK]OverAllocFDError(PID:%d fileName:%s Num:%d)\n",
-						pid, "NULL", num_of_entry);
-			list_del((&fd_listhead)->next);
-			fd_delete(lentry->hash);
-			kfree(lentry);
-		}
-	}
-
-	if (sum_fds_of_pid)
-		pr_info("[FDLEAK]OverAllocFDError(PID:%d totalFDs:%d)\n",
-				pid, sum_fds_of_pid);
-
-	mutex_unlock(&over_fd_mutex);
-}
-#endif
-
 /*
  * allocate a file descriptor, mark it busy.
  */
@@ -692,17 +532,6 @@ repeat:
 
 out:
 	spin_unlock(&files->file_lock);
-#ifdef CONFIG_MTK_FD_LEAK_DETECT
-	if (error == -EMFILE && !dump_current_open_files) {
-		/*add Backbone into FD white list for skype*/
-		/*if (strcmp(current->comm, "Backbone") != 0) {*/
-		dump_current_open_files = 0x1;
-		pr_info("[FDLEAK][%d:%s]fd over RLIMIT_NOFILE:%ld\n",
-			current->pid, current->comm, rlimit(RLIMIT_NOFILE));
-		fd_show_open_files(current->pid, files, fdt);
-		/*}*/
-	}
-#endif
 	return error;
 }
 
@@ -760,13 +589,16 @@ void __fd_install(struct files_struct *files, unsigned int fd,
 {
 	struct fdtable *fdt;
 
-	might_sleep();
 	rcu_read_lock_sched();
 
-	while (unlikely(files->resize_in_progress)) {
+	if (unlikely(files->resize_in_progress)) {
 		rcu_read_unlock_sched();
-		wait_event(files->resize_wait, !files->resize_in_progress);
-		rcu_read_lock_sched();
+		spin_lock(&files->file_lock);
+		fdt = files_fdtable(files);
+		BUG_ON(fdt->fd[fd] != NULL);
+		rcu_assign_pointer(fdt->fd[fd], file);
+		spin_unlock(&files->file_lock);
+		return;
 	}
 	/* coupled with smp_wmb() in expand_fdtable() */
 	smp_rmb();
@@ -799,7 +631,6 @@ int __close_fd(struct files_struct *files, unsigned fd)
 	if (!file)
 		goto out_unlock;
 	rcu_assign_pointer(fdt->fd[fd], NULL);
-	__clear_close_on_exec(fd, fdt);
 	__put_unused_fd(files, fd);
 	spin_unlock(&files->file_lock);
 	return filp_close(file, files);
@@ -808,6 +639,7 @@ out_unlock:
 	spin_unlock(&files->file_lock);
 	return -EBADF;
 }
+EXPORT_SYMBOL(__close_fd); /* for ksys_close() */
 
 void do_close_on_exec(struct files_struct *files)
 {
@@ -1040,7 +872,7 @@ out_unlock:
 	return err;
 }
 
-SYSCALL_DEFINE3(dup3, unsigned int, oldfd, unsigned int, newfd, int, flags)
+static int ksys_dup3(unsigned int oldfd, unsigned int newfd, int flags)
 {
 	int err = -EBADF;
 	struct file *file;
@@ -1074,6 +906,11 @@ out_unlock:
 	return err;
 }
 
+SYSCALL_DEFINE3(dup3, unsigned int, oldfd, unsigned int, newfd, int, flags)
+{
+	return ksys_dup3(oldfd, newfd, flags);
+}
+
 SYSCALL_DEFINE2(dup2, unsigned int, oldfd, unsigned int, newfd)
 {
 	if (unlikely(newfd == oldfd)) { /* corner case */
@@ -1086,10 +923,10 @@ SYSCALL_DEFINE2(dup2, unsigned int, oldfd, unsigned int, newfd)
 		rcu_read_unlock();
 		return retval;
 	}
-	return sys_dup3(oldfd, newfd, 0);
+	return ksys_dup3(oldfd, newfd, 0);
 }
 
-SYSCALL_DEFINE1(dup, unsigned int, fildes)
+int ksys_dup(unsigned int fildes)
 {
 	int ret = -EBADF;
 	struct file *file = fget_raw(fildes);
@@ -1102,6 +939,11 @@ SYSCALL_DEFINE1(dup, unsigned int, fildes)
 			fput(file);
 	}
 	return ret;
+}
+
+SYSCALL_DEFINE1(dup, unsigned int, fildes)
+{
+	return ksys_dup(fildes);
 }
 
 int f_dupfd(unsigned int from, struct file *file, unsigned flags)

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __CCCI_FSM_INTERNAL_H__
@@ -16,7 +8,8 @@
 
 #include <linux/list.h>
 #include <linux/wait.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h> /* local_clock() */
+
 #include <linux/kthread.h>
 #include <linux/delay.h>
 #include <linux/cdev.h>
@@ -34,19 +27,20 @@
 #include "ccci_modem.h"
 #include "ccci_hif.h"
 #include "ccci_port.h"
+#include "port_t.h"
 
 /************ enumerations ************/
 
-typedef enum {
+enum {
 	CCCI_FSM_INVALID = 0,
 	CCCI_FSM_GATED,
 	CCCI_FSM_STARTING,
 	CCCI_FSM_READY,
 	CCCI_FSM_STOPPING,
 	CCCI_FSM_EXCEPTION,
-} CCCI_FSM_STATE;
+};
 
-typedef enum {
+enum CCCI_FSM_EVENT {
 	CCCI_EVENT_INVALID = 0,
 	CCCI_EVENT_HS1,
 	CCCI_EVENT_FS_IN,
@@ -57,9 +51,9 @@ typedef enum {
 	CCCI_EVENT_MD_EX_REC_OK,
 	CCCI_EVENT_MD_EX_PASS,
 	CCCI_EVENT_MAX,
-} CCCI_FSM_EVENT;
+};
 
-typedef enum {
+enum CCCI_FSM_COMMAND {
 	CCCI_COMMAND_INVALID = 0,
 	CCCI_COMMAND_START, /* from md_init */
 	CCCI_COMMAND_STOP, /* from md_init */
@@ -67,30 +61,30 @@ typedef enum {
 	CCCI_COMMAND_EE, /* from MD */
 	CCCI_COMMAND_MD_HANG, /* from status polling thread */
 	CCCI_COMMAND_MAX,
-} CCCI_FSM_COMMAND;
+};
 
-typedef enum {
+enum CCCI_EE_REASON {
 	EXCEPTION_NONE = 0,
 	EXCEPTION_HS1_TIMEOUT,
 	EXCEPTION_HS2_TIMEOUT,
 	EXCEPTION_WDT,
 	EXCEPTION_EE,
 	EXCEPTION_MD_NO_RESPONSE,
-} CCCI_EE_REASON;
+};
 
-typedef enum {
+enum CCCI_FSM_POLLER_STATE {
 	FSM_POLLER_INVALID = 0,
 	FSM_POLLER_WAITING_RESPONSE,
 	FSM_POLLER_RECEIVED_RESPONSE,
-} CCCI_FSM_POLLER_STATE;
+};
 
-typedef enum {
+enum {
 	SCP_CCCI_STATE_INVALID = 0,
 	SCP_CCCI_STATE_BOOTING = 1,
 	SCP_CCCI_STATE_RBREADY = 2,
-} CCCI_FSM_SCP_STATE;
+};
 
-typedef enum {
+enum CCCI_MD_MSG {
 	CCCI_MD_MSG_FORCE_STOP_REQUEST = 0xFAF50001,
 	CCCI_MD_MSG_FLIGHT_STOP_REQUEST,
 	CCCI_MD_MSG_FORCE_START_REQUEST,
@@ -102,7 +96,7 @@ typedef enum {
 	CCCI_MD_MSG_STORE_NVRAM_MD_TYPE,
 	CCCI_MD_MSG_CFG_UPDATE,
 	CCCI_MD_MSG_RANDOM_PATTERN,
-} CCCI_MD_MSG;
+};
 
 enum {
 	/* also used to check EE flow done */
@@ -131,11 +125,11 @@ enum {
 	MD_EE_CASE_WDT,
 };
 
-typedef enum {
+enum MDEE_DUMP_LEVEL {
 	MDEE_DUMP_LEVEL_BOOT_FAIL,
 	MDEE_DUMP_LEVEL_STAGE1,
 	MDEE_DUMP_LEVEL_STAGE2,
-} MDEE_DUMP_LEVEL;
+};
 
 enum ccci_ipi_op_id {
 	CCCI_OP_SCP_STATE,
@@ -191,7 +185,7 @@ struct ccci_fsm_scp {
 
 struct ccci_fsm_poller {
 	int md_id;
-	CCCI_FSM_POLLER_STATE poller_state;
+	enum CCCI_FSM_POLLER_STATE poller_state;
 	struct task_struct *poll_thread;
 	wait_queue_head_t status_rx_wq;
 	unsigned long long latest_poll_start_time;
@@ -201,7 +195,7 @@ struct ccci_fsm_ee;
 struct md_ee_ops {
 	 void (*set_ee_pkg)(struct ccci_fsm_ee *ee_ctl, char *data, int len);
 	 void (*dump_ee_info)(struct ccci_fsm_ee *ee_ctl,
-				MDEE_DUMP_LEVEL level, int more_info);
+			enum MDEE_DUMP_LEVEL level, int more_info);
 };
 
 struct ccci_fsm_ee {
@@ -242,7 +236,7 @@ struct ccci_fsm_ctl {
 	struct task_struct *fsm_thread;
 	atomic_t fs_ongoing;
 	char wakelock_name[32];
-	struct wakeup_source wakelock;
+	struct wakeup_source *wakelock;
 
 	unsigned long boot_count; /* for throttling feature */
 
@@ -254,14 +248,14 @@ struct ccci_fsm_ctl {
 
 struct ccci_fsm_event {
 	struct list_head entry;
-	CCCI_FSM_EVENT event_id;
+	enum CCCI_FSM_EVENT event_id;
 	unsigned int length;
 	unsigned char data[0];
 };
 
 struct ccci_fsm_command {
 	struct list_head entry;
-	CCCI_FSM_COMMAND cmd_id;
+	enum CCCI_FSM_COMMAND cmd_id;
 	unsigned int flag;
 	int complete; /* -1: fail; 0: on-going; 1: success */
 	wait_queue_head_t complete_wq;
@@ -271,8 +265,8 @@ struct ccci_fsm_command {
 /************ APIs ************/
 
 int fsm_append_command(struct ccci_fsm_ctl *ctl,
-	CCCI_FSM_COMMAND cmd_id, unsigned int flag);
-int fsm_append_event(struct ccci_fsm_ctl *ctl, CCCI_FSM_EVENT event_id,
+	enum CCCI_FSM_COMMAND cmd_id, unsigned int flag);
+int fsm_append_event(struct ccci_fsm_ctl *ctl, enum CCCI_FSM_EVENT event_id,
 	unsigned char *data, unsigned int length);
 
 int fsm_scp_init(struct ccci_fsm_scp *scp_ctl);
@@ -283,7 +277,7 @@ int fsm_sys_init(void);
 
 struct ccci_fsm_ctl *fsm_get_entity_by_device_number(dev_t dev_n);
 struct ccci_fsm_ctl *fsm_get_entity_by_md_id(int md_id);
-int fsm_monitor_send_message(int md_id, CCCI_MD_MSG msg, u32 resv);
+int fsm_monitor_send_message(int md_id, enum CCCI_MD_MSG msg, u32 resv);
 int fsm_ccism_init_ack_handler(int md_id, int data);
 
 void fsm_md_bootup_timeout_handler(struct ccci_fsm_ee *ee_ctl);
@@ -303,8 +297,5 @@ extern void ccci_set_mem_access_protection_second_stage(int md_id);
 #endif
 extern void mdee_set_ex_start_str(struct ccci_fsm_ee *ee_ctl,
 	unsigned int type, char *str);
-
-int get_mdinit_killed(void);
-
 #endif /* __CCCI_FSM_INTERNAL_H__ */
 

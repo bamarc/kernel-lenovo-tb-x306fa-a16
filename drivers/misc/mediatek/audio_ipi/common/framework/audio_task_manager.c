@@ -1,15 +1,6 @@
-/*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// Copyright (c) 2018 MediaTek Inc.
 
 #include "audio_task_manager.h"
 
@@ -37,7 +28,6 @@
 #include "audio_ipi_queue.h"
 #include "audio_messenger_ipi.h"
 
-
 #ifdef CONFIG_MTK_DO /* with DO */
 static DEFINE_MUTEX(audio_load_task_mutex);
 
@@ -48,7 +38,6 @@ static DEFINE_MUTEX(audio_load_task_mutex);
 #define DO_SET_NAME_CALL     "AUDIO_CALL"
 #define DO_SET_NAME_MP3_VOW  "AUDIO_MP3_VOW"
 #endif
-
 
 struct audio_task_t {
 #ifdef CONFIG_MTK_DO /* with DO */
@@ -64,8 +53,6 @@ struct audio_task_t {
 static struct audio_task_t g_audio_task_array[TASK_SCENE_SIZE];
 
 static char *g_current_do_name;
-
-
 
 #ifdef CONFIG_MTK_DO /* with DO */
 static char *get_feature_name(const uint8_t task_scene)
@@ -103,7 +90,6 @@ static char *get_feature_name(const uint8_t task_scene)
 
 static char *get_do_name(const uint8_t task_scene)
 {
-#if 1
 	/*
 	 * DO name defined in:
 	 *     repo: alps/vendor/mediatek/proprietary/tinysys/freertos/source
@@ -131,45 +117,8 @@ static char *get_do_name(const uint8_t task_scene)
 	}
 
 	return do_name;
-#else
-	char *feature_name = g_audio_task_array[task_scene].feature_name;
-	struct do_list_node *all_do_info = mt_do_get_do_infos();
-
-	struct do_list_node *do_node = NULL;
-	struct do_list_node *feature_node = NULL;
-
-	char *do_name = NULL;
-
-
-	do_node = all_do_info;
-	while (do_node != NULL) {
-		feature_node = do_node->features;
-		while (feature_node != NULL) {
-			if (!strcmp(feature_node->name, feature_name)) {
-				do_name = do_node->name;
-				break;
-			}
-			feature_node = feature_node->next;
-		}
-		if (do_name != NULL)
-			break;
-		do_node = do_node->next;
-	}
-
-
-	if (do_name != NULL)
-		pr_debug("get feature %s in DO set %s\n",
-			 feature_name, do_name);
-
-	return do_name;
-#endif
 }
 #endif /* end of CONFIG_MTK_DO */
-
-
-
-
-
 
 int audio_task_register_callback(
 	const uint8_t task_scene,
@@ -201,14 +150,11 @@ int audio_task_register_callback(
 	return 0;
 }
 
-
-
 #ifdef CONFIG_MTK_DO /* with DO */
 static void load_target_tasks(char *target_do_name)
 {
 	struct audio_task_t *task = NULL;
 	int i = 0;
-
 
 	for (i = 0; i < TASK_SCENE_SIZE; i++) {
 		task = &g_audio_task_array[i];
@@ -223,10 +169,8 @@ static void load_target_tasks(char *target_do_name)
 	}
 }
 
-
 static void unload_current_tasks(void)
 {
-
 	struct audio_task_t *task = NULL;
 	int i = 0;
 
@@ -247,7 +191,6 @@ static void unload_current_tasks(void)
 	}
 }
 #endif
-
 
 int audio_load_task(const uint8_t task_scene)
 {
@@ -291,9 +234,7 @@ int audio_load_task(const uint8_t task_scene)
 
 	g_current_do_name = target_do_name;
 
-
 audio_load_task_exit:
-
 	mutex_unlock(&audio_load_task_mutex);
 
 	pr_debug("%s(-), task_scene: %d\n", __func__, task_scene);
@@ -301,14 +242,12 @@ audio_load_task_exit:
 #endif /* end of CONFIG_MTK_DO */
 }
 
-
 void audio_task_manager_init(void)
 {
 	g_current_do_name = NULL;
 
 	memset(g_audio_task_array, 0, sizeof(g_audio_task_array));
 }
-
 
 void audio_task_manager_deinit(void)
 {
@@ -325,5 +264,4 @@ void audio_task_manager_deinit(void)
 		}
 	}
 }
-
 

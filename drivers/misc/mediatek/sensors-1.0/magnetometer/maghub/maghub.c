@@ -1,15 +1,6 @@
-/* maghub.c - maghub compass driver
- *
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "[Msensor] " fmt
@@ -29,13 +20,13 @@ static struct mag_init_info maghub_init_info;
 static int maghub_init_flag = -1;
 static DEFINE_SPINLOCK(calibration_lock);
 
-typedef enum {
+enum {
 	MAG_FUN_DEBUG = 0x01,
 	MAG_MDATA_DEBUG = 0X02,
 	MAG_ODATA_DEBUG = 0X04,
 	MAG_CTR_DEBUG = 0X08,
 	MAG_IPI_DEBUG = 0x10,
-} MAG_TRC;
+};
 struct maghub_ipi_data {
 	int		direction;
 	int32_t dynamic_cali[MAGHUB_AXES_NUM];
@@ -59,7 +50,7 @@ static int maghub_m_setPowerMode(bool enable)
 	pr_debug("magnetic enable value = %d\n", enable);
 	res = sensor_enable_to_hub(ID_MAGNETIC, enable);
 	if (res < 0)
-		pr_err("maghub_m_setPowerMode is failed!!\n");
+		pr_err("%s is failed!!\n", __func__);
 
 	return res;
 }
@@ -109,14 +100,14 @@ static int maghub_ReadChipInfo(char *buf, int bufsize)
 	return 0;
 }
 
-static ssize_t show_chipinfo_value(struct device_driver *ddri, char *buf)
+static ssize_t chipinfo_show(struct device_driver *ddri, char *buf)
 {
 	char strbuf[MAGHUB_BUFSIZE] = {0};
 
 	maghub_ReadChipInfo(strbuf, MAGHUB_BUFSIZE);
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
-static ssize_t show_sensordata_value(struct device_driver *ddri,
+static ssize_t sensordata_show(struct device_driver *ddri,
 	char *buf)
 {
 	char strbuf[MAGHUB_BUFSIZE] = {0};
@@ -126,7 +117,7 @@ static ssize_t show_sensordata_value(struct device_driver *ddri,
 	maghub_GetMData(strbuf, MAGHUB_BUFSIZE);
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
-static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
+static ssize_t trace_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t res = 0;
 	struct maghub_ipi_data *obj = mag_ipi_data;
@@ -139,7 +130,7 @@ static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
 	res = snprintf(buf, PAGE_SIZE, "0x%04X\n", atomic_read(&obj->trace));
 	return res;
 }
-static ssize_t store_trace_value(struct device_driver *ddri,
+static ssize_t trace_store(struct device_driver *ddri,
 	const char *buf, size_t count)
 {
 	struct maghub_ipi_data *obj = mag_ipi_data;
@@ -166,7 +157,7 @@ static ssize_t store_trace_value(struct device_driver *ddri,
 	return count;
 }
 
-static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
+static ssize_t orientation_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t _tLength = 0;
 	struct maghub_ipi_data *obj = mag_ipi_data;
@@ -179,7 +170,7 @@ static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
 	return _tLength;
 }
 
-static ssize_t store_chip_orientation(struct device_driver *ddri,
+static ssize_t orientation_store(struct device_driver *ddri,
 	const char *buf, size_t tCount)
 {
 	int _nDirection = 0, err = 0;
@@ -209,19 +200,18 @@ static ssize_t store_chip_orientation(struct device_driver *ddri,
 	return tCount;
 }
 
-static ssize_t show_regiter_map(struct device_driver *ddri, char *buf)
+static ssize_t regmap_show(struct device_driver *ddri, char *buf)
 {
 
 	ssize_t _tLength = 0;
 
 	return _tLength;
 }
-static DRIVER_ATTR(chipinfo, 0444, show_chipinfo_value, NULL);
-static DRIVER_ATTR(sensordata, 0444, show_sensordata_value, NULL);
-static DRIVER_ATTR(trace, 0644, show_trace_value, store_trace_value);
-static DRIVER_ATTR(orientation, 0644,
-	show_chip_orientation, store_chip_orientation);
-static DRIVER_ATTR(regmap, 0444, show_regiter_map, NULL);
+static DRIVER_ATTR_RO(chipinfo);
+static DRIVER_ATTR_RO(sensordata);
+static DRIVER_ATTR_RW(trace);
+static DRIVER_ATTR_RW(orientation);
+static DRIVER_ATTR_RO(regmap);
 static struct driver_attribute *maghub_attr_list[] = {
 	&driver_attr_chipinfo,
 	&driver_attr_sensordata,
@@ -430,9 +420,14 @@ static int maghub_open_report_data(int open)
 
 static int maghub_get_data(int *x, int *y, int *z, int *status)
 {
-	char buff[MAGHUB_BUFSIZE] = {0};
+	char buff[MAGHUB_BUFSIZE] = { 0 };
+	int ret;
 
-	maghub_GetMData(buff, MAGHUB_BUFSIZE);
+	ret = maghub_GetMData(buff, MAGHUB_BUFSIZE);
+	if (ret < 0) {
+		pr_err("maghub_GetMData fail, ret:%d\n", ret);
+		return ret;
+	}
 
 	if (sscanf(buff, "%x %x %x %x", x, y, z, status) != 4)
 		pr_err("maghub_m_get_data sscanf fail!!\n");
@@ -496,7 +491,7 @@ static int maghub_factory_get_data(int32_t data[3], int *status)
 }
 static int maghub_factory_get_raw_data(int32_t data[3])
 {
-	pr_debug("do not support maghub_factory_get_raw_data!\n");
+	pr_debug("%s do not support!\n", __func__);
 	return 0;
 }
 static int maghub_factory_enable_calibration(void)

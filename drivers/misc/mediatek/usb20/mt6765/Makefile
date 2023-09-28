@@ -30,10 +30,6 @@ endif
 # for ep0 test
 ccflags-y += -I$(srctree)/drivers/usb/core/
 
-ifeq ($(TARGET_FACTORY_VERSION),true)
-subdir-ccflags-y += -DFACTORY_VERSION
-endif
-
 obj-$(CONFIG_USB_MTK_HDRC)	:= usb20.o usb20_phy.o
 obj-$(CONFIG_USB_MTK_HDRC)  += usb20_host.o
 obj-$(CONFIG_USBIF_COMPLIANCE)   += usb20_otg_if.o

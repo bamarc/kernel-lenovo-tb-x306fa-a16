@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -16,6 +8,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/platform_device.h>
 #include <linux/of_address.h>
+#include <linux/power_supply.h>
 
 #include "musb_core.h"
 #include "mtk_musb.h"
@@ -23,7 +16,6 @@
 #include "usb20.h"
 
 #include <mt-plat/mtk_boot_common.h>
-#include <mt-plat/charger_type.h>
 
 #ifdef FPGA_PLATFORM
 #include <linux/i2c.h>
@@ -38,7 +30,7 @@
 #include <mt-plat/mtk_usb2jtag.h>
 #endif
 
-#ifndef FPGA_PLATFORM
+#if defined(CONFIG_MTK_BASE_POWER)
 #include "mtk_spm_resource_req.h"
 
 static int dpidle_status = USB_DPIDLE_ALLOWED;
@@ -53,10 +45,8 @@ static DEFINE_SPINLOCK(usb_hal_dpidle_lock);
 
 static void issue_dpidle_timer(void);
 
-static void dpidle_timer_wakeup_func(unsigned long data)
+static void dpidle_timer_wakeup_func(struct timer_list *timer)
 {
-	struct timer_list *timer = (struct timer_list *)data;
-
 	DBG_LIMIT(1, "dpidle_timer<%p> alive", timer);
 	DBG(2, "dpidle_timer<%p> alive...\n", timer);
 
@@ -74,9 +64,7 @@ static void issue_dpidle_timer(void)
 		return;
 
 	DBG(2, "add dpidle_timer<%p>\n", timer);
-	init_timer(timer);
-	timer->function = dpidle_timer_wakeup_func;
-	timer->data = (unsigned long)timer;
+	timer_setup(timer, dpidle_timer_wakeup_func, 0);
 	timer->expires = jiffies + msecs_to_jiffies(DPIDLE_TIMER_INTERVAL_MS);
 	add_timer(timer);
 }
@@ -195,6 +183,43 @@ static const struct of_device_id apusb_of_ids[] = {
 
 MODULE_DEVICE_TABLE(of, apusb_of_ids);
 
+static int mt_usb_psy_notifier(struct notifier_block *nb,
+				unsigned long event, void *ptr)
+{
+	struct musb *musb = container_of(nb, struct musb, psy_nb);
+	struct power_supply *psy = ptr;
+
+	if (event == PSY_EVENT_PROP_CHANGED && psy == musb->usb_psy) {
+
+		DBG(0, "psy=%s, event=%d", psy->desc->name, event);
+
+		if (usb_cable_connected(musb))
+			mt_usb_connect();
+		else
+			mt_usb_disconnect();
+	}
+	return NOTIFY_DONE;
+}
+
+static int mt_usb_psy_init(struct musb *musb)
+{
+	int ret = 0;
+	struct device *dev = musb->controller->parent;
+
+	musb->usb_psy = devm_power_supply_get_by_phandle(dev, "charger");
+	if (IS_ERR_OR_NULL(musb->usb_psy)) {
+		DBG(0, "couldn't get usb_psy\n");
+		return -EINVAL;
+	}
+
+	musb->psy_nb.notifier_call = mt_usb_psy_notifier;
+	ret = power_supply_reg_notifier(&musb->psy_nb);
+	if (ret)
+		DBG(0, "failed to reg notifier: %d\n", ret);
+
+	return ret;
+}
+
 static struct delayed_work idle_work;
 
 void do_idle_work(struct work_struct *data)
@@ -247,11 +272,10 @@ exit:
 	usb_prepare_clock(false);
 }
 
-static struct timer_list musb_idle_timer;
-
-static void musb_do_idle(unsigned long _musb)
+#if defined(CONFIG_MTK_BASE_POWER)
+static void musb_do_idle(struct timer_list *t)
 {
-	struct musb *musb = (void *)_musb;
+	struct musb *musb = from_timer(musb, t, idle_timer);
 
 	queue_delayed_work(musb->st_wq, &idle_work, 0);
 }
@@ -270,13 +294,13 @@ static void mt_usb_try_idle(struct musb *musb, unsigned long timeout)
 				== OTG_STATE_A_WAIT_BCON))) {
 		DBG(0, "%s active, deleting timer\n",
 			otg_state_string(musb->xceiv->otg->state));
-		del_timer(&musb_idle_timer);
+		del_timer(&musb->idle_timer);
 		last_timer = jiffies;
 		return;
 	}
 
 	if (time_after(last_timer, timeout)) {
-		if (!timer_pending(&musb_idle_timer))
+		if (!timer_pending(&musb->idle_timer))
 			last_timer = timeout;
 		else {
 			DBG(0, "Longer idle timer already pending, ignoring\n");
@@ -288,8 +312,9 @@ static void mt_usb_try_idle(struct musb *musb, unsigned long timeout)
 	DBG(0, "%s inactive, for idle timer for %lu ms\n",
 	    otg_state_string(musb->xceiv->otg->state),
 	    (unsigned long)jiffies_to_msecs(timeout - jiffies));
-	mod_timer(&musb_idle_timer, timeout);
+	mod_timer(&musb->idle_timer, timeout);
 }
+#endif
 
 #ifdef CONFIG_MACH_MT6761
 static void __iomem *infra_mbist;
@@ -365,7 +390,7 @@ static void mt_usb_enable(struct musb *musb)
 	/* only for mt6761 */
 	usb_sram_setup();
 #endif
-	usb_phy_recover();
+	usb_phy_recover(musb);
 
 	/* update musb->power & mtk_usb_power in the same time */
 	musb->power = true;
@@ -434,13 +459,6 @@ bool mt_usb_is_device(void)
 	return true;
 #endif
 }
-
-/* to avoid build error due to PMIC module not ready */
-#ifndef CONFIG_MTK_CHARGER
-#define BYPASS_PMIC_LINKAGE
-#endif
-
-#ifdef BYPASS_PMIC_LINKAGE
 static struct delayed_work disconnect_check_work;
 static bool musb_hal_is_vbus_exist(void);
 void do_disconnect_check_work(struct work_struct *data)
@@ -486,82 +504,61 @@ void trigger_disconnect_check_work(void)
 	}
 	queue_delayed_work(mtk_musb->st_wq, &disconnect_check_work, 0);
 }
-#endif
 
-static enum charger_type musb_hal_get_charger_type(void)
-{
-	enum charger_type chg_type;
-#ifdef BYPASS_PMIC_LINKAGE
-	DBG(0, "force on");
-	chg_type = STANDARD_HOST;
-#else
-	chg_type = mt_get_charger_type();
-#endif
-	return chg_type;
-}
 static bool musb_hal_is_vbus_exist(void)
 {
-	bool vbus_exist;
-
-#ifdef BYPASS_PMIC_LINKAGE
-	DBG(0, "force on");
-	vbus_exist = true;
-#else
-#ifdef CONFIG_POWER_EXT
-	vbus_exist = upmu_get_rgs_chrdet();
-#else
-	vbus_exist = upmu_is_chr_det();
-#endif
-#endif
+	bool vbus_exist = true;
 
 	return vbus_exist;
 }
 
-DEFINE_MUTEX(cable_connected_lock);
 /* be aware this could not be used in non-sleep context */
-bool usb_cable_connected(void)
+bool usb_cable_connected(struct musb *musb)
 {
-	enum charger_type chg_type = CHARGER_UNKNOWN;
-	bool connected = false, vbus_exist = false;
+	struct power_supply *psy;
+	union power_supply_propval pval;
+	union power_supply_propval tval;
+	int ret;
 
-	mutex_lock(&cable_connected_lock);
-
-	/* TYPE CHECK */
-	chg_type = musb_hal_get_charger_type();
-
-	if (musb_fake_CDP && chg_type == STANDARD_HOST) {
-		DBG(0, "fake to type 2\n");
-		chg_type = CHARGING_HOST;
+	/* workaround to register psy again */
+	if (IS_ERR_OR_NULL(musb->usb_psy)) {
+		DBG(0, "usb_psy not ready\n");
+		if (mt_usb_psy_init(musb))
+			return false;
 	}
 
-	if (chg_type == STANDARD_HOST || chg_type == CHARGING_HOST)
-		connected = true;
+	psy = musb->usb_psy;
+	ret = power_supply_get_property(psy,
+				POWER_SUPPLY_PROP_ONLINE, &pval);
+	if (ret != 0) {
+		DBG(0, "failed to get psy prop, ret=%d\n", ret);
+		return false;
+	}
 
-	/* VBUS CHECK to avoid type miss-judge */
-	vbus_exist = musb_hal_is_vbus_exist();
+	ret = power_supply_get_property(psy,
+				POWER_SUPPLY_PROP_USB_TYPE, &tval);
+	if (ret != 0) {
+		DBG(0, "failed to get psy prop, ret=%d\n", ret);
+		return false;
+	}
 
-	if (!vbus_exist)
-		connected = false;
+	DBG(0, "online=%d, type=%d\n", pval.intval, tval.intval);
 
-	DBG(0, "connected=%d vbus_exist=%d type=%d\n",
-		connected, vbus_exist, chg_type);
-
-	mutex_unlock(&cable_connected_lock);
-	return connected;
+	if (pval.intval && (tval.intval == POWER_SUPPLY_USB_TYPE_SDP ||
+			tval.intval == POWER_SUPPLY_USB_TYPE_CDP))
+		return true;
+	else
+		return false;
 }
 
 static bool cmode_effect_on(void)
 {
-	enum charger_type chg_type = CHARGER_UNKNOWN;
 	bool effect = false;
 
-	/* TYPE CHECK */
-	chg_type = musb_hal_get_charger_type();
-
 	/* CMODE CHECK */
-	if (cable_mode == CABLE_MODE_CHRG_ONLY ||
+	if (cable_mode == CABLE_MODE_CHRG_ONLY /*||
 		(cable_mode == CABLE_MODE_HOST_ONLY &&
-			chg_type != CHARGING_HOST))
+			chg_type != CHARGING_HOST)*/)
 		effect = true;
 
 	DBG(0, "cable_mode=%d, effect=%d\n", cable_mode, effect);
@@ -584,7 +581,7 @@ void do_connection_work(struct work_struct *data)
 	usb_prepare_clock(true);
 
 	/* be aware this could not be used in non-sleep context */
-	usb_connected = usb_cable_connected();
+	usb_connected = usb_cable_connected(mtk_musb);
 
 	/* additional check operation here */
 	if (musb_force_on)
@@ -615,8 +612,8 @@ void do_connection_work(struct work_struct *data)
 
 	if (!mtk_musb->power && (usb_on == true)) {
 		/* enable usb */
-		if (!mtk_musb->usb_lock.active) {
-			__pm_stay_awake(&mtk_musb->usb_lock);
+		if (!mtk_musb->usb_lock->active) {
+			__pm_stay_awake(mtk_musb->usb_lock);
 			DBG(0, "lock\n");
 		} else {
 			DBG(0, "already lock\n");
@@ -629,9 +626,9 @@ void do_connection_work(struct work_struct *data)
 	} else if (mtk_musb->power && (usb_on == false)) {
 		/* disable usb */
 		musb_stop(mtk_musb);
-		if (mtk_musb->usb_lock.active) {
+		if (mtk_musb->usb_lock->active) {
 			DBG(0, "unlock\n");
-			__pm_relax(&mtk_musb->usb_lock);
+			__pm_relax(mtk_musb->usb_lock);
 		} else {
 			DBG(0, "lock not active\n");
 		}
@@ -684,10 +681,8 @@ void mt_usb_connect(void)
 
 void mt_usb_disconnect(void)
 {
-#ifndef CONFIG_TCPC_CLASS
 	DBG(0, "[MUSB] USB disconnect\n");
 	issue_connection_work(CONNECTION_OPS_DISC);
-#endif
 }
 
 void mt_usb_dev_disconnect(void)
@@ -696,7 +691,7 @@ void mt_usb_dev_disconnect(void)
 	issue_connection_work(CONNECTION_OPS_DISC);
 }
 
-static void mt_usb_reconnect(void)
+void mt_usb_reconnect(void)
 {
 	DBG(0, "[MUSB] USB reconnect\n");
 	issue_connection_work(CONNECTION_OPS_CHECK);
@@ -715,7 +710,7 @@ static struct delayed_work usb20_test_connect_work;
 static void do_usb20_test_connect_work(struct work_struct *work)
 {
 	static ktime_t ktime;
-	static unsigned long int ktime_us;
+	static unsigned long ktime_us;
 	unsigned int delay_time_ms;
 	static bool test_connected;
 
@@ -743,24 +738,24 @@ static void do_usb20_test_connect_work(struct work_struct *work)
 }
 void mt_usb_connect_test(int start)
 {
-	static struct wakeup_source device_test_wakelock;
+	static struct wakeup_source *dev_test_wakelock;
 	static int wake_lock_inited;
 
 	if (!wake_lock_inited) {
 		DBG(0, "wake_lock_init\n");
-		wakeup_source_init(&device_test_wakelock, "device.test.lock");
+		dev_test_wakelock = wakeup_source_register(NULL, "device.test.lock");
 		wake_lock_inited = 1;
 	}
 
 	if (start) {
-		__pm_stay_awake(&device_test_wakelock);
+		__pm_stay_awake(dev_test_wakelock);
 		usb20_test_connect = 1;
 		INIT_DELAYED_WORK(&usb20_test_connect_work,
 				do_usb20_test_connect_work);
 		schedule_delayed_work(&usb20_test_connect_work, 0);
 	} else {
 		usb20_test_connect = 0;
-		__pm_relax(&device_test_wakelock);
+		__pm_relax(dev_test_wakelock);
 	}
 }
 
@@ -791,36 +786,9 @@ void musb_platform_reset(struct musb *musb)
 	musb_writew(mbase, MUSB_SWRST, swrst);
 }
 
-bool is_switch_charger(void)
-{
-#ifdef SWITCH_CHARGER
-	return true;
-#else
-	return false;
-#endif
-}
-
-void pmic_chrdet_int_en(int is_on)
-{
-#ifndef FPGA_PLATFORM
-#ifdef CONFIG_MTK_PMIC
-	DBG(0, "is_on<%d>\n", is_on);
-	upmu_interrupt_chrdet_int_en(is_on);
-#else
-	DBG(0, "FIXME, no upmu_interrupt_chrdet_int_en ???\n");
-#endif
-#endif
-}
-
 void musb_sync_with_bat(struct musb *musb, int usb_state)
 {
-#ifndef FPGA_PLATFORM
-
 	DBG(1, "BATTERY_SetUSBState, state=%d\n", usb_state);
-#ifdef CONFIG_MTK_CHARGER
-	BATTERY_SetUSBState(usb_state);
-#endif
-#endif
 }
 
 /*-------------------------------------------------------------------------*/
@@ -897,21 +865,19 @@ static irqreturn_t mt_usb_interrupt(int irq, void *dev_id)
 	spin_unlock_irqrestore(&musb->lock, flags);
 
 	/* FIXME, workaround for device_qmu + host_dma */
-#if 1
 /* #ifndef CONFIG_MTK_MUSB_QMU_SUPPORT */
 	if (usb_l1_ints & DMA_INT_STATUS) {
 		tmp_status = dma_controller_irq(irq, musb->dma_controller);
 		if (tmp_status != IRQ_NONE)
 			status = tmp_status;
 	}
-#endif
 
 	return status;
 
 }
 
 /*--FOR INSTANT POWER ON USAGE --*/
-static ssize_t mt_usb_show_cmode(struct device *dev,
+static ssize_t cmode_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	if (!dev) {
@@ -921,7 +887,7 @@ static ssize_t mt_usb_show_cmode(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", cable_mode);
 }
 
-static ssize_t mt_usb_store_cmode(struct device *dev,
+static ssize_t cmode_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count)
 {
@@ -956,11 +922,11 @@ static ssize_t mt_usb_store_cmode(struct device *dev,
 	return count;
 }
 
-DEVICE_ATTR(cmode, 0664, mt_usb_show_cmode, mt_usb_store_cmode);
+DEVICE_ATTR_RW(cmode);
 
 static bool saving_mode;
 
-static ssize_t mt_usb_show_saving_mode(struct device *dev,
+static ssize_t saving_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	if (!dev) {
@@ -970,7 +936,7 @@ static ssize_t mt_usb_show_saving_mode(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", saving_mode);
 }
 
-static ssize_t mt_usb_store_saving_mode(struct device *dev,
+static ssize_t saving_store(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count)
 {
@@ -1033,7 +999,7 @@ void usb_dump_debug_register(void)
 	usb_enable_clock(false);
 }
 
-DEVICE_ATTR(saving, 0664, mt_usb_show_saving_mode, mt_usb_store_saving_mode);
+DEVICE_ATTR_RW(saving);
 
 #ifdef CONFIG_MTK_UART_USB_SWITCH
 static void uart_usb_switch_dump_register(void)
@@ -1053,7 +1019,7 @@ static void uart_usb_switch_dump_register(void)
 	DBG(0, "[MUSB]GPIO_SEL=%x\n", GET_GPIO_SEL_VAL(readl(ap_gpio_base)));
 }
 
-static ssize_t mt_usb_show_portmode(struct device *dev,
+static ssize_t portmode_show(struct device *dev,
 						struct device_attribute *attr,
 						char *buf)
 {
@@ -1080,7 +1046,7 @@ static ssize_t mt_usb_show_portmode(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", port_mode);
 }
 
-static ssize_t mt_usb_store_portmode(struct device *dev,
+static ssize_t portmode_store(struct device *dev,
 					struct device_attribute *attr,
 				     const char *buf, size_t count)
 {
@@ -1115,9 +1081,9 @@ static ssize_t mt_usb_store_portmode(struct device *dev,
 	return count;
 }
 
-DEVICE_ATTR(portmode, 0664, mt_usb_show_portmode, mt_usb_store_portmode);
+DEVICE_ATTR_RW(portmode);
 
-static ssize_t mt_usb_show_uart_path(struct device *dev,
+static ssize_t uartpath_show(struct device *dev,
 					struct device_attribute *attr,
 					char *buf)
 {
@@ -1134,7 +1100,7 @@ static ssize_t mt_usb_show_uart_path(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%x\n", var);
 }
 
-DEVICE_ATTR(uartpath, 0444, mt_usb_show_uart_path, NULL);
+DEVICE_ATTR_RW(uartpath);
 #endif
 
 static ssize_t otg_enable_show(struct device *dev,
@@ -1305,7 +1271,7 @@ static int usb_i2c_probe(struct i2c_client *client,
 	/* if i2c probe before musb prob, this would cause KE */
 	/* base = (unsigned long)((unsigned long)mtk_musb->xceiv->io_priv); */
 	base = usb_phy_base;
-	DBG(0, "[MUSB]usb_i2c_probe, start, base:%p\n", base);
+	DBG(0, "[MUSB]%, start, base:%p\n", __func__, base);
 
 	usb_i2c_client = client;
 
@@ -1526,7 +1492,7 @@ static int usb_i2c_probe(struct i2c_client *client,
 				USB_PHY_Read_Register8(0x1a));
 	}
 
-	DBG(0, "[MUSB]usb_i2c_probe, end\n");
+	DBG(0, "[MUSB]%s, end\n", __func__);
 	return 0;
 
 }
@@ -1553,7 +1519,7 @@ struct i2c_driver usb_i2c_driver = {
 
 static int add_usb_i2c_driver(void)
 {
-	DBG(0, "add_usb_i2c_driver\n");
+	DBG(0, "%s\n", __func__);
 
 	if (i2c_add_driver(&usb_i2c_driver) != 0) {
 		DBG(0, "[MUSB]usb_i2c_driver initialization failed!!\n");
@@ -1564,11 +1530,12 @@ static int add_usb_i2c_driver(void)
 }
 #endif				/* End of FPGA_PLATFORM */
 
+
 static int __init mt_usb_init(struct musb *musb)
 {
 	int ret;
 
-	DBG(1, "mt_usb_init\n");
+	DBG(1, "%s\n", __func__);
 
 	usb_phy_generic_register();
 	musb->xceiv = usb_get_phy(USB_PHY_TYPE_USB2);
@@ -1589,7 +1556,7 @@ static int __init mt_usb_init(struct musb *musb)
 	musb->usb_rev6_setting = usb_rev6_setting;
 #endif
 
-	wakeup_source_init(&musb->usb_lock, "USB suspend lock");
+	musb->usb_lock = wakeup_source_register(NULL, "USB suspend lock");
 
 #ifndef FPGA_PLATFORM
 	reg_vusb = regulator_get(musb->controller, "vusb");
@@ -1600,29 +1567,29 @@ static int __init mt_usb_init(struct musb *musb)
 		ret = regulator_set_voltage(reg_vusb,
 					VUSB33_VOL_MIN, VUSB33_VOL_MAX);
 		if (ret < 0)
-			pr_err("regulator set vol failed: %d\n", ret);
+			pr_notice("regulator set vol failed: %d\n", ret);
 		else
 			DBG(0, "regulator set vol ok, <%d,%d>\n",
 					VUSB33_VOL_MIN, VUSB33_VOL_MAX);
 #endif /* NEVER */
 		ret = regulator_enable(reg_vusb);
 		if (ret < 0) {
-			pr_err("regulator_enable vusb failed: %d\n", ret);
+			pr_notice("regulator_enable vusb failed: %d\n", ret);
 			regulator_put(reg_vusb);
 		}
 	} else
-		pr_err("regulator_get vusb failed\n");
+		pr_notice("regulator_get vusb failed\n");
 
 
 	reg_va12 = regulator_get(musb->controller, "va12");
 	if (!IS_ERR(reg_va12)) {
 		ret = regulator_enable(reg_va12);
 		if (ret < 0) {
-			pr_err("regulator_enable va12 failed: %d\n", ret);
+			pr_notice("regulator_enable va12 failed: %d\n", ret);
 			regulator_put(reg_va12);
 		}
 	} else
-		pr_err("regulator_get va12 failed\n");
+		pr_notice("regulator_get va12 failed\n");
 
 #endif
 
@@ -1654,9 +1621,9 @@ static int __init mt_usb_init(struct musb *musb)
 		    USBCOM_INT_STATUS |
 		    DMA_INT_STATUS);
 #endif
-
-	setup_timer(&musb_idle_timer, musb_do_idle, (unsigned long)musb);
-
+#if defined(CONFIG_MTK_BASE_POWER)
+	timer_setup(&musb->idle_timer, musb_do_idle, 0);
+#endif
 #ifdef CONFIG_USB_MTK_OTG
 	mt_usb_otg_init(musb);
 #endif
@@ -1664,17 +1631,24 @@ static int __init mt_usb_init(struct musb *musb)
 	/* only for mt6761 */
 	usb_sram_init();
 #endif
+	mt_usb_psy_init(musb);
 	return 0;
 }
 
 static int mt_usb_exit(struct musb *musb)
 {
-	del_timer_sync(&musb_idle_timer);
+	del_timer_sync(&musb->idle_timer);
 #ifndef FPGA_PLATFORM
-	if (reg_vusb)
+	if (reg_vusb) {
+		regulator_disable(reg_vusb);
 		regulator_put(reg_vusb);
-	if (reg_va12)
+		reg_vusb = NULL;
+	}
+	if (reg_va12) {
+		regulator_disable(reg_va12);
 		regulator_put(reg_va12);
+		reg_va12 = NULL;
+	}
 #endif
 #ifdef CONFIG_USB_MTK_OTG
 	mt_usb_otg_exit(musb);
@@ -1706,7 +1680,9 @@ static const struct musb_platform_ops mt_usb_ops = {
 	.init = mt_usb_init,
 	.exit = mt_usb_exit,
 	/*.set_mode     = mt_usb_set_mode, */
+#if defined(CONFIG_MTK_BASE_POWER)
 	.try_idle = mt_usb_try_idle,
+#endif
 	.enable = mt_usb_enable,
 	.disable = mt_usb_disable,
 	/* .set_vbus = mt_usb_set_vbus, */
@@ -1736,21 +1712,19 @@ static int mt_usb_probe(struct platform_device *pdev)
 	int ret = -ENOMEM;
 
 	glue = kzalloc(sizeof(*glue), GFP_KERNEL);
-	if (!glue) {
-		/* dev_err(&pdev->dev, "failed to allocate glue context\n"); */
+	if (!glue)
 		goto err0;
-	}
 
 	musb = platform_device_alloc("musb-hdrc", PLATFORM_DEVID_NONE);
 	if (!musb) {
-		dev_err(&pdev->dev, "failed to allocate musb device\n");
+		dev_notice(&pdev->dev, "failed to allocate musb device\n");
 		goto err1;
 	}
 
 	usb_phy_base = of_iomap(np, 1);
 	pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata), GFP_KERNEL);
 	if (!pdata) {
-		dev_err(&pdev->dev, "failed to allocate musb platform data\n");
+		dev_notice(&pdev->dev, "failed to allocate musb platform data\n");
 		goto err2;
 	}
 
@@ -1772,7 +1746,7 @@ static int mt_usb_probe(struct platform_device *pdev)
 		of_find_compatible_node(NULL, NULL, AP_GPIO_COMPATIBLE_NAME);
 
 	if (ap_gpio_node == NULL) {
-		dev_err(&pdev->dev, "USB get ap_gpio_node failed\n");
+		dev_notice(&pdev->dev, "USB get ap_gpio_node failed\n");
 		if (ap_gpio_base)
 			iounmap(ap_gpio_base);
 		ap_gpio_base = 0;
@@ -1808,26 +1782,31 @@ static int mt_usb_probe(struct platform_device *pdev)
 	ret = device_rename(&pdev->dev, "mt_usb");
 	if (ret)
 		dev_notice(&pdev->dev, "failed to rename\n");
+	/*
+	 * fix uaf(use afer free) issue:backup pdev->name,
+	 * device_rename will free pdev->name
+	 */
+	pdev->name = pdev->dev.kobj.name;
 
 	platform_set_drvdata(pdev, glue);
 
 	ret = platform_device_add_resources(musb,
 				pdev->resource, pdev->num_resources);
 	if (ret) {
-		dev_err(&pdev->dev, "failed to add resources\n");
+		dev_notice(&pdev->dev, "failed to add resources\n");
 		goto err2;
 	}
 
 	ret = platform_device_add_data(musb, pdata, sizeof(*pdata));
 	if (ret) {
-		dev_err(&pdev->dev, "failed to add platform_data\n");
+		dev_notice(&pdev->dev, "failed to add platform_data\n");
 		goto err2;
 	}
 
 	ret = platform_device_add(musb);
 
 	if (ret) {
-		dev_err(&pdev->dev, "failed to register musb device\n");
+		dev_notice(&pdev->dev, "failed to register musb device\n");
 		goto err2;
 	}
 
@@ -1838,11 +1817,12 @@ static int mt_usb_probe(struct platform_device *pdev)
 	mtk_host_qmu_force_isoc_restart = 0;
 #endif
 #ifndef FPGA_PLATFORM
+#if defined(CONFIG_MTK_BASE_POWER)
 	register_usb_hal_dpidle_request(usb_6765_dpidle_request);
 #endif
-#ifdef BYPASS_PMIC_LINKAGE
-	register_usb_hal_disconnect_check(trigger_disconnect_check_work);
 #endif
+	register_usb_hal_disconnect_check(trigger_disconnect_check_work);
+
 	INIT_DELAYED_WORK(&idle_work, do_idle_work);
 
 	DBG(0, "keep musb->power & mtk_usb_power in the samae value\n");
@@ -1878,6 +1858,8 @@ static int mt_usb_probe(struct platform_device *pdev)
 		DBG(0, "failed to init_sysfs\n");
 		goto err2;
 	}
+
+
 #endif
 	DBG(0, "USB probe done!\n");
 
@@ -1885,12 +1867,6 @@ static int mt_usb_probe(struct platform_device *pdev)
 	musb_force_on = 1;
 #endif
 
-#ifndef FPGA_PLATFORM
-	if (get_boot_mode() == META_BOOT || get_boot_mode() == RECOVERY_BOOT) {
-		DBG(0, "in special mode %d\n", get_boot_mode());
-		musb_force_on = 1;
-	}
-#endif
 	return 0;
 
 err2:

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 #include <linux/kobject.h>
 #include "ccci_fsm_internal.h"
@@ -20,9 +12,14 @@ struct mdee_info_collect mdee_collect;
 
 void fsm_sys_mdee_info_notify(char *buf)
 {
+	int ret = 0;
+
 	spin_lock(&mdee_collect.mdee_info_lock);
 	memset(mdee_collect.mdee_info, 0x0, AED_STR_LEN);
-	snprintf(mdee_collect.mdee_info, AED_STR_LEN, "%s", buf);
+	ret = snprintf(mdee_collect.mdee_info, AED_STR_LEN, "%s", buf);
+	if (ret < 0 || ret >= AED_STR_LEN)
+		CCCI_ERROR_LOG(-1, FSM,
+			"%s-%d:snprintf fail,ret = %d\n", __func__, __LINE__, ret);
 	spin_unlock(&mdee_collect.mdee_info_lock);
 }
 
@@ -85,6 +82,12 @@ static ssize_t ccci_mdee_info_show(char *buf)
 
 	spin_lock(&mdee_collect.mdee_info_lock);
 	curr = snprintf(buf, AED_STR_LEN, "%s\n", mdee_collect.mdee_info);
+	if (curr < 0 || curr >= AED_STR_LEN) {
+		CCCI_ERROR_LOG(-1, FSM,
+			"%s-%d:snprintf fail,curr = %d\n", __func__, __LINE__, curr);
+		spin_unlock(&mdee_collect.mdee_info_lock);
+		return -1;
+	}
 	spin_unlock(&mdee_collect.mdee_info_lock);
 
 	return curr;

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -120,7 +112,8 @@ static unsigned long get_tx_bytes(void)
 				/* mtktspa_dprintk("%s tx_bytes: %lu\n",
 				 * dev->name, (unsigned long)stats->tx_bytes);
 				 */
-				tx_bytes = tx_bytes + stats->tx_bytes;
+				if (stats)
+					tx_bytes = tx_bytes + stats->tx_bytes;
 			}
 		}
 	}
@@ -132,10 +125,9 @@ int tspa_get_MD_tx_tput(void)
 {
 	return tx_throughput;
 }
-
-static void pa_cal_stats(unsigned long data)
+static void pa_cal_stats(struct timer_list *t)
 {
-	struct pa_stats *stats_info = (struct pa_stats *) data;
+	struct pa_stats *stats_info = &pa_stats_info;
 	struct timeval cur_time;
 
 	mtktspa_dprintk("[%s] pre_time=%lu, pre_data=%lu\n", __func__,
@@ -185,6 +177,7 @@ static void pa_cal_stats(unsigned long data)
 
 	pa_stats_timer.expires = jiffies + 1 * HZ;
 	add_timer(&pa_stats_timer);
+	//return 0;
 }
 #endif
 
@@ -265,44 +258,44 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtktspa_dprintk("[mtktspa_bind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else
 		return 0;
 
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
-		mtktspa_dprintk("[mtktspa_bind] error binding cooling dev\n");
+		mtktspa_dprintk("[%s] error binding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtktspa_dprintk("[mtktspa_bind] binding OK\n");
+	mtktspa_dprintk("[%s] binding OK\n", __func__);
 	return 0;
 }
 
@@ -313,45 +306,45 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtktspa_dprintk("[mtktspa_unbind] %s\n", cdev->type);
+		mtktspa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else
 		return 0;
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtktspa_dprintk(
-			"[mtktspa_unbind] error unbinding cooling dev\n");
+			"[%s] error unbinding cooling dev\n", __func__);
 
 		return -EINVAL;
 	}
 
-	mtktspa_dprintk("[mtktspa_unbind] unbinding OK\n");
+	mtktspa_dprintk("[%s] unbinding OK\n", __func__);
 	return 0;
 }
 
@@ -453,7 +446,8 @@ static void mtktspa_unregister_thermal(void);
 static int mtktspa_read(struct seq_file *m, void *v)
 {
 	seq_printf(m,
-		"[ mtktspa_read] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,trip_4_temp=%d,\n",
+		"[ %s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,trip_4_temp=%d,\n",
+		__func__,
 		trip_temp[0], trip_temp[1], trip_temp[2],
 		trip_temp[3], trip_temp[4]);
 
@@ -544,7 +538,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		&ptr_mtktspa_data->time_msec) == 32) {
 
 		down(&sem_mutex);
-		mtktspa_dprintk("[mtktspa_write] mtktspa_unregister_thermal\n");
+		mtktspa_dprintk("[%s] mtktspa_unregister_thermal\n", __func__);
 		mtktspa_unregister_thermal();
 
 		if (num_trip < 0 || num_trip > 10) {
@@ -553,7 +547,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 						DB_OPT_DEFAULT, "mtktspa_write",
 						"Bad argument");
 			#endif
-			mtktspa_dprintk("[mtktspa_write] bad argument\n");
+			mtktspa_dprintk("[%s] bad argument\n", __func__);
 			kfree(ptr_mtktspa_data);
 			up(&sem_mutex);
 			return -EINVAL;
@@ -580,7 +574,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		mtktspa_dprintk(
-			"[mtktspa_write] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			"[%s] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			__func__,
 			g_THERMAL_TRIP[0], g_THERMAL_TRIP[1],
 			g_THERMAL_TRIP[2]);
 
@@ -595,7 +590,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			g_THERMAL_TRIP[9]);
 
 		mtktspa_dprintk(
-			"[mtktspa_write] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			"[%s] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			__func__,
 			g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
 
 		mtktspa_dprintk(
@@ -609,7 +605,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		interval = ptr_mtktspa_data->time_msec / 1000;
 
 		mtktspa_dprintk(
-			"[mtktspa_write] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			__func__,
 			trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
 
 		mtktspa_dprintk(
@@ -620,7 +617,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		mtktspa_dprintk("trip_9_temp=%d,time_ms=%d\n",
 						trip_temp[9], interval * 1000);
 
-		mtktspa_dprintk("[mtktspa_write] mtktspa_register_thermal\n");
+		mtktspa_dprintk("[%s] mtktspa_register_thermal\n", __func__);
 		mtktspa_register_thermal();
 		up(&sem_mutex);
 
@@ -632,7 +629,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 							"mtktspa_write",
 							"Bad argument");
     #endif
-	mtktspa_dprintk("[mtktspa_write] bad argument\n");
+	mtktspa_dprintk("[%s] bad argument\n", __func__);
 	kfree(ptr_mtktspa_data);
 	return -EINVAL;
 
@@ -727,7 +724,7 @@ int mtktspa_register_cooler(void)
 
 static int mtktspa_register_thermal(void)
 {
-	mtktspa_dprintk("[mtktspa_register_thermal]\n");
+	mtktspa_dprintk("[%s]\n", __func__);
 
 	/* trips */
 	thz_dev = mtk_thermal_zone_device_register(
@@ -750,7 +747,7 @@ void mtktspa_unregister_cooler(void)
 
 static void mtktspa_unregister_thermal(void)
 {
-	mtktspa_dprintk("[mtktspa_unregister_thermal]\n");
+	mtktspa_dprintk("[%s]\n", __func__);
 
 	if (thz_dev) {
 		mtk_thermal_zone_device_unregister(thz_dev);
@@ -802,12 +799,10 @@ static int __init mtktspa_init(void)
 	/* init a timer for stats tx bytes */
 	pa_stats_info.pre_time = 0;
 	pa_stats_info.pre_tx_bytes = 0;
-
-	init_timer_deferrable(&pa_stats_timer);
-	pa_stats_timer.function = &pa_cal_stats;
-	pa_stats_timer.data = (unsigned long) &pa_stats_info;
+	timer_setup(&pa_stats_timer, pa_cal_stats, TIMER_DEFERRABLE);
 	pa_stats_timer.expires = jiffies + 1 * HZ;
 	add_timer(&pa_stats_timer);
+
 #endif
 
 	mtkTTimer_register("mtktspa", mtkts_pa_start_thermal_timer,
@@ -822,7 +817,7 @@ err_unreg:
 
 static void __exit mtktspa_exit(void)
 {
-	mtktspa_dprintk("[mtktspa_exit]\n");
+	mtktspa_dprintk("[%s]\n", __func__);
 	mtktspa_unregister_thermal();
 	mtktspa_unregister_cooler();
 

@@ -1,19 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
-* Copyright (C) 2015 MediaTek Inc.
-*
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License version 2 as
-* published by the Free Software Foundation.
-*
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-*
-* You should have received a copy of the GNU General Public License
-* along with this program.
-* If not, see <http://www.gnu.org/licenses/>.
-*/
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
+ */
 
 /*******************************************************************************
  *
@@ -65,8 +54,8 @@
 #define DEBUG_VERBOSE
 
 /**************************************************
- * Variable Definition
-**************************************************/
+  * Variable Definition
+  **************************************************/
 
 #define USE_PERIODS_MAX        8192
 #define OFFLOAD_SIZE_BYTES         (USE_PERIODS_MAX << 9) /* 4M */
@@ -249,8 +238,8 @@ static const struct snd_kcontrol_new Audio_snd_dloffload_controls[] = {
 
 
 /*
- *                 O F F L O A D V 1   D R I V E R   O P E R A T I O N S
-*/
+  *                 O F F L O A D V 1   D R I V E R   O P E R A T I O N S
+  */
 #ifdef use_wake_lock
 static void mtk_compr_offload_int_wakelock(bool enable)
 {
@@ -363,9 +352,9 @@ static int mtk_compr_offload_open(struct snd_compr_stream *stream)
 	return 0;
 }
 
-static int mtk_afe_dloffload_probe(struct snd_soc_platform *platform)
+static int mtk_afe_dloffload_component_probe(struct snd_soc_component *component)
 {
-	snd_soc_add_platform_controls(platform, Audio_snd_dloffload_controls,
+	snd_soc_add_component_controls(component, Audio_snd_dloffload_controls,
 				      ARRAY_SIZE(Audio_snd_dloffload_controls));
 	return 0;
 }
@@ -828,12 +817,12 @@ static int mtk_compr_offload_pointer(struct snd_compr_stream *stream,
 
 
 /*
-*=======================================================================
-*-----------------------------------------------------------------------
-*||         O F F L O A D    TRIGGER   O P E R A T I O N S
-*-----------------------------------------------------------------------
-*=======================================================================
-*/
+  *=======================================================================
+  *-----------------------------------------------------------------------
+  *||         O F F L O A D    TRIGGER   O P E R A T I O N S
+  *-----------------------------------------------------------------------
+  *=======================================================================
+  */
 static int mtk_compr_offload_start(struct snd_compr_stream *stream)
 {
 	afe_offload_block.state = OFFLOAD_STATE_PREPARE;
@@ -925,8 +914,8 @@ static int mtk_compr_offload_stop(struct snd_compr_stream *stream)
 }
 
 /*****************************************************************************
- * mtk_compr_offload_trigger
-****************************************************************************/
+  * mtk_compr_offload_trigger
+  ****************************************************************************/
 static int mtk_compr_offload_trigger(struct snd_compr_stream *stream, int cmd)
 {
 	pr_debug("%s cmd:%x\n", __func__, cmd);
@@ -957,7 +946,7 @@ static int mtk_asoc_dloffload_new(struct snd_soc_pcm_runtime *rtd)
 static int mtk_dloffload_remove(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 
@@ -977,24 +966,27 @@ static struct snd_compr_ops mtk_offload_compr_ops = {
 	.get_codec_caps  = mtk_compr_offload_get_codec_caps,
 };
 
-static struct snd_soc_platform_driver mtk_dloffload_soc_platform = {
+static struct snd_soc_component_driver mtk_dloffload_soc_component = {
+	.name = AFE_PCM_NAME,
 	.compr_ops        = &mtk_offload_compr_ops,
 	.pcm_new    = mtk_asoc_dloffload_new,
-	.probe      = mtk_afe_dloffload_probe,
+	.probe      = mtk_afe_dloffload_component_probe,
 };
 
-static int mtk_dloffload_probe(struct platform_device *dev)
+static int mtk_dloffload_probe(struct snd_soc_component *component)
 {
-	if (dev->dev.of_node)
-		dev_set_name(&dev->dev, "%s", "mt_soc_offload_common");
+	if (component->dev.of_node)
+		dev_set_name(&component->dev, "%s", "mt_soc_offload_common");
+	component->name = component->dev.kobj.name;
 
-	pr_info("%s: dev name %s\n", __func__, dev_name(&dev->dev));
+	pr_info("%s: dev name %s\n", __func__, dev_name(&component->dev));
 
-	offload_dev = &dev->dev;
+	offload_dev = &component->dev;
 
-	return snd_soc_register_platform(&dev->dev,
-					 &mtk_dloffload_soc_platform);
-
+	return snd_soc_register_component(&component->dev,
+					  &mtk_dloffload_soc_component,
+					  NULL,
+					  0);
 }
 
 #ifdef CONFIG_OF

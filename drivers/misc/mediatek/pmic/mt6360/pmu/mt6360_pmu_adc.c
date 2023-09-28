@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- *  drivers/misc/mediatek/pmic/mt6360/mt6360_pmu_adc.c
- *  Driver for MT6360 PMU ADC part
- *
- *  Copyright (C) 2018 Mediatek Technology Inc.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -98,7 +86,7 @@ static int mt6360_adc_read_raw(struct iio_dev *iio_dev,
 	struct mt6360_pmu_adc_info *mpai = iio_priv(iio_dev);
 	long timeout;
 	u8 tmp[2], rpt[3];
-	ktime_t predict_end_t;
+	ktime_t start_t, predict_end_t;
 	int retry_cnt = 0, ret;
 
 	mt_dbg(&iio_dev->dev, "%s: channel [%d] s\n", __func__, chan->channel);
@@ -116,8 +104,13 @@ static int mt6360_adc_read_raw(struct iio_dev *iio_dev,
 					 MT6360_PMU_ADC_CONFIG, 2, tmp);
 	if (ret < 0)
 		goto err_adc_init;
+	start_t = ktime_get();
 	predict_end_t = ktime_add_ms(mpai->last_off_timestamps[chan->channel],
 				     50);
+	if (ktime_after(start_t, predict_end_t))
+		predict_end_t = ktime_add_ms(start_t, 25);
+	else
+		predict_end_t = ktime_add_ms(start_t, 75);
 	mt6360_pmu_adc_irq_enable("adc_donei", 1);
 retry:
 	if (retry_cnt++ > ADC_RETRY_CNT) {
@@ -126,13 +119,10 @@ retry:
 	}
 	reinit_completion(&mpai->adc_complete);
 	/* wait for conversion to complete */
-	timeout = wait_for_completion_interruptible_timeout(
-				    &mpai->adc_complete, msecs_to_jiffies(600));
+	timeout = wait_for_completion_timeout(&mpai->adc_complete,
+					      msecs_to_jiffies(600));
 	if (timeout == 0) {
 		ret = -ETIMEDOUT;
-		goto err_adc_conv;
-	} else if (timeout < 0) {
-		ret = -EINTR;
 		goto err_adc_conv;
 	}
 	memset(rpt, 0, sizeof(rpt));
@@ -170,6 +160,7 @@ err_adc_conv:
 	memset(tmp, 0, sizeof(tmp));
 	tmp[0] |= (1 << 7);
 	mt6360_pmu_reg_block_write(mpai->mpi, MT6360_PMU_ADC_CONFIG, 2, tmp);
+	mt6360_pmu_reg_update_bits(mpai->mpi, MT6360_PMU_ADC_RPT_1, 0xf0, 0xf0);
 	mpai->last_off_timestamps[chan->channel] = ktime_get();
 err_adc_init:
 	mutex_unlock(&mpai->adc_lock);
@@ -179,7 +170,6 @@ err_adc_init:
 
 static const struct iio_info mt6360_adc_iio_info = {
 	.read_raw = mt6360_adc_read_raw,
-	.driver_module = THIS_MODULE,
 };
 
 #define MT6360_ADC_CHAN(idx, _type) {				\
@@ -316,13 +306,8 @@ static int mt6360_adc_scan_task_threadfn(void *data)
 		}
 		if (kthread_should_stop())
 			break;
-#if 1 /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)) */
 		iio_push_to_buffers_with_timestamp(indio_dev, channel_vals,
 						   iio_get_time_ns(indio_dev));
-#else
-		iio_push_to_buffers_with_timestamp(indio_dev, channel_vals,
-						   iio_get_time_ns());
-#endif
 	}
 	dev_dbg(mpai->dev, "%s --\n", __func__);
 	return 0;
@@ -330,12 +315,15 @@ static int mt6360_adc_scan_task_threadfn(void *data)
 
 static int mt6360_adc_iio_post_enable(struct iio_dev *iio_dev)
 {
+	char *p;
 	struct mt6360_pmu_adc_info *mpai = iio_priv(iio_dev);
 
 	dev_dbg(&iio_dev->dev, "%s ++\n", __func__);
-	mpai->scan_task = kthread_run(mt6360_adc_scan_task_threadfn, mpai,
-				      devm_kasprintf(mpai->dev, GFP_KERNEL,
-				      "scan_thread.%s", dev_name(mpai->dev)));
+	p = devm_kasprintf(mpai->dev, GFP_KERNEL,
+				"scan_thread.%s", dev_name(mpai->dev));
+	if (IS_ERR_OR_NULL(p))
+		return -EINVAL;
+	mpai->scan_task = kthread_run(mt6360_adc_scan_task_threadfn, mpai, p);
 	dev_dbg(&iio_dev->dev, "%s --\n", __func__);
 	return PTR_ERR_OR_ZERO(mpai->scan_task);
 }
@@ -547,4 +535,4 @@ module_platform_driver(mt6360_pmu_adc_driver);
 MODULE_AUTHOR("CY_Huang <cy_huang@richtek.com>");
 MODULE_DESCRIPTION("MT6360 PMU ADC Driver");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("1.0.0");
+MODULE_VERSION("1.0.1");

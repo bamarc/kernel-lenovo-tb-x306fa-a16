@@ -64,3 +64,4 @@
 extern u8 HX_ESD_RESET_ACTIVATE;
 #endif
 
+extern char *lcm_detect_name;

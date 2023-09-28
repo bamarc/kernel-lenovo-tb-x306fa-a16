@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/delay.h>
@@ -24,9 +16,10 @@
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 
-#if defined(CONFIG_MTK_DRAMC)
+#if defined(CONFIG_MTK_DRAMC) && 0
 #include "mtk_dramc.h"
 #endif
+#include "mmdvfs_pmqos.h"
 #include "layering_rule.h"
 #include "disp_drv_log.h"
 #include "ddp_rsz.h"
@@ -407,7 +400,8 @@ static void layering_rule_senario_decision(struct disp_layer_info *disp_info)
 	}
 
 	l_rule_info.primary_fps = 60;
-#if defined(CONFIG_MTK_DRAMC)
+
+#if defined(CONFIG_MTK_DRAMC) && 0
 	if (get_ddr_type() == TYPE_LPDDR3) {
 		if (primary_display_get_width() < 800) {
 			if (primary_display_get_height() < 1500)
@@ -527,6 +521,57 @@ static bool filter_by_hw_limitation(struct disp_layer_info *disp_info)
 	return flag;
 }
 
+unsigned int layering_rule_get_hrt_idx(void)
+{
+	return l_rule_info.hrt_idx;
+}
+
+static void clear_layer(struct disp_layer_info *disp_info)
+{
+	int di = 0;
+	int i = 0;
+	struct layer_config *c;
+
+	for (di = 0; di < 2; di++) {
+		int g_head = disp_info->gles_head[di];
+		int top = -1;
+
+		if (disp_info->layer_num[di] <= 0)
+			continue;
+		if (g_head == -1)
+			continue;
+
+		for (i = disp_info->layer_num[di] - 1; i >= g_head; i--) {
+			c = &disp_info->input_config[di][i];
+			if (has_layer_cap(c, LAYERING_OVL_ONLY) &&
+			    has_layer_cap(c, CLIENT_CLEAR_LAYER)) {
+				top = i;
+				break;
+			}
+		}
+		if (top == -1)
+			continue;
+		if (!is_gles_layer(disp_info, di, top))
+			continue;
+
+		c = &disp_info->input_config[di][top];
+		c->layer_caps |= DISP_CLIENT_CLEAR_LAYER;
+		DISPMSG("%s:D%d:L%d\n", __func__, di, top);
+
+		disp_info->gles_head[di] = 0;
+		disp_info->gles_tail[di] = disp_info->layer_num[di] - 1;
+		for (i = 0; i < disp_info->layer_num[di]; i++) {
+			c = &disp_info->input_config[di][i];
+
+			c->ext_sel_layer = -1;
+
+			if (i == top)
+				c->ovl_id = 0;
+			else
+				c->ovl_id = 1;
+		}
+	}
+}
 
 static int get_hrt_bound(int is_larb, int hrt_level)
 {
@@ -566,12 +611,83 @@ static int get_mapping_table(enum DISP_HW_MAPPING_TB_TYPE tb_type, int param)
 		return -1;
 	}
 }
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+#ifdef MTK_FB_MMDVFS_SUPPORT
+int layering_get_valid_hrt(int active_config_id)
+{
+#ifdef CONFIG_ARM64
+	unsigned long long dvfs_bw;
+	unsigned long long tmp;
+#else
+	unsigned int dvfs_bw;
+	unsigned int tmp;
+#endif
+	int tmp_bw;
+
+	tmp_bw = mm_hrt_get_available_hrt_bw(get_virtual_port(VIRTUAL_DISP));
+	tmp = layering_get_frame_bw(active_config_id);
+	if (tmp_bw < 0) {
+		DISPERR("avail BW less than 0,DRAMC not ready!\n");
+		dvfs_bw = 200;
+		goto done;
+	}
+	dvfs_bw = 10000 * tmp_bw;
+	dvfs_bw /= tmp * 100;
+
+	/* error handling when requested BW is less than 2 layers */
+	if (dvfs_bw < 200) {
+		disp_aee_print("avail BW less than 2 layers, BW: %llu\n",
+			dvfs_bw);
+		dvfs_bw = 200;
+	}
+done:
+	DISPINFO(
+		"get avail HRT BW:%u : %llu %llu\n",
+		mm_hrt_get_available_hrt_bw(
+		get_virtual_port(VIRTUAL_DISP)),
+		dvfs_bw, tmp);
+
+	return dvfs_bw;
+
+}
+#endif
+
+unsigned long long layering_get_frame_bw(int active_cfg_id)
+{
+#ifdef CONFIG_ARM64
+	static unsigned long long bw_base;
+#else
+	static unsigned int bw_base;
+#endif
+	unsigned int timing_fps = 60;
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+	unsigned int _vact_timing_FPS = 6000;/*real fps * 100*/
+#endif
+	if (bw_base)
+		return bw_base;
+
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+	/* should use the real timing fps such as VFP solution*/
+	primary_display_get_cfg_fps(
+			active_cfg_id, NULL, &_vact_timing_FPS);
+	timing_fps = _vact_timing_FPS / 100;
+#endif
+	/*ToDo: Resolution switch
+	 *if resolution changed also need change bw_base
+	 */
+	bw_base = (unsigned long long) primary_display_get_width() *
+		primary_display_get_height() * timing_fps * 125 * 4;
+	bw_base /= 100 * 1024 * 1024;
+
+	return bw_base;
+}
+#endif
 
 int set_emi_bound_tb(int idx, int num, int *val)
 {
 	int i;
 
-	if (idx >= HRT_BOUND_NUM)
+	if (idx >= HRT_BOUND_NUM || idx < 0)
 		return -EINVAL;
 	if (num > HRT_LEVEL_NUM)
 		return -EINVAL;
@@ -584,13 +700,17 @@ int set_emi_bound_tb(int idx, int num, int *val)
 
 void layering_rule_init(void)
 {
+	int opt = 0;
 	l_rule_info.primary_fps = 60;
 	register_layering_rule_ops(&l_rule_ops, &l_rule_info);
 
-	set_layering_opt(LYE_OPT_RPO,
-		disp_helper_get_option(DISP_OPT_RPO));
-	set_layering_opt(LYE_OPT_EXT_LAYER,
-		disp_helper_get_option(DISP_OPT_OVL_EXT_LAYER));
+	opt = disp_helper_get_option(DISP_OPT_RPO);
+	if (opt != -1)
+		set_layering_opt(LYE_OPT_RPO, opt);
+
+	opt = disp_helper_get_option(DISP_OPT_OVL_EXT_LAYER);
+	if (opt != -1)
+		set_layering_opt(LYE_OPT_EXT_LAYER, opt);
 }
 
 int layering_rule_get_mm_freq_table(enum HRT_OPP_LEVEL opp_level)
@@ -605,7 +725,7 @@ int layering_rule_get_mm_freq_table(enum HRT_OPP_LEVEL opp_level)
 		return 0;
 	}
 
-#if defined(CONFIG_MTK_DRAMC)
+#if defined(CONFIG_MTK_DRAMC) && 0
 	if (get_ddr_type() == TYPE_LPDDR3)
 		dramc_type = HRT_DRAMC_TYPE_LP3;
 	else {
@@ -631,4 +751,5 @@ static struct layering_rule_ops l_rule_ops = {
 	.get_mapping_table = get_mapping_table,
 	.rollback_to_gpu_by_hw_limitation = filter_by_hw_limitation,
 	.unset_disp_rsz_attr = lr_unset_disp_rsz_attr,
+	.clear_layer = clear_layer,
 };

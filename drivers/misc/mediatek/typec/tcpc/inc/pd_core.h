@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef PD_CORE_H_
@@ -402,7 +394,7 @@
 	| ((ptype_dfp) & 0x07) << 23 \
 	 | (is_modal) << 26 | ((vid) & 0xffff))
 
-#define VDO_IDH_PD20(idh)	(idh & (~(0x07 << 23)))
+#define VDO_IDH_PD20(idh)	(idh & (~(0x1f << 21)))
 
 #define PD_IDH_PTYPE(vdo) (((vdo) >> 27) & 0x7)
 #define PD_IDH_PTYPE_DFP(vdo) (((vdo) >> 23) & 0x7)
@@ -878,7 +870,7 @@ struct pd_port {
 	wait_queue_head_t pps_request_event_queue;
 	atomic_t pps_request_event;
 	struct task_struct *pps_request_task;
-	struct wakeup_source pps_request_wake_lock;
+	struct wakeup_source *pps_request_wake_lock;
 	bool pps_request_stop;
 #ifdef CONFIG_USB_PD_REV30_SYNC_SPEC_REV
 	uint8_t pd_revision[2];
@@ -1038,10 +1030,12 @@ struct pd_port {
 	uint8_t cap_miss_match; /* For src_cap miss match */
 };
 
+#ifdef CONFIG_USB_PD_ALT_MODE
 static inline struct dp_data *pd_get_dp_data(struct pd_port *pd_port)
 {
 	return &pd_port->pe_data.dp_data;
 }
+#endif	/* CONFIG_USB_PD_ALT_MODE */
 
 extern int pd_core_init(struct tcpc_device *tcpc_dev);
 

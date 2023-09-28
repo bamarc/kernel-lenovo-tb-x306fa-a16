@@ -74,7 +74,7 @@
 #define MAX_RETRIES_TO_WRITE_TOBUF		200
 #define MAX_AMODEL_SIZE				(256 * 1024)
 
-#define DRIVER_VERSION				"4.047.1.20200423d"
+#define DRIVER_VERSION				"4.047.5.20210127h"
 
 #define DBMDX_AUDIO_MODE_PCM			0
 #define DBMDX_AUDIO_MODE_MU_LAW			1
@@ -187,7 +187,11 @@ const char *dbmdx_vte_names[DBMDX_VT_ENGINE_TYPE_MAX] = {
 
 /* Global Variables */
 struct dbmdx_private *dbmdx_data;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+struct snd_soc_component *remote_component;
+#else
 struct snd_soc_codec *remote_codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 void (*g_event_callback)(int) = NULL;
 void (*g_set_i2c_freq_callback)(struct i2c_adapter*, enum i2c_freq_t) = NULL;
 
@@ -197,6 +201,7 @@ static int dbmdx_read_fw_vad_settings(struct dbmdx_private *p);
 static int dbmdx_va_amodel_load_file(struct dbmdx_private *p,
 			int num_of_amodel_files,
 			const char **amodel_fnames,
+			const char *amodel_prefix,
 			u32 gram_addr,
 			u32 amodel_options,
 			char	*amodel_buf,
@@ -233,7 +238,7 @@ static int dbmdx_va_disable_vte_detection(struct dbmdx_private *p,
 static int dbmdx_va_load_amodel(struct dbmdx_private *p,
 				struct vt_engine *vte,
 				enum dbmdx_model_detection_type det_type,
-				u32 model_options);
+				u32 model_options, int param);
 static int dbmdx_va_unload_amodel(struct dbmdx_private *p,
 				struct vt_engine *vte,
 				enum dbmdx_model_detection_type det_type);
@@ -1564,6 +1569,55 @@ out_pm_mode:
 	p->unlock(p);
 	return ret;
 }
+
+static int dbmdx_set_trigger_gpio(struct dbmdx_private *p)
+{
+	int ret = 0;
+
+	if (!p)
+		return -EAGAIN;
+
+	if (!p->device_ready) {
+		dev_err(p->dev, "%s: device not ready\n", __func__);
+		return -EAGAIN;
+	}
+
+	if (p->active_fw != DBMDX_FW_VA) {
+		dev_err(p->dev, "%s: VA FW is no active\n", __func__);
+		return -EAGAIN;
+	}
+
+	if (!p->va_chip_enabled) {
+		dev_err(p->dev, "%s: VA Chip is not enabled\n", __func__);
+		return -EAGAIN;
+
+	}
+	p->lock(p);
+
+	dbmdx_set_power_mode(p, DBMDX_PM_ACTIVE);
+
+	ret = dbmdx_switch_to_va_chip_interface(p, DBMDX_CMD_INTERFACE);
+
+	if (ret) {
+		dev_err(p->dev,	"%s Error switching to (VA) CMD interface\n",
+				__func__);
+		goto out;
+	}
+
+	ret = dbmdx_send_cmd(p,
+				(DBMDX_REGN_FW_DEBUG_REGISTER_2 |
+				DBMDX_REGV_FORCE_DETECTION_INTERRUPT), NULL);
+	if (ret < 0) {
+		dev_err(p->dev, "%s: failed to send cmd\n", __func__);
+		ret = -EIO;
+	}
+
+out:
+	dbmdx_set_power_mode(p, DBMDX_PM_FALLING_ASLEEP);
+	p->unlock(p);
+	return ret;
+}
+
 
 static void dbmdx_delayed_pm_work_hibernate_va_ve(struct work_struct *work)
 {
@@ -3791,6 +3845,7 @@ static int calc_clk_div(struct dbmdx_private *p, u32 ref_clk,
 	return 0;
 }
 
+
 static int configure_chip_clock(struct dbmdx_private *p,
 				enum dbmdx_chip chip,
 				enum dbmdx_clock_op clock_op,
@@ -3952,12 +4007,23 @@ static int configure_chip_clock(struct dbmdx_private *p,
 	if ((pll_step > 14 &&
 			(clock_op != DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK)) ||
 		(clock_op == DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK)) {
-
+#ifndef FW_SUPPORTS_DSP_CLOCK_32BIT_CMD
 		ret = dbmdx_send_cmd(p,	(DBMDX_REGN_DSP_CLOCK_CONFIG |
 					DBMDX_REGV_USE_PLL_STEP_FROM_REG_0x1E |
 					tl3_div << 8	|
-					apb_div	<< 4	|
+					apb_div	<< 5	|
 					ahb_div), NULL);
+#else
+		ret = dbmdx_send_cmd_32(p, (u32)DBMDX_REGN_DSP_CLOCK_CONFIG,
+					((u32)((u32)switch_clk << 12) |
+					(u32)((u32)clk_src << 12) |
+			(u32)((u32)DBMDX_REGV_PLL_OSC_SEL_USE_PLL << 12) |
+					(u32)((u32)pll_step << 12) |
+					tl3_div << 8	|
+					apb_div	<< 5	|
+					ahb_div), NULL);
+
+#endif
 		if (ret < 0) {
 			dev_err(p->dev,	"%s: failed to set tdm sclk freq\n",
 					__func__);
@@ -3970,7 +4036,7 @@ static int configure_chip_clock(struct dbmdx_private *p,
 		else
 			usleep_range(DBMDX_USLEEP_CONFIG_HOST_CLOCK,
 					DBMDX_USLEEP_CONFIG_HOST_CLOCK + 1000);
-
+#ifndef FW_SUPPORTS_DSP_CLOCK_32BIT_CMD
 		ret = dbmdx_send_cmd(p,	(DBMDX_REGN_DSP_CLOCK_CONFIG_EXTENSION |
 					switch_clk |
 					clk_src |
@@ -3988,13 +4054,13 @@ static int configure_chip_clock(struct dbmdx_private *p,
 		else
 			usleep_range(DBMDX_USLEEP_CONFIG_HOST_CLOCK,
 					DBMDX_USLEEP_CONFIG_HOST_CLOCK + 1000);
-
+#endif
 	} else if (clock_op != DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK) {
 
 		ret = dbmdx_send_cmd(p,	(DBMDX_REGN_DSP_CLOCK_CONFIG |
 					pll_step << 12	|
 					tl3_div << 8	|
-					apb_div	<< 4	|
+					apb_div	<< 5	|
 					ahb_div), NULL);
 		if (ret < 0) {
 			dev_err(p->dev,	"%s: failed to set tdm sclk freq\n",
@@ -4010,12 +4076,22 @@ static int configure_chip_clock(struct dbmdx_private *p,
 					DBMDX_USLEEP_CONFIG_HOST_CLOCK + 1000);
 
 	} else {
-
+#ifndef FW_SUPPORTS_DSP_CLOCK_32BIT_CMD
 		ret = dbmdx_send_cmd(p,	(DBMDX_REGN_DSP_CLOCK_CONFIG |
 					DBMDX_REGV_USE_PLL_STEP_FROM_REG_0x1E |
 					tl3_div << 8	|
-					apb_div	<< 4	|
+					apb_div	<< 5	|
 					ahb_div), NULL);
+#else
+		ret = dbmdx_send_cmd_32(p, (u32)DBMDX_REGN_DSP_CLOCK_CONFIG,
+					((u32)((u32)switch_clk << 12) |
+					(u32)((u32)clk_src << 12) |
+			(u32)((u32)DBMDX_REGV_PLL_OSC_SEL_USE_PLL << 12) |
+					(u32)((u32)pll_step << 12) |
+					tl3_div << 8	|
+					apb_div	<< 5	|
+					ahb_div), NULL);
+#endif
 		if (ret < 0) {
 			dev_err(p->dev,	"%s: failed to set tdm sclk freq\n",
 					__func__);
@@ -4026,6 +4102,7 @@ static int configure_chip_clock(struct dbmdx_private *p,
 		usleep_range(DBMDX_USLEEP_CONFIG_HOST_CLOCK,
 					DBMDX_USLEEP_CONFIG_HOST_CLOCK + 1000);
 
+#ifndef FW_SUPPORTS_DSP_CLOCK_32BIT_CMD
 		ret = dbmdx_send_cmd(p,	(DBMDX_REGN_DSP_CLOCK_CONFIG_EXTENSION |
 					switch_clk |
 					clk_src |
@@ -4044,7 +4121,7 @@ static int configure_chip_clock(struct dbmdx_private *p,
 		else
 			usleep_range(DBMDX_USLEEP_CONFIG_HOST_CLOCK,
 					DBMDX_USLEEP_CONFIG_HOST_CLOCK + 1000);
-
+#endif
 	}
 
 	if (clk_src == DBMDX_REGV_CLK_SEL_MCLK_IN) {
@@ -4154,6 +4231,7 @@ static int configure_usecase_clocks(struct dbmdx_private *p,
 	bool perform_config = false;
 	struct clock_config *chip_clock_conf;
 	int cur_divisor_index = 0;
+	int i;
 
 	if (!p)
 		return -EAGAIN;
@@ -4183,11 +4261,17 @@ static int configure_usecase_clocks(struct dbmdx_private *p,
 			ref_clk = m_clk_d4;
 			low_clk_steps = 4096000;
 		}
-
-		if (chip_clock_conf->wanted_tl3_clk == 0)
+		if (p->va_debug_mode != DBMDX_DEBUG_MODE_OFF) {
+			if (chip_clock_conf->wanted_tl3_clk_debug)
+				wanted_tl3_clk =
+					chip_clock_conf->wanted_tl3_clk_debug;
+			else
+				wanted_tl3_clk = p->pdata->default_va_clock;
+		} else if (chip_clock_conf->wanted_tl3_clk == 0) {
 			wanted_tl3_clk = p->pdata->default_va_clock;
-		else
+		} else {
 			wanted_tl3_clk = chip_clock_conf->wanted_tl3_clk;
+		}
 
 		if (chip_clock_conf->wanted_pll == 0)
 			wanted_pll = wanted_tl3_clk;
@@ -4202,11 +4286,15 @@ static int configure_usecase_clocks(struct dbmdx_private *p,
 			cur_divisor_index++;
 		}
 
-		if (!(p->mics_connected_to_va_ve_chip) && usecase->mic_freq) {
-			dep_divisors[cur_divisor_index] = usecase->mic_freq;
-			cur_divisor_index++;
+		if (!(p->mics_connected_to_va_ve_chip)) {
+			for (i = 0; i < 4; i++) {
+				if (usecase->mic_freq[i]) {
+					dep_divisors[cur_divisor_index] =
+						usecase->mic_freq[i];
+					cur_divisor_index++;
+				}
+			}
 		}
-
 
 		if (clock_op == DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK) {
 
@@ -4322,9 +4410,14 @@ static int configure_usecase_clocks(struct dbmdx_private *p,
 			cur_divisor_index++;
 		}
 
-		if (p->mics_connected_to_va_ve_chip && usecase->mic_freq) {
-			dep_divisors[cur_divisor_index] = usecase->mic_freq;
-			cur_divisor_index++;
+		if (p->mics_connected_to_va_ve_chip) {
+			for (i = 0; i < 4; i++) {
+				if (usecase->mic_freq[i]) {
+					dep_divisors[cur_divisor_index] =
+						usecase->mic_freq[i];
+					cur_divisor_index++;
+				}
+			}
 		}
 
 
@@ -4564,13 +4657,15 @@ static ssize_t dbmdx_dump_usecase(struct dbmdx_private *p,
 			"\tMics Configuration Type:\t%d\n",
 			(int)(usecase->config_mics));
 
-	off += snprintf(buf + off, PAGE_SIZE - off,
-			"\tMic Freq:\t%u (Hz)\n",
-			(int)(usecase->mic_freq));
+	for (i = 0; i < 4; i++)
+		if (usecase->mic_freq[i])
+			off += snprintf(buf + off, PAGE_SIZE - off,
+					"\tMic Freq[%d]:\t%u (Hz)\n",
+					i, (int)(usecase->mic_freq[i]));
 
 	for (i = 0; i < 4; i++)
 		off += snprintf(buf + off, PAGE_SIZE - off,
-				"\tMic cfg 0x%8.8x: 0x%8.8x\n",
+				"\tMic cfg #%d: 0x%8.8x\n",
 				i, usecase->mic_config[i]);
 
 	for (i = 0; i < NUM_OF_AUDIO_ROUTING_CONF; i++)
@@ -5601,6 +5696,8 @@ static int dbmdx_va_ve_send_idle_usecase_config(struct dbmdx_private *p,
 		return 0;
 	}
 
+	p->va_ve_flags.ignore_vt_data = 0;
+
 	ret = customer_dbmdx_idle_usecase_config_on_init(p);
 	if (ret < 0) {
 		dev_err(p->dev, "%s: custom UC_IDLE_CFG_ONINIT error\n",
@@ -5792,16 +5889,16 @@ static int dbmdx_va_ve_send_idle_usecase_config(struct dbmdx_private *p,
 
 	if (cur_mic_config != DBMDX_MIC_DISABLE_VAL &&	cur_mic_config != 0) {
 
-	ret = dbmdx_send_cmd(p, DBMDX_REGN_FOURTH_MICROPHONE_CONFIG |
+		ret = dbmdx_send_cmd(p, DBMDX_REGN_FOURTH_MICROPHONE_CONFIG |
 							DBMDX_MIC_DISABLE_VAL,
 				      NULL);
 
-	if (ret < 0) {
-		dev_err(p->dev, "%s: failed to microphone4 mode 0x%x\n",
-			__func__, 0);
-		ret = -EIO;
-		goto out;
-	}
+		if (ret < 0) {
+			dev_err(p->dev, "%s: failed to microphone4 mode 0x%x\n",
+				__func__, 0);
+			ret = -EIO;
+			goto out;
+		}
 		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
@@ -5818,16 +5915,16 @@ static int dbmdx_va_ve_send_idle_usecase_config(struct dbmdx_private *p,
 
 	if (cur_mic_config != DBMDX_MIC_DISABLE_VAL &&	cur_mic_config != 0) {
 
-	ret = dbmdx_send_cmd(p, DBMDX_REGN_THIRD_MICROPHONE_CONFIG |
+		ret = dbmdx_send_cmd(p, DBMDX_REGN_THIRD_MICROPHONE_CONFIG |
 							DBMDX_MIC_DISABLE_VAL,
 				      NULL);
 
-	if (ret < 0) {
+		if (ret < 0) {
 			dev_err(p->dev, "%s: failed to microphone3 mode 0x%x\n",
-			__func__, 0);
-		ret = -EIO;
-		goto out;
-	}
+				__func__, 0);
+			ret = -EIO;
+			goto out;
+		}
 		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
@@ -5843,16 +5940,16 @@ static int dbmdx_va_ve_send_idle_usecase_config(struct dbmdx_private *p,
 
 	if (cur_mic_config != DBMDX_MIC_DISABLE_VAL &&	cur_mic_config != 0) {
 
-	ret = dbmdx_send_cmd(p, DBMDX_REGN_SECOND_MICROPHONE_CONFIG |
+		ret = dbmdx_send_cmd(p, DBMDX_REGN_SECOND_MICROPHONE_CONFIG |
 							DBMDX_MIC_DISABLE_VAL,
 				      NULL);
 
-	if (ret < 0) {
+		if (ret < 0) {
 			dev_err(p->dev, "%s: failed to microphone2 mode 0x%x\n",
-			__func__, 0);
-		ret = -EIO;
-		goto out;
-	}
+				__func__, 0);
+			ret = -EIO;
+			goto out;
+		}
 		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
@@ -5869,16 +5966,16 @@ static int dbmdx_va_ve_send_idle_usecase_config(struct dbmdx_private *p,
 
 	if (cur_mic_config != DBMDX_MIC_DISABLE_VAL &&	cur_mic_config != 0) {
 
-	ret = dbmdx_send_cmd(p, DBMDX_REGN_FIRST_MICROPHONE_CONFIG |
+		ret = dbmdx_send_cmd(p, DBMDX_REGN_FIRST_MICROPHONE_CONFIG |
 							DBMDX_MIC_DISABLE_VAL,
-				NULL);
+				      NULL);
 
-	if (ret < 0) {
+		if (ret < 0) {
 			dev_err(p->dev, "%s: failed to microphone1 mode 0x%x\n",
-			__func__, 0);
-		ret = -EIO;
-		goto out;
-	}
+				__func__, 0);
+			ret = -EIO;
+			goto out;
+		}
 		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
@@ -6134,19 +6231,35 @@ static int dbmdx_va_ve_update_psad_data(struct dbmdx_private *p,
 }
 #endif
 
-static int dbmdx_va_ve_set_asrp_gain(struct dbmdx_private *p, u32 gain_type,
-								bool mute)
+static int dbmdx_va_ve_set_asrp_gain(struct dbmdx_private *p,
+					struct usecase_config *usecase,
+					bool mute)
 {
 
 	int ret;
 	u16 asrp_tx_out_gain = 0;
 	u16 asrp_vcpf_out_gain = 0;
 	u16 asrp_rx_out_gain = 0;
+	u32 gain_type = 0;
+
+	if (!usecase) {
+		dev_err(p->dev, "%s: NULL PTR usecase\n", __func__);
+		return -EINVAL;
+	}
+
+	gain_type = usecase->asrp_output_gain_type;
 
 	if (!mute) {
-		asrp_tx_out_gain =  (u16)(p->pdata->asrp_tx_out_gain);
-		asrp_vcpf_out_gain = (u16)(p->pdata->asrp_vcpf_out_gain);
-		asrp_rx_out_gain = (u16)(p->pdata->asrp_rx_out_gain);
+		if (p->va_ve_gain_mode == 1) {
+			asrp_tx_out_gain =  (u16)(p->pdata->asrp_tx_out_gain);
+			asrp_vcpf_out_gain =
+					(u16)(p->pdata->asrp_vcpf_out_gain);
+			asrp_rx_out_gain = (u16)(p->pdata->asrp_rx_out_gain);
+		} else {
+			asrp_tx_out_gain =  (u16)(usecase->asrp_tx_out_gain);
+			asrp_vcpf_out_gain = (u16)(usecase->asrp_vcpf_out_gain);
+			asrp_rx_out_gain = (u16)(usecase->asrp_rx_out_gain);
+		}
 	}
 
 	dev_dbg(p->dev,	"%s: Usecase ASRP Gain Type: 0x%x Mute: %d\n", __func__,
@@ -6261,8 +6374,7 @@ static int dbmdx_mute_current_usecase(struct dbmdx_private *p, bool mute)
 
 	}
 
-	ret = dbmdx_va_ve_set_asrp_gain(p, cur_usecase->asrp_output_gain_type,
-						mute);
+	ret = dbmdx_va_ve_set_asrp_gain(p, cur_usecase, mute);
 
 	if (ret < 0) {
 		dev_err(p->dev,	"%s: Error setting ASRP gain\n", __func__);
@@ -6538,18 +6650,18 @@ static int configure_usecase_mics(struct dbmdx_private *p,
 	if (usecase->config_mics == DO_NOT_CONFIG_MICS)
 		return 0;
 
-		if (p->va_ve_mic_mode == 0)
-			cur_mic_config = usecase->mic_config;
-		else
-			cur_mic_config = p->pdata->va_ve_mic_config;
+	if (p->va_ve_mic_mode == 0)
+		cur_mic_config = usecase->mic_config;
+	else
+		cur_mic_config = p->pdata->va_ve_mic_config;
 
-		if (usecase->config_mics == MIC_CONFIG_BY_USER_MASK) {
-			dbmdx_va_ve_get_mic_config_from_mask(p,
+	if (usecase->config_mics == MIC_CONFIG_BY_USER_MASK) {
+		dbmdx_va_ve_get_mic_config_from_mask(p,
 						p->pdata->va_ve_mic_mask,
 						cur_mic_config,
 						user_selected_mic_config);
-			cur_mic_config = user_selected_mic_config;
-		}
+		cur_mic_config = user_selected_mic_config;
+	}
 
 	if (cur_mic_config[0] != DBMDX_MIC_DISABLE_VAL &&
 					cur_mic_config[0] != 0) {
@@ -6564,7 +6676,7 @@ static int configure_usecase_mics(struct dbmdx_private *p,
 				__func__, cur_mic_config[0]);
 			return -EIO;
 		}
-			usleep_range(DBMDX_USLEEP_MIC_CONFIG,
+		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
 
@@ -6581,7 +6693,7 @@ static int configure_usecase_mics(struct dbmdx_private *p,
 				__func__, cur_mic_config[1]);
 			return -EIO;
 		}
-			usleep_range(DBMDX_USLEEP_MIC_CONFIG,
+		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
 
@@ -6600,7 +6712,7 @@ static int configure_usecase_mics(struct dbmdx_private *p,
 			return -EIO;
 		}
 
-			usleep_range(DBMDX_USLEEP_MIC_CONFIG,
+		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
 
@@ -6618,10 +6730,13 @@ static int configure_usecase_mics(struct dbmdx_private *p,
 			return -EIO;
 		}
 
-			usleep_range(DBMDX_USLEEP_MIC_CONFIG,
+		usleep_range(DBMDX_USLEEP_MIC_CONFIG,
 					DBMDX_USLEEP_MIC_CONFIG + 1000);
 	}
 
+#if !defined(DBMDX_MIC_TYPE_IS_DIGITAL) && defined(DBMDX_SAR_ADC_SELECT_SEC)
+	msleep(DBMDX_MSLEEP_SAR_MIC_SEC_CONFIG);
+#endif
 	return 0;
 }
 
@@ -6696,7 +6811,7 @@ static int load_usecase_asrp_params(struct dbmdx_private *p,
 			p->va_ve_flags.va_last_loaded_asrp_params_file_name =
 				usecase->va_asrp_params_file_name;
 		}
-	} else if (chip == DBMDX_CHIP_VA && p->va_ve_chip_enabled &&
+	} else if (chip == DBMDX_CHIP_VA_VE && p->va_ve_chip_enabled &&
 					usecase->send_va_ve_asrp_parms) {
 		ret = dbmdx_switch_to_va_ve_chip_interface(p,
 							DBMDX_CMD_INTERFACE);
@@ -6810,10 +6925,10 @@ static int process_usecase_cfg_seq_cmd(struct dbmdx_private *p,
 	case DBMDX_UC_SEQ_CMD_IDLE:
 		break;
 	case DBMDX_UC_SEQ_CMD_USLEEP:
-		usleep_range(cur_val, cur_val + 100);
+		usleep_range(arg, arg + 100);
 		break;
 	case DBMDX_UC_SEQ_CMD_MSLEEP:
-		msleep(cur_val);
+		msleep(arg);
 		break;
 	case DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC:
 		if (usecase->change_clock_src) {
@@ -6857,7 +6972,7 @@ static int process_usecase_cfg_seq_cmd(struct dbmdx_private *p,
 	case DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN:
 		if (asrp_cmd_enabled) {
 			ret = dbmdx_va_ve_set_asrp_gain(p,
-						usecase->asrp_output_gain_type,
+						usecase,
 						false);
 			if (ret < 0) {
 				dev_err(p->dev,	"%s: Error setting ASRP gain\n",
@@ -7430,6 +7545,8 @@ out:
 				__func__);
 			ret = -EIO;
 		}
+
+		p->chip->transport_enable(p, false);
 	} else {
 		ret2 = dbmdx_switch_to_va_ve_chip_interface(p,
 						DBMDX_CMD_INTERFACE);
@@ -7439,6 +7556,8 @@ out:
 				__func__);
 			ret = -EIO;
 		}
+
+		p->chip->transport_enable(p, false);
 	}
 
 	return ret;
@@ -8216,6 +8335,7 @@ static int usecase_manager_load_amodel(struct dbmdx_private *p,
 	unsigned int model_mode = 0;
 	unsigned int model_options = 0;
 	unsigned int model_custom_params = 0;
+	unsigned int model_prefix_index = 0;
 	struct vt_engine *sel_vt_eng = NULL;
 	enum dbmdx_vt_engine_type type;
 
@@ -8249,6 +8369,10 @@ static int usecase_manager_load_amodel(struct dbmdx_private *p,
 		(((unsigned int)cmd &
 			DBMDX_USECASE_MGR_LM_MODEL_CUSTOM_PARAMS_MASK) >>
 				DBMDX_USECASE_MGR_LM_MODEL_CUSTOM_PARAMS_BITS);
+	model_prefix_index =
+		(((unsigned int)cmd &
+			DBMDX_USECASE_MGR_LM_MODEL_PREFIX_MASK) >>
+				DBMDX_USECASE_MGR_LM_MODEL_PREFIX_BITS);
 
 	if (model_type == DBMDX_VT_ENGINE_TYPE_UNDEFINED ||
 		model_type >= DBMDX_VT_ENGINE_TYPE_MAX) {
@@ -8276,9 +8400,10 @@ static int usecase_manager_load_amodel(struct dbmdx_private *p,
 	}
 
 	dev_dbg(p->dev,
-		"%s:Model: %s\tDet.mode: 0x%x\tOptions: 0x%x\tParams 0x%x\n",
+		"%s:Model: %s\tDet.mode: 0x%x\tOptions: 0x%x\tParams 0x%x\tPrefix 0x%x\n",
 		__func__, dbmdx_vte_names[sel_vt_eng->eng_type],
-		model_mode, model_options, model_custom_params);
+		model_mode, model_options, model_custom_params,
+		model_prefix_index);
 
 	*uc_reload_required = false;
 
@@ -8332,7 +8457,7 @@ static int usecase_manager_load_amodel(struct dbmdx_private *p,
 		}
 		ret = dbmdx_va_load_amodel(p, sel_vt_eng,
 				(enum dbmdx_model_detection_type)model_mode,
-				model_options);
+				model_options, model_prefix_index);
 		if (ret < 0) {
 			dev_err(p->dev,	"%s: Error loading model for %s\n",
 				__func__,
@@ -8441,6 +8566,28 @@ static int dbmdx_usecase_manager(struct dbmdx_private *p, unsigned int cmd)
 		if (!uc_reload_required) {
 			ret = 0;
 			dbmdx_set_power_mode(p, DBMDX_PM_FALLING_ASLEEP);
+			// release interface
+			if (p->va_chip_enabled) {
+				ret = dbmdx_switch_to_va_chip_interface(p, DBMDX_CMD_INTERFACE);
+				if (ret) {
+					dev_err(p->dev,
+						"%s Error switching to (VA) CMD interface\n",
+						__func__);
+					ret = -EIO;
+				}
+
+				p->chip->transport_enable(p, false);
+			} else {
+				ret = dbmdx_switch_to_va_ve_chip_interface(p, DBMDX_CMD_INTERFACE);
+				if (ret) {
+					dev_err(p->dev,
+						"%s Error switching to (VA_VE) CMD interface\n",
+						__func__);
+					ret = -EIO;
+				}
+
+				p->chip->transport_enable(p, false);
+			}
 			p->unlock(p);
 			goto out;
 		}
@@ -8700,8 +8847,8 @@ static int dbmdx_config_va_mode(struct dbmdx_private *p)
 			__func__);
 		goto out;
 	}
-		p->va_flags.microphones_enabled = true;
-		p->pdata->va_audio_channels = 1;
+	p->va_flags.microphones_enabled = true;
+	p->pdata->va_audio_channels = 1;
 
 	ret = dbmdx_read_fw_vad_settings(p);
 
@@ -10193,10 +10340,10 @@ static ssize_t dbmdx_fw_ver_show(struct device *dev,
 		cur_active_fw = p->active_fw;
 		if (p->va_chip_enabled) {
 
-			if (p->active_interface_type_va != DBMDX_CMD_INTERFACE)
+			if (p->active_interface_type_va != DBMDX_CMD_INTERFACE){
 				return snprintf(buf, PAGE_SIZE,
 					"VA chip is not in a cmd mode\n");
-
+				}
 				ret = dbmdx_switch_to_va_chip_interface(p,
 					DBMDX_CMD_INTERFACE);
 				if (ret) {
@@ -10220,10 +10367,10 @@ static ssize_t dbmdx_fw_ver_show(struct device *dev,
 		if (p->va_ve_chip_enabled) {
 
 			if (p->active_interface_type_va_ve !=
-							DBMDX_CMD_INTERFACE)
+							DBMDX_CMD_INTERFACE){
 				return snprintf(buf, PAGE_SIZE,
 					"VA_VE chip is not in a cmd mode\n");
-
+				}
 				ret = dbmdx_switch_to_va_ve_chip_interface(p,
 					DBMDX_CMD_INTERFACE);
 				if (ret) {
@@ -10412,9 +10559,11 @@ static ssize_t dbmdx_va_debug_store(struct device *dev,
 	} else if (!strncmp(buf, "enable_sleep", min_t(int, size, 12))) {
 		p->sleep_disabled = false;
 		ret = 0;
+	} else if (!strncmp(buf, "trigger_gpio", min_t(int, size, 12))) {
+		ret = dbmdx_set_trigger_gpio(p);
 	} else if (!strncmp(buf, "help", min_t(int, size, 4))) {
 		dev_info(p->dev,
-			"%s: Commands: clk_output | uart_dbg | clk_uart_output | disable_dbg | pm_suspend | pm_resume | disable_sleep | enable_sleep | help\n",
+			"%s: Commands: clk_output | uart_dbg | clk_uart_output | disable_dbg | pm_suspend | pm_resume | disable_sleep | enable_sleep | trigger_gpio | help\n",
 			__func__);
 		ret = 0;
 	}
@@ -10433,7 +10582,7 @@ static ssize_t dbmdx_va_debug_show(struct device *dev,
 	int ret;
 
 	ret = snprintf(buf, PAGE_SIZE,
-		"Supported Commands: [ clk_output | uart_dbg | clk_uart_output | disable_dbg | pm_suspend | pm_resume | disable_sleep | enable_sleep | mic_disable_on | mic_disable_off | help ]\n");
+		"Supported Commands: [ clk_output | uart_dbg | clk_uart_output | disable_dbg | pm_suspend | pm_resume | disable_sleep | enable_sleep | mic_disable_on | mic_disable_off | trigger_gpio | help ]\n");
 
 	return ret;
 }
@@ -10451,6 +10600,14 @@ static ssize_t dbmdx_va_ve_debug_store(struct device *dev,
 	} else if (!strncmp(buf, "mic_override_disable",
 					min_t(int, size, 20))) {
 		p->va_ve_mic_mode = 0;
+		ret = 0;
+	} else if (!strncmp(buf, "gain_override_enable",
+					min_t(int, size, 20))) {
+		p->va_ve_gain_mode = 1;
+		ret = 0;
+	} else if (!strncmp(buf, "gain_override_disable",
+					min_t(int, size, 21))) {
+		p->va_ve_gain_mode = 0;
 		ret = 0;
 	} else if (!strncmp(buf, "start_usecase_enable",
 					min_t(int, size, 20))) {
@@ -10571,6 +10728,10 @@ static ssize_t dbmdx_va_ve_debug_show(struct device *dev,
 	off += snprintf(buf + off, PAGE_SIZE - off,
 				"\tMic Override Enabled:\t%s\n",
 				p->va_ve_mic_mode ? "ON" : "OFF");
+
+	off += snprintf(buf + off, PAGE_SIZE - off,
+				"\tGain Override Enabled:\t%s\n",
+				p->va_ve_gain_mode ? "ON" : "OFF");
 
 	off += snprintf(buf + off, PAGE_SIZE - off,
 				"\tStart Usecase Enabled:\t%s\n",
@@ -11161,20 +11322,15 @@ static int dbmdx_check_asrp_params_loaded_correctly(struct dbmdx_private *p)
 		return -EIO;
 	}
 
-	ret = dbmdx_send_cmd(p, DBMDX_REGN_ASRP_PARAM_SIZE, &val);
+	ret = dbmdx_send_cmd(p, DBMDX_REGN_ASRP_LIB_VER, &val);
 	if (ret < 0) {
 		dev_err(p->dev,
-			"%s: failed to read ASRP size after loading params\n",
+			"%s: failed to load ASRP\n",
 			__func__);
 		return -EIO;
 	}
 
-	if (val == 0 || val == 0xffff) {
-		dev_err(p->dev,
-			"%s: Reported ASRP params size is invalid: %d\n",
-			__func__, (int)val);
-		return -EIO;
-	}
+	dev_info(p->dev, "%s: ASRP version: 0x%x\n", __func__, val);
 
 	ret = dbmdx_send_cmd(p, DBMDX_REGN_ASRP_CONTROL, &val);
 	if (ret < 0) {
@@ -11220,6 +11376,7 @@ static int dbmdx_va_load_asrp_params(struct dbmdx_private *p,
 	ret = dbmdx_va_amodel_load_file(p,
 					1,
 					&dbmdx_asrp_name,
+					NULL,
 					1,
 					DBMDX_AMODEL_INCLUDES_HEADERS,
 					cur_amodel.amodel_buf,
@@ -11534,13 +11691,7 @@ static int dbmdx_va_enable_vte_detection(struct dbmdx_private *p,
 		vt_num = DBMDX_REGV_SELECT_VT_EN_2;
 	else
 		vt_num = DBMDX_REGV_SELECT_VT_EN_3;
-#if 1
-	ret = dbmdx_send_cmd(p,
-				DBMDX_REGN_VT_AUDIO_HISTORY_CFG |
-				vt_num |
-				*(vte->history),
-				NULL);
-#endif
+
 	ret = dbmdx_send_cmd(p,
 				DBMDX_REGN_VT_GENERAL_CONFIG |
 				vt_num |
@@ -11555,7 +11706,19 @@ static int dbmdx_va_enable_vte_detection(struct dbmdx_private *p,
 		return -EIO;
 	}
 
+	ret = dbmdx_send_cmd(p,
+				DBMDX_REGN_VT_AUDIO_HISTORY_CFG |
+				vt_num |
+				*(vte->history),
+				NULL);
+	if (ret < 0) {
+		dev_err(p->dev, "%s: Error setting history for %s\n",
+			__func__, dbmdx_vte_names[vte->eng_type]);
+		return -EIO;
+	}
+
 	vte->internal_state = MODEL_STATE_STARTED;
+
 
 	dev_info(p->dev, "%s: Detection enabled for: %s\n", __func__,
 				dbmdx_vte_names[vte->eng_type]);
@@ -11689,7 +11852,8 @@ int uc_load_models_general(struct dbmdx_private *p,
 					vte,
 					vte->user_detection_type,
 					(DBMDX_LOAD_MODEL_FROM_MEMORY |
-						DBMDX_DO_NOT_RELOAD_MODEL));
+						DBMDX_DO_NOT_RELOAD_MODEL),
+					0);
 			if (ret < 0) {
 				dev_err(p->dev,
 					"%s: Error loading VT Engine model\n",
@@ -11791,6 +11955,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 	int ret = 0;
 	u16 vt_num;
 	int i;
+	u16 cp_val;
 
 	if (!p)
 		return -EAGAIN;
@@ -11809,6 +11974,25 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 		else
 			vt_num = DBMDX_REGV_SELECT_VT_EN_3;
 
+		if (uc->model_cp == 0)
+			cp_val = DBMDX_REGV_IN_CP_NUM_0;
+		else if (uc->model_cp == 1)
+			cp_val = DBMDX_REGV_IN_CP_NUM_1;
+		else if (uc->model_cp == 2)
+			cp_val = DBMDX_REGV_IN_CP_NUM_2;
+		else if (uc->model_cp == 3)
+			cp_val = DBMDX_REGV_IN_CP_NUM_3;
+		else if (uc->model_cp == 4)
+			cp_val = DBMDX_REGV_IN_CP_NUM_4;
+		else if (uc->model_cp == 5)
+			cp_val = DBMDX_REGV_IN_CP_NUM_5;
+		else if (uc->model_cp == 6)
+			cp_val = DBMDX_REGV_IN_CP_NUM_6;
+		else if (uc->model_cp == 7)
+			cp_val = DBMDX_REGV_IN_CP_NUM_7;
+		else
+			cp_val = DBMDX_REGV_IN_CP_NUM_0;
+
 		if (vte->enabled &&
 			(vte->user_state == MODEL_STATE_STARTED) &&
 			(vte->internal_state ==	MODEL_STATE_LOADED)) {
@@ -11818,7 +12002,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 					DBMDX_REGV_VT_EN_EN |
 					DBMDX_REGV_VT_ACTIVE |
 					DBMDX_REGV_SET_IN_CP |
-					DBMDX_REGV_IN_CP_NUM_0,
+					cp_val,
 					NULL);
 			if (ret < 0) {
 				dev_err(p->dev,
@@ -11828,7 +12012,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 				return -EIO;
 			}
 			dev_info(p->dev,
-				"%s: Detecton for VTE (%s) was enabled\n",
+				"%s: Detection for VTE (%s) was enabled\n",
 				__func__,
 				dbmdx_vte_names[vte->eng_type]);
 			vte->internal_state = MODEL_STATE_STARTED;
@@ -11857,7 +12041,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 					DBMDX_REGV_VT_EN_EN |
 					DBMDX_REGV_VT_PAUSE |
 					DBMDX_REGV_SET_IN_CP |
-					DBMDX_REGV_IN_CP_NUM_0,
+					cp_val,
 					NULL);
 			if (ret < 0) {
 				dev_err(p->dev,
@@ -11867,7 +12051,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 				return -EIO;
 			}
 			dev_info(p->dev,
-				"%s: Detecton for VTE (%s) was enabled\n",
+				"%s: Detection for VTE (%s) was enabled\n",
 				__func__,
 				dbmdx_vte_names[vte->eng_type]);
 			vte->internal_state = MODEL_STATE_STARTED;
@@ -11903,7 +12087,7 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 				}
 
 				dev_info(p->dev,
-				"	%s: Detecton for VTE (%s) was disabled\n",
+				"	%s: Detection for VTE (%s) was disabled\n",
 					__func__,
 					dbmdx_vte_names[vte->eng_type]);
 			}
@@ -11913,6 +12097,12 @@ static int uc_start_loaded_models_general(struct dbmdx_private *p,
 	return 0;
 
 }
+int uc_lp_model_config_dummy(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	return 0;
+}
+
 int melon_uc_lp_model_config(struct dbmdx_private *p,
 				struct usecase_config *uc)
 {
@@ -11948,10 +12138,52 @@ int melon_uc_barge_in_load_models(struct dbmdx_private *p,
 
 }
 
+int melon_uc_production_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	p->va_ve_flags.ignore_vt_data = 1;
+
+	return uc_start_loaded_models_general(p, uc);
+}
+
+
+int mango_uc_lp_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	return uc_start_loaded_models_general(p, uc);
+}
+
+
+int mango_uc_nr_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	return uc_start_loaded_models_general(p, uc);
+}
+
+int mango_uc_bargein_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	return uc_start_loaded_models_general(p, uc);
+}
+
+int mango_uc_vc_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	return uc_start_loaded_models_general(p, uc);
+}
+
+int mango_uc_production_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc)
+{
+	p->va_ve_flags.ignore_vt_data = 1;
+
+	return uc_start_loaded_models_general(p, uc);
+}
 
 static int dbmdx_va_amodel_load_file(struct dbmdx_private *p,
 			int num_of_amodel_files,
 			const char **amodel_fnames,
+			const char *amodel_prefix,
 			u32 gram_addr,
 			u32 amodel_options,
 			char	*amodel_buf,
@@ -11964,6 +12196,8 @@ static int dbmdx_va_amodel_load_file(struct dbmdx_private *p,
 	const u8 *files_data[DBMDX_AMODEL_MAX_CHUNKS];
 	ssize_t amodel_files_size[DBMDX_AMODEL_MAX_CHUNKS];
 	int chunk_idx;
+	const char *cur_chunk_name;
+	char chunk_name_buf[NAME_MAX + 1] = {0};
 
 	if (!p)
 		return -EAGAIN;
@@ -11972,12 +12206,29 @@ static int dbmdx_va_amodel_load_file(struct dbmdx_private *p,
 
 	for (chunk_idx = 0; chunk_idx < num_of_amodel_files; chunk_idx++) {
 
-		dev_dbg(p->dev, "%s: loading %s\n", __func__,
-			amodel_fnames[chunk_idx]);
+		if (amodel_prefix == NULL) {
+			cur_chunk_name = amodel_fnames[chunk_idx];
+		} else {
+			if (strlen(amodel_fnames[chunk_idx]) >
+				(NAME_MAX - strlen(amodel_prefix))) {
+				dev_err(p->dev,
+					"%s: Name length out of bounds\n",
+					__func__);
+				ret = -EINVAL;
+				goto release;
+
+			}
+			strncpy(chunk_name_buf, amodel_prefix, NAME_MAX);
+			strncat(chunk_name_buf, amodel_fnames[chunk_idx],
+				NAME_MAX - strlen(amodel_prefix));
+			cur_chunk_name = chunk_name_buf;
+		}
+
+		dev_dbg(p->dev, "%s: loading %s\n", __func__, cur_chunk_name);
 
 		ret = request_firmware(
 			(const struct firmware **)(&amodel_chunk_fw[chunk_idx]),
-			amodel_fnames[chunk_idx],
+			cur_chunk_name,
 			p->dbmdx_dev);
 
 		if (ret < 0) {
@@ -12329,6 +12580,7 @@ static int dbmdx_model_loaded_correctly(struct dbmdx_private *p, u16 vt_index)
 static int dbmdx_va_amodel_load_single(struct dbmdx_private *p,
 				struct vt_engine *vte,
 				enum dbmdx_model_detection_type det_type,
+				const char *amodel_prefix,
 				bool to_load_from_memory,
 				bool do_not_reload_model,
 				bool send_to_fw)
@@ -12401,6 +12653,7 @@ static int dbmdx_va_amodel_load_single(struct dbmdx_private *p,
 			ret = dbmdx_va_amodel_load_file(p,
 					vte->num_of_amodel_files[det_type],
 					vte->amodel_fnames[det_type],
+					amodel_prefix,
 					0x1,
 					vte->amodel_options,
 					model->amodel_buf,
@@ -12511,6 +12764,7 @@ out:
 static int dbmdx_va_amodel_load_dual(struct dbmdx_private *p,
 				struct vt_engine *vte,
 				enum dbmdx_model_detection_type det_type,
+				const char *amodel_prefix,
 				bool to_load_from_memory,
 				bool do_not_reload_model,
 				bool send_to_fw)
@@ -12574,6 +12828,7 @@ static int dbmdx_va_amodel_load_dual(struct dbmdx_private *p,
 		ret = dbmdx_va_amodel_load_file(p,
 					vte->num_of_amodel_files[det_type],
 					vte->amodel_fnames[det_type],
+					amodel_prefix,
 					0x1,
 					vte->amodel_options,
 					cur_model->amodel_buf,
@@ -12610,6 +12865,7 @@ static int dbmdx_va_amodel_load_dual(struct dbmdx_private *p,
 		ret = dbmdx_va_amodel_load_file(p,
 					vte->num_of_amodel_files_sec,
 					vte->amodel_fnames_sec,
+					amodel_prefix,
 					0x1,
 					vte->amodel_options,
 					cur_model->amodel_buf,
@@ -12917,12 +13173,14 @@ out:
 static int dbmdx_va_load_amodel(struct dbmdx_private *p,
 				struct vt_engine *vte,
 				enum dbmdx_model_detection_type det_type,
-				u32 model_options)
+				u32 model_options, int param)
 {
 	int ret;
 	bool do_not_reload_model = false;
 	bool load_model_from_memory = false;
 	bool send_to_fw = true;
+	char *amodel_prefix = NULL;
+	char amodel_prefix_buf[16];
 
 
 	if (model_options &  DBMDX_DO_NOT_RELOAD_MODEL)
@@ -12934,12 +13192,25 @@ static int dbmdx_va_load_amodel(struct dbmdx_private *p,
 	if (model_options &  DBMDX_DO_NOT_SEND_TO_FW)
 		send_to_fw = false;
 
+	if ((model_options &  DBMDX_ADD_MODEL_PREFIX) &&
+		!load_model_from_memory && (param > 0)) {
+		if (param > MAX_AMODEL_PREFIX_INDEX) {
+			dev_err(p->dev,
+				"%s: Model prefix out of range %d > %d",
+				__func__, param, MAX_AMODEL_PREFIX_INDEX);
+			return -EINVAL;
+		}
+		snprintf(amodel_prefix_buf, 16, "%03d_", param);
+		amodel_prefix = amodel_prefix_buf;
+	}
+
 	dev_dbg(p->dev,
-		"%s: Model Opt.: Reload %s, Load from Mem %s Send To FW %s\n",
+		"%s: Model Opt.: Reload: %s, Load from Mem: %s Send To FW: %s Amodel Prefix: %s\n",
 		__func__,
 		do_not_reload_model ? "ON" : "OFF",
 		load_model_from_memory ? "ON" : "OFF",
-		send_to_fw ? "ON" : "OFF");
+		send_to_fw ? "ON" : "OFF",
+		amodel_prefix ? amodel_prefix : "OFF");
 
 
 	switch (det_type) {
@@ -12989,6 +13260,7 @@ static int dbmdx_va_load_amodel(struct dbmdx_private *p,
 		ret = dbmdx_va_amodel_load_dual(p,
 						vte,
 						det_type,
+						amodel_prefix,
 						load_model_from_memory,
 						do_not_reload_model,
 						send_to_fw);
@@ -13002,6 +13274,7 @@ static int dbmdx_va_load_amodel(struct dbmdx_private *p,
 		ret = dbmdx_va_amodel_load_single(p,
 						vte,
 						det_type,
+						amodel_prefix,
 						load_model_from_memory,
 						do_not_reload_model,
 						send_to_fw);
@@ -16779,12 +17052,19 @@ out:
  * Interface functions for platform driver
  * ------------------------------------------------------------------------
  */
-
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_get_samples(struct snd_soc_component *component, char *buffer,
+#else
 int dbmdx_get_samples(struct snd_soc_codec *codec, char *buffer,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	unsigned int samples)
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -16810,10 +17090,18 @@ int dbmdx_get_samples(struct snd_soc_codec *codec, char *buffer,
 }
 EXPORT_SYMBOL(dbmdx_get_samples);
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_component_lock(struct snd_soc_component *component)
+#else
 int dbmdx_codec_lock(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -16826,12 +17114,24 @@ int dbmdx_codec_lock(struct snd_soc_codec *codec)
 
 	return 0;
 }
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+EXPORT_SYMBOL(dbmdx_component_lock);
+#else
 EXPORT_SYMBOL(dbmdx_codec_lock);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_component_unlock(struct snd_soc_component *component)
+#else
 int dbmdx_codec_unlock(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -16842,16 +17142,28 @@ int dbmdx_codec_unlock(struct snd_soc_codec *codec)
 	atomic_dec(&p->audio_owner);
 	return 0;
 }
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+EXPORT_SYMBOL(dbmdx_component_unlock);
+#else
 EXPORT_SYMBOL(dbmdx_codec_unlock);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
 
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_start_pcm_streaming(struct snd_soc_component *component,
+#else
 int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	struct snd_pcm_substream *substream)
 {
 	int ret = 0;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	struct usecase_config *cur_usecase;
 
 	if (!p)
@@ -16940,10 +17252,18 @@ int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
 
 EXPORT_SYMBOL(dbmdx_start_pcm_streaming);
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_stop_pcm_streaming(struct snd_soc_component *component)
+#else
 int dbmdx_stop_pcm_streaming(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
 	int ret = 0;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	struct usecase_config *cur_usecase;
 
 	if (!p)
@@ -17015,9 +17335,16 @@ static int dbmdx_dai_hw_params(struct snd_pcm_substream *substream,
 			       struct snd_pcm_hw_params *params,
 			       struct snd_soc_dai *dai)
 {
+#ifndef   USE_KERNEL_ABOVE_4_17_XX
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+#endif /* !USE_KERNEL_ABOVE_4_17_XX */
 	int ret = 0;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = dai->component;
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	int channels;
 
 	if (!p)
@@ -17155,11 +17482,19 @@ static struct snd_soc_dai_driver dbmdx_va_dais[] = {
 };
 
 /* ASoC controls */
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+static unsigned int dbmdx_dev_read(struct snd_soc_component *component,
+#else
 static unsigned int dbmdx_dev_read(struct snd_soc_codec *codec,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				   unsigned int reg)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17207,11 +17542,19 @@ out_unlock:
 	return (unsigned int)val;
 }
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+static int dbmdx_dev_write(struct snd_soc_component *component, unsigned int reg,
+#else
 static int dbmdx_dev_write(struct snd_soc_codec *codec, unsigned int reg,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			   unsigned int val)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17260,8 +17603,13 @@ static int dbmdx_va_control_get(struct snd_kcontrol *kcontrol,
 	int ret;
 	unsigned int va_reg = DBMDX_VA_CMD_MASK | ((reg & 0xff) << 16);
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17385,8 +17733,13 @@ static int dbmdx_va_control_put(struct snd_kcontrol *kcontrol,
 	int mask = (1 << fls(max)) - 1;
 	int ret;
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17486,8 +17839,13 @@ static int dbmdx_external_amodel_put(struct snd_kcontrol *kcontrol,
 				 unsigned int size)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17574,8 +17932,13 @@ static int dbmdx_wordid_get(struct snd_kcontrol *kcontrol,
 			    struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17607,8 +17970,13 @@ static int dbmdx_wordid_put(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17629,8 +17997,13 @@ static int dbmdx_va_capture_on_detect_get(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17657,8 +18030,13 @@ static int dbmdx_va_capture_on_detect_set(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17781,10 +18159,19 @@ static const struct snd_kcontrol_new dbmdx_va_ve_snd_controls[] = {
 };
 
 
+#ifdef USE_KERNEL_ABOVE_4_17_XX
+static int dbmdx_set_bias_level(struct snd_soc_component *component,
+ 				enum snd_soc_bias_level level)
+#else
 static int dbmdx_set_bias_level(struct snd_soc_codec *codec,
 				enum snd_soc_bias_level level)
+#endif
 {
+#ifdef USE_KERNEL_ABOVE_4_17_XX
+	dev_dbg(component->dev, "%s: level %d\n", __func__, (int)level);
+#else
 	dev_dbg(codec->dev, "%s: level %d\n", __func__, (int)level);
+#endif
 	switch (level) {
 	case SND_SOC_BIAS_ON:
 		break;
@@ -17838,73 +18225,144 @@ out_err:
 	return ret;
 }
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_dev_probe(struct snd_soc_component *component)
+#else
 int dbmdx_dev_probe(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
 	int ret;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct dbmdx_private *p = dev_get_drvdata(component->dev);
+#else
 	struct dbmdx_private *p = dev_get_drvdata(codec->dev);
 
 	codec->control_data = NULL;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
+#ifdef USE_KERNEL_ABOVE_4_17_XX
+	dev_dbg(component->dev, "%s: DBMDX component probe\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s: DBMDX Codec probe\n", __func__);
+#endif
 
 	if (!p || !p->pdata) {
-		dev_err(codec->dev, "%s: Device not ready, defer...\n",
-			__func__);
+#ifdef USE_KERNEL_ABOVE_4_17_XX
+				dev_err(component->dev, "%s: Device not ready, defer...\n",
+					__func__);
+#else
+				dev_err(codec->dev, "%s: Device not ready, defer...\n",
+					__func__);
+		
+#endif
 		return -EPROBE_DEFER;
 	}
 
 	if (p->pdata->feature_va) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		ret = snd_soc_add_component_controls(component,
+#else
 		ret = snd_soc_add_codec_controls(codec,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 					dbmdx_va_snd_controls,
 					ARRAY_SIZE(dbmdx_va_snd_controls));
 		if (ret) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			dev_err(component->dev,
+#else
 			dev_err(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				"%s: failed to register VA controls\n",
 				__func__);
 			goto out_err;
 		}
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		dev_info(component->dev,
+#else
 		dev_info(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			 "%s: %d VA controls registered\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
 	}
 	if (p->pdata->feature_va_ve) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		ret = snd_soc_add_component_controls(component,
+#else
 		ret = snd_soc_add_codec_controls(codec,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				dbmdx_va_ve_snd_controls,
 				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
 		if (ret) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			dev_err(component->dev,
+#else
 			dev_err(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				"%s(): adding VA_VE controls failed\n",
 				__func__);
 			ret = -EIO;
 		}
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		dev_info(component->dev,
+#else
 		dev_info(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			 "%s: %d VA_VE controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
 	}
 	ret = 0;
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	dev_info(component->dev, "%s: success\n", __func__);
+#else
 	dev_info(codec->dev, "%s: success\n", __func__);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
 out_err:
 	return ret;
 }
 
+#ifdef USE_KERNEL_ABOVE_4_17_XX
+void dbmdx_dev_remove(struct snd_soc_component *component)
+{
+	dev_dbg(component->dev, "%s\n", __func__);
+	//return 0;
+}
+
+#else
 int dbmdx_dev_remove(struct snd_soc_codec *codec)
 {
 	dev_dbg(codec->dev, "%s\n", __func__);
 	return 0;
 }
+#endif
 
 #ifdef CONFIG_PM
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+static int dbmdx_dev_suspend(struct snd_soc_component *component)
+#else
 static int dbmdx_dev_suspend(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	dev_dbg(component->dev, "%s\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s\n", __func__);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	return 0;
 }
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+static int dbmdx_dev_resume(struct snd_soc_component *component)
+#else
 static int dbmdx_dev_resume(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	dev_dbg(component->dev, "%s\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s\n", __func__);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	return 0;
 }
 #else
@@ -17913,7 +18371,11 @@ static int dbmdx_dev_resume(struct snd_soc_codec *codec)
 #endif
 
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+static const struct snd_soc_component_driver soc_component_dev_dbmdx = {
+#else
 static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	.probe   = dbmdx_dev_probe,
 	.remove  = dbmdx_dev_remove,
 	.suspend = dbmdx_dev_suspend,
@@ -17921,63 +18383,119 @@ static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
 	.set_bias_level = dbmdx_set_bias_level,
 	.read = dbmdx_dev_read,
 	.write = dbmdx_dev_write,
+#ifndef   USE_KERNEL_ABOVE_4_17_XX
 	.reg_cache_size = 0,
 	.reg_word_size = 0,
 	.reg_cache_default = NULL,
 	.ignore_pmdown_time = true,
+#endif /* !USE_KERNEL_ABOVE_4_17_XX */
 };
 
 
 #if !defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_remote_add_component_controls(struct snd_soc_component *component)
+#else
 int dbmdx_remote_add_codec_controls(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
 	int ret = 0;
 	int rc;
 	struct dbmdx_private *p = dbmdx_data;
 
 	if (!p || !p->pdata) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		remote_component = component;
+#else
 		remote_codec = codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 		return 0;
 	}
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	remote_component = component;
+
+	dev_dbg(component->dev, "%s start\n", __func__);
+#else
 	remote_codec = codec;
 
 	dev_dbg(codec->dev, "%s start\n", __func__);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	if (p->pdata->feature_va) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		rc = snd_soc_add_component_controls(component, dbmdx_va_snd_controls,
+#else
 		rc = snd_soc_add_codec_controls(codec, dbmdx_va_snd_controls,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				ARRAY_SIZE(dbmdx_va_snd_controls));
 		if (rc) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			dev_err(component->dev, "%s(): adding VA controls failed\n",
+#else
 			dev_err(codec->dev, "%s(): adding VA controls failed\n",
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				__func__);
 			ret = -EIO;
 		}
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		dev_info(component->dev,
+#else
 		dev_info(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			 "%s: %d VA controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
 	}
 	if (p->pdata->feature_va_ve) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		rc = snd_soc_add_component_controls(component, dbmdx_va_ve_snd_controls,
+#else
 		rc = snd_soc_add_codec_controls(codec, dbmdx_va_ve_snd_controls,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
 		if (rc) {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			dev_err(component->dev,
+#else
 			dev_err(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				"%s(): adding VA_VE controls failed\n",
 				__func__);
 			ret = -EIO;
 		}
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+		dev_info(component->dev,
+#else
 		dev_info(codec->dev,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			 "%s: %d VA_VE controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
 	}
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	p->remote_component_in_use = 1;
+#else
 	p->remote_codec_in_use = 1;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
 	return ret;
 }
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+EXPORT_SYMBOL(dbmdx_remote_add_component_controls);
+#else
 EXPORT_SYMBOL(dbmdx_remote_add_codec_controls);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
+#else
+#ifdef   USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_remote_add_codec_controls(struct snd_soc_component *component)
 #else
 int dbmdx_remote_add_codec_controls(struct snd_soc_codec *codec)
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 {
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	dev_dbg(component->dev, "%s\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s\n", __func__);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
 	return 0;
 }
@@ -18003,8 +18521,13 @@ void dbmdx_remote_register_set_i2c_freq_callback(set_i2c_freq_cb func)
 }
 EXPORT_SYMBOL(dbmdx_remote_register_set_i2c_freq_callback);
 
-static int dbmdx_process_detection_irq(struct dbmdx_private *p,
-					bool to_start_buffering)
+
+static int dbmdx_get_detection_data(struct dbmdx_private *p,
+					s64 event_time_ms,
+					char *uevent_buf,
+					size_t uevent_buf_size,
+					u16 *vte_event_id,
+					bool *buffering_flag)
 {
 	u16 event_id = 23;
 	u16 alt_event_id = 23;
@@ -18018,6 +18541,266 @@ static int dbmdx_process_detection_irq(struct dbmdx_private *p,
 
 	p->va_flags.number_of_vt_since_start++;
 
+	if (dbmdx_switch_to_va_chip_interface(p, DBMDX_CMD_INTERFACE)) {
+		dev_err(p->dev,
+			"%s Error switching to (VA) CMD interface\n",
+			__func__);
+		return -EIO;
+	}
+
+	ret = dbmdx_send_cmd(p,	DBMDX_REGN_DETECT_AND_SYS_EVENTS,
+								&vt_index_val);
+	if (ret < 0) {
+		dev_err(p->dev,	"%s: failed to read Event ID\n", __func__);
+		return -EIO;
+	}
+
+	ret = dbmdx_send_cmd(p,	DBMDX_REGN_DETECT_AND_SYS_EVENTS |
+					DBMDX_REGV_RESET_DET_STATUS, NULL);
+	if (ret < 0) {
+		dev_err(p->dev,	"%s: failed to Reset Event ID\n",
+								__func__);
+		return -EIO;
+	}
+	if (vt_index_val & DBMDX_REGV_VT1_DET) {
+		vt_index = 0;
+		vt_reg = DBMDX_REGN_VT1_REGS_OFFSET;
+	} else if (vt_index_val & DBMDX_REGV_VT2_DET) {
+		vt_index = 1;
+		vt_reg = DBMDX_REGN_VT2_REGS_OFFSET;
+	} else if (vt_index_val & DBMDX_REGV_VT3_DET) {
+		vt_index = 2;
+		vt_reg = DBMDX_REGN_VT3_REGS_OFFSET;
+	} else {
+		dev_err(p->dev,	"%s: Unknown VT Index in Status Reg\n",
+								__func__);
+		return -EIO;
+	}
+
+	det_vt_engine = &(p->vt_engines[vt_index]);
+
+	if (!(det_vt_engine->enabled) ||
+		!(det_vt_engine->internal_state ==  MODEL_STATE_STARTED)) {
+		dev_err(p->dev,	"%s: Unexpected EVENT for VT Engine %d\n",
+						__func__, vt_index + 1);
+		return -EIO;
+
+	}
+
+	if (det_vt_engine->detection_type == DETECTION_TYPE_VOICE_ENERGY) {
+		dev_info(p->dev, "%s: VOICE ENERGY (VT Engine %d)\n",
+						__func__, vt_index + 1);
+		event_id = 0;
+	} else if (det_vt_engine->detection_type == DETECTION_TYPE_PHRASE)  {
+
+		dev_info(p->dev, "%s: PASSPHRASE (VT Engine %d)\n",
+						__func__, vt_index + 1);
+
+		p->va_cur_backlog_length = *(det_vt_engine->history);
+
+#if defined(DBMDX_PSAD_SUPPORTED)
+		ret = dbmdx_va_ve_update_psad_data(p,
+						true,
+						DBMDX_OKG_MODEL_SELECTED);
+		if (ret < 0) {
+			dev_err(p->dev,	"%s: failed to update PSAD data\n",
+					__func__);
+			return -EIO;
+		}
+#endif
+		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
+								&event_id);
+		if (ret < 0) {
+			dev_err(p->dev,	"%s: failed reading event id\n",
+								__func__);
+			return -EIO;
+		}
+
+		ret = dbmdx_send_cmd(p, vt_reg | DBMDX_REGN_VT_REG_ALT_WORD_ID,
+								&alt_event_id);
+
+		if (ret < 0) {
+			dev_err(p->dev, "%s: Failed reading WordID\n",
+								__func__);
+			return -EIO;
+		}
+
+		ret = dbmdx_send_cmd(p, vt_reg |
+						DBMDX_REGN_VT_REG_PHRASE_LENGTH,
+						&passphrase_length_in_samples);
+		if (ret < 0) {
+			dev_err(p->dev,
+				"%s: failed reading passphrase length\n",
+				__func__);
+			return -EIO;
+		}
+
+		dev_info(p->dev,
+			"%s: last WordID:\t%d, EventID:\t%d, VT Length:\t%u samples\n",
+			__func__, event_id, (event_id & 0xff),
+			passphrase_length_in_samples);
+
+		event_id = (event_id & 0xff);
+
+	} else if (det_vt_engine->detection_type ==
+					DETECTION_TYPE_VOICE_COMMAND) {
+		dev_info(p->dev, "%s: VOICE_COMMAND (VT Engine %d)\n",
+						__func__, vt_index + 1);
+
+		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
+								&event_id);
+		if (ret < 0) {
+			dev_err(p->dev,	"%s: failed reading event id\n",
+								__func__);
+			return -EIO;
+		}
+
+		event_id = (event_id & 0xff);
+
+		/*for determining voice command, mask should be up to 0x100 */
+		event_id += 0x100;
+		dev_info(p->dev, "%s: last WordID:%d\n", __func__, event_id);
+	} else if (det_vt_engine->detection_type == DETECTION_TYPE_DUAL) {
+		dev_info(p->dev, "%s: VOICE_DUAL\n", __func__);
+
+		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
+								&event_id);
+		if (ret < 0) {
+			dev_err(p->dev,	"%s: failed reading event id\n",
+								__func__);
+			return -EIO;
+		}
+
+		dev_info(p->dev, "%s: last WordID: %d, EventID: %d\n",
+			__func__, event_id, (event_id & 0xff));
+
+		event_id = (event_id & 0xff);
+		*buffering_flag = false;
+	}
+
+	ret = dbmdx_send_cmd(p, vt_reg | DBMDX_REGN_VT_REG_FINAL_SCORE,	&score);
+
+	if (ret < 0) {
+		dev_err(p->dev,	"%s: failed reading Score\n", __func__);
+		return -EIO;
+	}
+
+	dev_info(p->dev, "%s: Score:%d\n", __func__, score);
+
+	p->va_last_word_id = event_id;
+
+	*vte_event_id = event_id;
+
+	if (p->pdata->detection_after_buffering !=
+		DETECTION_AFTER_BUFFERING_MODE_ENABLE_ALL) {
+
+		ret = dbmdx_va_disable_vte_detection(p, det_vt_engine,
+						det_vt_engine->detection_type);
+
+		if (ret < 0) {
+			dev_err(p->dev,
+				  "%s: failed to set VTE recognition mode\n",
+				  __func__);
+			return -EIO;
+		}
+	}
+
+	if (p->pdata->send_uevent_on_detection && uevent_buf) {
+#ifndef SHORT_DETECTION_STATS
+		int backlog_in_samples;
+		int backlog_mode;
+		ssize_t off = 0;
+		int act_passphrase_length_in_samples;
+		int act_passphrase_length_in_ms;
+		int act_backlog_in_samples;
+		int num_of_channels = p->pdata->detection_buffer_channels;
+		if (det_vt_engine->detection_type == DETECTION_TYPE_PHRASE) {
+
+			if (p->pdata->detection_buffer_channels == 0)
+				num_of_channels = p->pdata->va_audio_channels;
+
+			backlog_in_samples =
+				((u32)(*(det_vt_engine->history) & 0xffc)) *
+				p->pdata->va_buffering_pcm_rate *
+				num_of_channels /
+				1000;
+			backlog_mode =
+				(u32)(*(det_vt_engine->history) & 0x3);
+			act_passphrase_length_in_samples =
+					passphrase_length_in_samples *
+					num_of_channels;
+			act_passphrase_length_in_ms =
+					passphrase_length_in_samples * 1000 /
+					p->pdata->va_buffering_pcm_rate;
+
+			if (backlog_mode == 2)
+				act_backlog_in_samples = backlog_in_samples +
+					act_passphrase_length_in_samples;
+			else
+				act_backlog_in_samples = backlog_in_samples +
+					FW_BACKLOG_PADDING_IN_SAMPLES;
+
+			off = snprintf(uevent_buf, uevent_buf_size,
+			"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d",
+					event_id);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" SCORE=%d", score);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" BACKLOG_MODE=%d", backlog_mode);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" PASSPHRASE_LEN_IN_SAMPLES=%d",
+					act_passphrase_length_in_samples);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" BACKLOG_LEN_IN_SAMPLES=%d",
+					backlog_in_samples);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" FULL_BACKLOG_LEN_IN_SAMPLES=%d",
+					act_backlog_in_samples);
+
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" EVENT_TIME_MS=%lld",
+					event_time_ms);
+			off += snprintf(uevent_buf + off,
+					uevent_buf_size - off,
+					" PASSPHRASE_START_TIME_MS=%lld",
+					event_time_ms -
+						act_passphrase_length_in_ms);
+
+		} else
+			snprintf(uevent_buf, uevent_buf_size,
+				"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d",
+				event_id);
+#else
+		snprintf(uevent_buf, uevent_buf_size,
+		"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d SCORE=%d",
+			event_id, score);
+#endif
+	}
+
+	return 0;
+}
+
+
+static int dbmdx_process_detection_irq(struct dbmdx_private *p,
+					bool to_start_buffering)
+{
+	u16 event_id = 23;
+	int ret = 0;
+	char uevent_buf[256];
+	s64 event_time_ms;
+
+	event_time_ms = ktime_to_ms(ktime_get_real());
 
 #if !defined(DBMDX_PSAD_SUPPORTED)
 	if (p->va_debug_mode & DBMDX_DEBUG_MODE_FW_LOG)
@@ -18045,171 +18828,24 @@ static int dbmdx_process_detection_irq(struct dbmdx_private *p,
 		return -EIO;
 	}
 
-	ret = dbmdx_send_cmd(p,	DBMDX_REGN_DETECT_AND_SYS_EVENTS,
-								&vt_index_val);
-	if (ret < 0) {
-		dev_err(p->dev,	"%s: failed to read Event ID\n", __func__);
-		ret = -EIO;
-		goto out_unlock;
-	}
+	if (!p->va_ve_flags.ignore_vt_data) {
+		if (p->pdata->send_uevent_on_detection)
+			ret = dbmdx_get_detection_data(p,
+					event_time_ms,
+					uevent_buf, sizeof(uevent_buf),
+					&event_id,
+					&to_start_buffering);
+		else
+			ret = dbmdx_get_detection_data(p, 0, NULL, 0,
+						&event_id, &to_start_buffering);
 
-	ret = dbmdx_send_cmd(p,	DBMDX_REGN_DETECT_AND_SYS_EVENTS |
-					DBMDX_REGV_RESET_DET_STATUS, NULL);
-	if (ret < 0) {
-		dev_err(p->dev,	"%s: failed to Reset Event ID\n",
+		if (ret < 0) {
+			dev_err(p->dev,	"%s: failed to read detection data\n",
 								__func__);
-		ret = -EIO;
-		goto out_unlock;
-	}
-	if (vt_index_val & DBMDX_REGV_VT1_DET) {
-		vt_index = 0;
-		vt_reg = DBMDX_REGN_VT1_REGS_OFFSET;
-	} else if (vt_index_val & DBMDX_REGV_VT2_DET) {
-		vt_index = 1;
-		vt_reg = DBMDX_REGN_VT2_REGS_OFFSET;
-	} else if (vt_index_val & DBMDX_REGV_VT3_DET) {
-		vt_index = 2;
-		vt_reg = DBMDX_REGN_VT3_REGS_OFFSET;
+			goto out_unlock;
+		}
 	} else {
-		dev_err(p->dev,	"%s: Unknown VT Index in Status Reg\n",
-								__func__);
-		ret = -EIO;
-		goto out_unlock;
-	}
-
-	det_vt_engine = &(p->vt_engines[vt_index]);
-
-	if (!(det_vt_engine->enabled) ||
-		!(det_vt_engine->internal_state ==  MODEL_STATE_STARTED)) {
-		dev_err(p->dev,	"%s: Unexpected EVENT for VT Engine %d\n",
-						__func__, vt_index + 1);
-		ret = -EINVAL;
-		goto out_unlock;
-
-	}
-
-	if (det_vt_engine->detection_type == DETECTION_TYPE_VOICE_ENERGY) {
-		dev_info(p->dev, "%s: VOICE ENERGY (VT Engine %d)\n",
-						__func__, vt_index + 1);
-		event_id = 0;
-	} else if (det_vt_engine->detection_type == DETECTION_TYPE_PHRASE)  {
-
-		dev_info(p->dev, "%s: PASSPHRASE (VT Engine %d)\n",
-						__func__, vt_index + 1);
-
-		p->va_cur_backlog_length = *(det_vt_engine->history);
-
-#if defined(DBMDX_PSAD_SUPPORTED)
-		ret = dbmdx_va_ve_update_psad_data(p,
-						true,
-						DBMDX_OKG_MODEL_SELECTED);
-		if (ret < 0) {
-			dev_err(p->dev,	"%s: failed to update PSAD data\n",
-					__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-#endif
-		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
-								&event_id);
-		if (ret < 0) {
-			dev_err(p->dev,	"%s: failed reading event id\n",
-								__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-
-		ret = dbmdx_send_cmd(p, vt_reg | DBMDX_REGN_VT_REG_ALT_WORD_ID,
-								&alt_event_id);
-
-		if (ret < 0) {
-			dev_err(p->dev, "%s: Failed reading WordID\n",
-								__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-
-		ret = dbmdx_send_cmd(p, vt_reg |
-						DBMDX_REGN_VT_REG_PHRASE_LENGTH,
-						&passphrase_length_in_samples);
-		if (ret < 0) {
-			dev_err(p->dev,
-				"%s: failed reading passphrase length\n",
-				__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-
-		dev_info(p->dev,
-			"%s: last WordID:\t%d, EventID:\t%d, VT Length:\t%u samples\n",
-			__func__, event_id, (event_id & 0xff),
-			passphrase_length_in_samples);
-
-		event_id = (event_id & 0xff);
-
-	} else if (det_vt_engine->detection_type ==
-					DETECTION_TYPE_VOICE_COMMAND) {
-		dev_info(p->dev, "%s: VOICE_COMMAND (VT Engine %d)\n",
-						__func__, vt_index + 1);
-
-		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
-								&event_id);
-		if (ret < 0) {
-			dev_err(p->dev,	"%s: failed reading event id\n",
-								__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-
-		event_id = (event_id & 0xff);
-
-		/*for determining voice command, mask should be up to 0x100 */
-		event_id += 0x100;
-		dev_info(p->dev, "%s: last WordID:%d\n", __func__, event_id);
-	} else if (det_vt_engine->detection_type == DETECTION_TYPE_DUAL) {
-		dev_info(p->dev, "%s: VOICE_DUAL\n", __func__);
-
-		ret = dbmdx_send_cmd(p,	vt_reg | DBMDX_REGN_VT_REG_WORD_ID,
-								&event_id);
-		if (ret < 0) {
-			dev_err(p->dev,	"%s: failed reading event id\n",
-								__func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
-
-		dev_info(p->dev, "%s: last WordID: %d, EventID: %d\n",
-			__func__, event_id, (event_id & 0xff));
-
-		event_id = (event_id & 0xff);
-		to_start_buffering = false;
-	}
-
-	ret = dbmdx_send_cmd(p, vt_reg | DBMDX_REGN_VT_REG_FINAL_SCORE,	&score);
-
-	if (ret < 0) {
-		dev_err(p->dev,	"%s: failed reading Score\n", __func__);
-		ret = -EIO;
-		goto out_unlock;
-	}
-
-	dev_info(p->dev, "%s: Score:%d\n", __func__, score);
-
-	p->va_last_word_id = event_id;
-
-	if (p->pdata->detection_after_buffering !=
-		DETECTION_AFTER_BUFFERING_MODE_ENABLE_ALL) {
-
-		ret = dbmdx_va_disable_vte_detection(p, det_vt_engine,
-						det_vt_engine->detection_type);
-
-		if (ret < 0) {
-			dev_err(p->dev,
-				  "%s: failed to set VTE recognition mode\n",
-				  __func__);
-			ret = -EIO;
-			goto out_unlock;
-		}
+		dev_info(p->dev, "%s: Ignoring VT data\n", __func__);
 	}
 
 	/* Start Buffering before sending events,
@@ -18229,86 +18865,26 @@ static int dbmdx_process_detection_irq(struct dbmdx_private *p,
 
 	p->unlock(p);
 
-	if (p->event_callback)
-		p->event_callback(event_id);
+	if (!p->va_ve_flags.ignore_vt_data) {
 
-	if (p->pdata->send_uevent_on_detection) {
-		char uevent_buf[256];
-		char * const envp[] = { uevent_buf, NULL };
-#ifndef SHORT_DETECTION_STATS
-		int backlog_in_samples;
-		int backlog_mode;
-		ssize_t off = 0;
-		int act_passphrase_length_in_samples;
-		int act_backlog_in_samples;
-		int num_of_channels = p->pdata->detection_buffer_channels;
-		if (det_vt_engine->detection_type == DETECTION_TYPE_PHRASE) {
+		if (p->event_callback)
+			p->event_callback(event_id);
 
-			if (p->pdata->detection_buffer_channels == 0)
-				num_of_channels = p->pdata->va_audio_channels;
+		if (p->pdata->send_uevent_on_detection) {
 
-			backlog_in_samples =
-				((u32)(*(det_vt_engine->history) & 0xffc) +
-					FW_BACKLOG_PADDING_IN_SAMPLES) *
-				p->pdata->va_buffering_pcm_rate *
-				num_of_channels /
-				1000;
-			backlog_mode =
-				(u32)(*(det_vt_engine->history) & 0x3);
-			act_passphrase_length_in_samples =
-					passphrase_length_in_samples *
-					num_of_channels;
-			if (backlog_mode == 2)
-				act_backlog_in_samples = backlog_in_samples +
-					act_passphrase_length_in_samples;
-			else
-				act_backlog_in_samples = backlog_in_samples;
+			char * const envp[] = { uevent_buf, NULL };
 
-			off = snprintf(uevent_buf, sizeof(uevent_buf),
-			"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d",
-					event_id);
+			dev_info(p->dev, "%s: Sending uevent: %s\n",
+				__func__, uevent_buf);
 
-			off += snprintf(uevent_buf + off,
-					sizeof(uevent_buf) - off,
-					" SCORE=%d", score);
+			ret = kobject_uevent_env(&p->dev->kobj, KOBJ_CHANGE,
+				(char **)envp);
 
-			off += snprintf(uevent_buf + off,
-					sizeof(uevent_buf) - off,
-					" BACKLOG_MODE=%d", backlog_mode);
-
-			off += snprintf(uevent_buf + off,
-					sizeof(uevent_buf) - off,
-					" PASSPHRASE_LEN_IN_SAMPLES=%d",
-					act_passphrase_length_in_samples);
-
-			off += snprintf(uevent_buf + off,
-					sizeof(uevent_buf) - off,
-					" BACKLOG_LEN_IN_SAMPLES=%d",
-					backlog_in_samples);
-
-			off += snprintf(uevent_buf + off,
-					sizeof(uevent_buf) - off,
-					" FULL_BACKLOG_LEN_IN_SAMPLES=%d",
-					act_backlog_in_samples);
-
-		} else
-			snprintf(uevent_buf, sizeof(uevent_buf),
-				"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d",
-				event_id);
-#else
-		snprintf(uevent_buf, sizeof(uevent_buf),
-		"VOICE_WAKEUP EVENT_TYPE=Detection EVENT_ID=%d SCORE=%d",
-			event_id, score);
-#endif
-		dev_info(p->dev, "%s: Sending uevent: %s\n",
-			__func__, uevent_buf);
-
-		ret = kobject_uevent_env(&p->dev->kobj, KOBJ_CHANGE,
-			(char **)envp);
-
-		if (ret)
-			dev_err(p->dev,	"%s: Sending uevent failed %d\n",
-				__func__, ret);
+			if (ret)
+				dev_err(p->dev,
+					"%s: Sending uevent failed %d\n",
+					__func__, ret);
+		}
 	}
 
 	return 0;
@@ -18681,7 +19257,11 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 	int retries = 0;
 	struct snd_pcm_substream *substream = p->active_substream;
 	struct snd_soc_pcm_runtime *rtd;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component;
+#else
 	struct snd_soc_codec *codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	struct snd_pcm_runtime *runtime;
 	unsigned long frame_in_bytes;
 	u32 samples_chunk_size;
@@ -18694,6 +19274,7 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 	u32 sleep_time_ms;
 	size_t data_offset;
 	u16 cur_config = 0xffff;
+	struct usecase_config *cur_usecase = NULL;
 
 	if (substream == NULL) {
 		dev_err(p->dev,	"%s Error No Active Substream\n", __func__);
@@ -18701,7 +19282,26 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 	}
 
 	rtd = substream->private_data;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	component = rtd->codec_dai->component;
+#else
 	codec = rtd->codec_dai->codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
+
+	if (p->pdata->feature_va_ve) {
+		cur_usecase = p->va_ve_flags.cur_usecase;
+		if (cur_usecase == NULL) {
+			dev_dbg(p->dev, "%s: no configured usecase, exit..\n",
+				__func__);
+			return;
+		}
+		if (!cur_usecase->usecase_supports_us_buffering) {
+			dev_dbg(p->dev,
+				"%s:Usecase doesn't support buffering, exit.\n",
+				__func__);
+			return;
+		}
+	}
 
 	dev_dbg(p->dev,
 		"%s PCM Channels %d, HW Channels %d, Channel operation: %d\n",
@@ -18750,6 +19350,12 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 
 	/* flush fifo */
 	kfifo_reset(&p->pcm_kfifo);
+
+	if (p->mics_connected_to_va_ve_chip)
+		ret = dbmdx_switch_to_va_ve_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+	else
+		ret = dbmdx_switch_to_va_chip_interface(p, DBMDX_CMD_INTERFACE);
 
 	/* prepare anything if needed (e.g. increase speed) */
 	ret = p->chip->prepare_buffering(p);
@@ -18804,6 +19410,13 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 			break;
 		}
 
+		if (p->mics_connected_to_va_ve_chip)
+			ret = dbmdx_switch_to_va_ve_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+		else
+			ret = dbmdx_switch_to_va_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+
 		/* read number of samples available in audio buffer */
 		if (dbmdx_send_cmd(p,
 				   DBMDX_REGN_NUM_OF_SMP_IN_BUF,
@@ -18822,6 +19435,13 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 			p->unlock(p);
 			break;
 		}
+#if DBMDX_FW_AUDIO_BUFFER_MIN_SIZE
+		/* Do not go below the low border - can cause clicks */
+		if (nr_samples < DBMDX_FW_AUDIO_BUFFER_MIN_SIZE)
+			nr_samples = 0;
+		else
+			nr_samples -= DBMDX_FW_AUDIO_BUFFER_MIN_SIZE;
+#endif
 
 		p->unlock(p);
 
@@ -18874,6 +19494,14 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 			/* get audio samples */
 			p->lock(p);
 
+			if (p->mics_connected_to_va_ve_chip)
+				ret = dbmdx_switch_to_va_ve_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+			else
+				ret = dbmdx_switch_to_va_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+
+
 			ret = p->chip->read_audio_data(p,
 				local_samples_buf, nr_samples,
 				false, &avail_samples, &data_offset);
@@ -18904,7 +19532,11 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 						p->pcm_achannel_op);
 
 					ret =
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+					dbmdx_get_samples(component,
+#else
 					dbmdx_get_samples(codec,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 						read_samples_buf,
 						runtime->channels *
 						runtime->period_size);
@@ -18983,7 +19615,11 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	int retries = 0;
 	struct snd_pcm_substream *substream = p->active_substream;
 	struct snd_soc_pcm_runtime *rtd;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct snd_soc_component *component;
+#else
 	struct snd_soc_codec *codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	struct snd_pcm_runtime *runtime;
 	unsigned long frame_in_bytes;
 	u32 samples_chunk_size;
@@ -18995,6 +19631,7 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	u32 missing_samples;
 	u32 sleep_time_ms;
 	size_t data_offset;
+	struct usecase_config *cur_usecase = NULL;
 
 	if (substream == NULL) {
 		dev_err(p->dev,	"%s Error No Active Substream\n", __func__);
@@ -19002,7 +19639,26 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	}
 
 	rtd = substream->private_data;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	component = rtd->codec_dai->component;
+#else
 	codec = rtd->codec_dai->codec;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
+
+	if (p->pdata->feature_va_ve) {
+		cur_usecase = p->va_ve_flags.cur_usecase;
+		if (cur_usecase == NULL) {
+			dev_dbg(p->dev, "%s: no configured usecase, exit..\n",
+				__func__);
+			return;
+		}
+		if (!cur_usecase->usecase_supports_us_buffering) {
+			dev_dbg(p->dev,
+				"%s:Usecase doesn't support buffering, exit.\n",
+				__func__);
+			return;
+		}
+	}
 
 	dev_dbg(p->dev,
 		"%s PCM Channels %d, HW Channels %d, Channel operation: %d\n",
@@ -19056,6 +19712,13 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	/* flush fifo */
 	kfifo_reset(&p->pcm_kfifo);
 
+	if (p->mics_connected_to_va_ve_chip)
+		ret = dbmdx_switch_to_va_ve_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+	else
+		ret = dbmdx_switch_to_va_chip_interface(p, DBMDX_CMD_INTERFACE);
+
+
 	/* prepare anything if needed (e.g. increase speed) */
 	ret = p->chip->prepare_buffering(p);
 	if (ret)
@@ -19103,7 +19766,11 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 
 			read_samples_buf = runtime->dma_area + pos;
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			ret = dbmdx_get_samples(component, read_samples_buf,
+#else
 			ret = dbmdx_get_samples(codec, read_samples_buf,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 						runtime->channels *
 						runtime->period_size);
 
@@ -19166,6 +19833,13 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 			break;
 		}
 
+		if (p->mics_connected_to_va_ve_chip)
+			ret = dbmdx_switch_to_va_ve_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+		else
+			ret = dbmdx_switch_to_va_chip_interface(p,
+							DBMDX_CMD_INTERFACE);
+
 		ret = p->chip->read_audio_data(p,
 				local_samples_buf, samples_chunk_size,
 				true, &avail_samples, &data_offset);
@@ -19212,7 +19886,11 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 						bytes_to_read,
 						p->pcm_achannel_op);
 
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+				ret = dbmdx_get_samples(component, read_samples_buf,
+#else
 				ret = dbmdx_get_samples(codec, read_samples_buf,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 						runtime->channels *
 						runtime->period_size);
 				if (ret) {
@@ -19809,13 +20487,22 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 		goto err_deregister_cdev;
 
 	/* register the codec */
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	ret = snd_soc_register_component(p->dev,
+				     &soc_component_dev_dbmdx,
+#else
 	ret = snd_soc_register_codec(p->dev,
 				     &soc_codec_dev_dbmdx,
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 				     p->dais,
 				     p->num_dais);
 	if (ret != 0) {
 		dev_err(p->dev,
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+			"%s: Failed to register component and its DAI: %d\n",
+#else
 			"%s: Failed to register codec and its DAI: %d\n",
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 			__func__, ret);
 		goto err_free_dais;
 	}
@@ -19853,7 +20540,11 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
 err_codec_unregister:
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	snd_soc_unregister_component(p->dev);
+#else
 	snd_soc_unregister_codec(p->dev);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 err_free_dais:
 	devm_kfree(p->dev, p->dais);
 #endif
@@ -19926,7 +20617,11 @@ static void dbmdx_common_remove(struct dbmdx_private *p)
 	flush_workqueue(p->dbmdx_workq);
 	destroy_workqueue(p->dbmdx_workq);
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	snd_soc_unregister_component(p->dev);
+#else
 	snd_soc_unregister_codec(p->dev);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #endif
 	dbmdx_deregister_cdev(p);
 	sysfs_remove_group(&p->dev->kobj, &dbmdx_common_attribute_group);
@@ -22703,8 +23398,13 @@ static int dbmdx_platform_probe(struct platform_device *pdev)
 		goto out_err_destroy_workqueue;
 	}
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	if (remote_component && p->remote_component_in_use == 0)
+		dbmdx_remote_add_component_controls(remote_component);
+#else
 	if (remote_codec && p->remote_codec_in_use == 0)
 		dbmdx_remote_add_codec_controls(remote_codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 
 #ifndef CONFIG_SND_SOC_DBMDX_ALEXA
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)

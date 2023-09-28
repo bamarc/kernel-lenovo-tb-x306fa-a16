@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 #include <linux/ratelimit.h>
 #include <linux/init.h>
@@ -16,16 +8,9 @@
 #include <linux/module.h>
 #include <linux/kallsyms.h>
 
-#if 0 /* FIXME: Golden setting dump not ready */
-#include <mtk_power_gs_api.h>
-#endif
 #if defined(CONFIG_THERMAL)
 #include <mtk_thermal.h> /* mtkTTimer_start/cancel_timer */
 #endif
-#if 0 /* FIXME: clkbuf is not ready */
-#include <mtk_clkbuf_ctl.h> /* clk_buf_bblpm_enter_cond */
-#endif
-
 #include <mtk_idle.h>
 #include <mtk_idle_internal.h>
 
@@ -56,7 +41,7 @@ enum idle_fp_step {
 	IDLE_FP_SLEEP_DEEPIDLE = 0x80000000,
 };
 
-#ifdef CONFIG_MTK_RAM_CONSOLE
+#ifdef CONFIG_MTK_AEE_IPANIC
 typedef void (*idle_footprint_t) (u32 val);
 
 static idle_footprint_t fp[NR_IDLE_TYPES] = {
@@ -71,10 +56,10 @@ static idle_footprint_t fp[NR_IDLE_TYPES] = {
 		(smp_processor_id() << 24) | value)
 #define __mtk_idle_footprint_reset(idle_type) \
 	fp[idle_type](0)
-#else /* CONFIG_MTK_RAM_CONSOLE */
+#else /* CONFIG_MTK_AEE_IPANIC */
 #define __mtk_idle_footprint(value)
 #define __mtk_idle_footprint_reset(idle_type)
-#endif /* CONFIG_MTK_RAM_CONSOLE */
+#endif /* CONFIG_MTK_AEE_IPANIC */
 
 
 /************************************************************
@@ -84,7 +69,8 @@ static idle_footprint_t fp[NR_IDLE_TYPES] = {
 int __attribute__((weak)) mtk_idle_trigger_wfi(
 	int idle_type, unsigned int idle_flag, int cpu)
 {
-	pr_notice("Power/swap %s is not implemented!\n", __func__);
+	printk_deferred("[name:spm&]Power/swap %s is not implemented!\n"
+			, __func__);
 
 	do {
 		isb();
@@ -140,7 +126,7 @@ const char*
 {
 	#define GET_ENUM_STRING(str)	#str
 	return reason == BY_FRM ? GET_ENUM_STRING(BY_FRM) :
-		reason == BY_SRR ? GET_ENUM_STRING(BY_SSR) :
+		reason == BY_SRR ? GET_ENUM_STRING(BY_SRR) :
 		reason == BY_UFS ? GET_ENUM_STRING(BY_UFS) :
 		reason == BY_TEE ? GET_ENUM_STRING(BY_TEE) :
 		reason == BY_DCS ? GET_ENUM_STRING(BY_DCS) :
@@ -294,7 +280,7 @@ int mtk_idle_enter(
 	__mtk_idle_footprint(IDLE_FP_UART_SLEEP);
 
 	/* uart sleep */
-	#if defined(CONFIG_SERIAL_8250_MT6577)
+	#if defined(CONFIG_SERIAL_8250_MT6577) && !defined(SECURE_SERIAL_8250)
 	if (!(idle_flag & MTK_IDLE_LOG_DUMP_LP_GS)) {
 		if (mtk8250_request_to_sleep()) {
 			pr_info_ratelimited("Power/swap %s Fail to request uart sleep\n",
@@ -314,7 +300,7 @@ int mtk_idle_enter(
 	__mtk_idle_footprint(IDLE_FP_LEAVE_WFI);
 
 	/* uart resume */
-	#if defined(CONFIG_SERIAL_8250_MT6577)
+	#if defined(CONFIG_SERIAL_8250_MT6577) && !defined(SECURE_SERIAL_8250)
 	if (!(idle_flag & MTK_IDLE_LOG_DUMP_LP_GS))
 		mtk8250_request_to_wakeup();
 RESTORE_UART:

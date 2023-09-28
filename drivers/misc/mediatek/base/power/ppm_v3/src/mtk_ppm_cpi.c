@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -28,9 +19,6 @@
 
 static int ppm_cpi_pmu_probe_cpu(int cpu);
 
-#if 0
-static DEFINE_PER_CPU(struct perf_event *, cpu_cycle_events);
-#endif
 static DEFINE_PER_CPU(struct perf_event *, inst_events);
 static DEFINE_PER_CPU(struct perf_event *, pmu_e1_events);
 static DEFINE_PER_CPU(struct perf_event *, pmu_e7_events);
@@ -43,17 +31,6 @@ static DEFINE_PER_CPU(unsigned long long,  pmu_e8_count);
 
 static bool is_cpi_enabled;
 static DEFINE_MUTEX(cpi_lock);
-
-#if 0
-static struct perf_event_attr cpu_cycle_event_attr = {
-	.type           = PERF_TYPE_HARDWARE,
-	.config         = PERF_COUNT_HW_CPU_CYCLES,
-	.size           = sizeof(struct perf_event_attr),
-	.pinned         = 0,
-/*	.disabled       = 1, */
-	.sample_period  = 0, /* 1000000000, */ /* ns ? */
-};
-#endif
 
 static struct perf_event_attr inst_event_attr = {
 	.type           = PERF_TYPE_HARDWARE,
@@ -96,7 +73,6 @@ static int stall_val_dbg;
 
 static unsigned int ppm_cpi_get_cpu_cycle_count(int cpu)
 {
-#if 1
 	unsigned long long new = 0;
 	unsigned long long old = per_cpu(cpu_cycle_count, cpu);
 	unsigned int diff = 0;
@@ -109,20 +85,6 @@ static unsigned int ppm_cpi_get_cpu_cycle_count(int cpu)
 		diff = (unsigned int)(new - old);
 
 	per_cpu(cpu_cycle_count, cpu) = new;
-#else
-	struct perf_event *event = per_cpu(cpu_cycle_events, cpu);
-	unsigned long long new = 0;
-	unsigned long long old = per_cpu(cpu_cycle_count, cpu);
-	unsigned int diff = 0;
-
-	if (event && event->state == PERF_EVENT_STATE_ACTIVE) {
-		new = perf_event_read_local(event);
-		if (new > old)
-			diff = (unsigned int)(new - old);
-
-		per_cpu(cpu_cycle_count, cpu) = new;
-	}
-#endif
 
 	ppm_dbg(CPI, "%s: CPU%d -> new=%llu, old=%llu, diff=%d\n",
 		__func__, cpu, new, old, diff);
@@ -138,7 +100,7 @@ static unsigned int ppm_cpi_get_inst_count(int cpu)
 	unsigned int diff = 0;
 
 	if (event && event->state == PERF_EVENT_STATE_ACTIVE) {
-		new = perf_event_read_local(event);
+		perf_event_read_local(event, &new);
 		if (new > old)
 			diff = (unsigned int)(new - old);
 
@@ -159,7 +121,7 @@ static unsigned long long ppm_cpi_get_pmu_e1_count(int cpu)
 	unsigned long long diff = 0;
 
 	if (event && event->state == PERF_EVENT_STATE_ACTIVE) {
-		new = perf_event_read_local(event);
+		perf_event_read_local(event, &new);
 		if (new > old)
 			diff = new - old;
 
@@ -180,7 +142,7 @@ static unsigned long long ppm_cpi_get_pmu_e7_count(int cpu)
 	unsigned long long diff = 0;
 
 	if (event && event->state == PERF_EVENT_STATE_ACTIVE) {
-		new = perf_event_read_local(event);
+		perf_event_read_local(event, &new);
 		if (new > old)
 			diff = new - old;
 
@@ -201,7 +163,7 @@ static unsigned long long ppm_cpi_get_pmu_e8_count(int cpu)
 	unsigned long long diff = 0;
 
 	if (event && event->state == PERF_EVENT_STATE_ACTIVE) {
-		new = perf_event_read_local(event);
+		perf_event_read_local(event, &new);
 		if (new > old)
 			diff = new - old;
 
@@ -266,29 +228,18 @@ static void ppm_cpi_disable_cycle_cnt(void *info)
 
 static void ppm_cpi_pmu_enable_locked(int cpu, int enable)
 {
-#if 0
-	struct perf_event *c_event = per_cpu(cpu_cycle_events, cpu);
-#endif
 	struct perf_event *i_event = per_cpu(inst_events, cpu);
 	struct perf_event *p1_event = per_cpu(pmu_e1_events, cpu);
 	struct perf_event *p7_event = per_cpu(pmu_e7_events, cpu);
 	struct perf_event *p8_event = per_cpu(pmu_e8_events, cpu);
 
 	if (enable) {
-#if 0
-		if (c_event) {
-			perf_event_enable(c_event);
-			per_cpu(cpu_cycle_count, cpu) =
-				perf_event_read_local(c_event);
-		}
-#else
 		smp_call_function_single(cpu, ppm_cpi_enable_cycle_cnt,
 					 NULL, 1);
-#endif
 		if (i_event) {
 			perf_event_enable(i_event);
-			per_cpu(inst_count, cpu) =
-				perf_event_read_local(i_event);
+			perf_event_read_local(i_event,
+					      &per_cpu(inst_count, cpu));
 		}
 		if (p1_event)
 			perf_event_enable(p1_event);
@@ -297,13 +248,8 @@ static void ppm_cpi_pmu_enable_locked(int cpu, int enable)
 		if (p8_event)
 			perf_event_enable(p8_event);
 	} else {
-#if 0
-		if (c_event)
-			perf_event_disable(c_event);
-#else
 		smp_call_function_single(cpu, ppm_cpi_disable_cycle_cnt,
 					 NULL, 1);
-#endif
 		if (i_event)
 			perf_event_disable(i_event);
 		if (p1_event)
@@ -317,9 +263,6 @@ static void ppm_cpi_pmu_enable_locked(int cpu, int enable)
 
 static void ppm_cpi_pmu_enable(int cpu, int enable)
 {
-#if 0
-	struct perf_event *c_event = per_cpu(cpu_cycle_events, cpu);
-#endif
 	struct perf_event *i_event = per_cpu(inst_events, cpu);
 	struct perf_event *p1_event = per_cpu(pmu_e1_events, cpu);
 	struct perf_event *p7_event = per_cpu(pmu_e7_events, cpu);
@@ -332,38 +275,12 @@ static void ppm_cpi_pmu_enable(int cpu, int enable)
 		return;
 	}
 
-#if 1
 	if (enable && (!i_event || !p1_event || !p7_event || !p8_event))
-#else
-	if (enable && (!c_event || !i_event || !p1_event
-		       || !p7_event || !p8_event))
-#endif
 		ppm_cpi_pmu_probe_cpu(cpu); /* probe and enable */
 	else
 		ppm_cpi_pmu_enable_locked(cpu, enable);
 
 	ppm_unlock(&cpi_lock);
-}
-
-static int ppm_cpi_notifier(struct notifier_block *self,
-			    unsigned long action, void *hcpu)
-{
-	int cpu = (long)hcpu;
-
-	switch (action) {
-	case CPU_DOWN_FAILED:
-	case CPU_DOWN_FAILED_FROZEN:
-	case CPU_ONLINE:
-	case CPU_ONLINE_FROZEN:
-		ppm_cpi_pmu_enable(cpu, 1);
-		break;
-	case CPU_DOWN_PREPARE:
-	case CPU_DOWN_PREPARE_FROZEN:
-		ppm_cpi_pmu_enable(cpu, 0);
-		break;
-	}
-
-	return NOTIFY_OK;
 }
 
 static void ppm_cpi_pmu_overflow_handler(struct perf_event *event,
@@ -380,29 +297,10 @@ static void ppm_cpi_pmu_overflow_handler(struct perf_event *event,
 static int ppm_cpi_pmu_probe_cpu(int cpu)
 {
 	struct perf_event *event;
-#if 0
-	struct perf_event *c_event = per_cpu(cpu_cycle_events, cpu);
-#endif
 	struct perf_event *i_event = per_cpu(inst_events, cpu);
 	struct perf_event *p1_event = per_cpu(pmu_e1_events, cpu);
 	struct perf_event *p7_event = per_cpu(pmu_e7_events, cpu);
 	struct perf_event *p8_event = per_cpu(pmu_e8_events, cpu);
-
-#if 0
-	if (!c_event) {
-		event = perf_event_create_kernel_counter(
-			&cpu_cycle_event_attr,
-			cpu,
-			NULL,
-			ppm_cpi_pmu_overflow_handler,
-			NULL);
-
-		if (IS_ERR(event))
-			goto error;
-
-		per_cpu(cpu_cycle_events, cpu) = event;
-	}
-#endif
 
 	if (!i_event) {
 		event = perf_event_create_kernel_counter(
@@ -471,10 +369,19 @@ error:
 	return -1;
 }
 
-static struct notifier_block ppm_cpi_nb = {
-	.notifier_call	= ppm_cpi_notifier,
-	.priority	= 0,
-};
+static int ppm_cpi_cpu_dead(unsigned int cpu)
+{
+	ppm_cpi_pmu_enable(cpu, 0);
+
+	return 0;
+}
+
+static int ppm_cpi_cpu_up(unsigned int cpu)
+{
+	ppm_cpi_pmu_enable(cpu, 1);
+
+	return 0;
+}
 
 #ifdef CONFIG_CPU_PM
 /* re-init CPU cycle counter when core on */
@@ -521,9 +428,9 @@ static int ppm_cpi_pmu_probe(void)
 	if (ret)
 		goto end;
 
-	ret = register_cpu_notifier(&ppm_cpi_nb);
-	if (ret)
-		goto end;
+	cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN,
+				  "ppm_cpi/cpuhp", ppm_cpi_cpu_up,
+				  ppm_cpi_cpu_dead);
 
 #ifdef CONFIG_CPU_PM
 	ret = cpu_pm_register_notifier(&ppm_cpi_cpupm_nb);
@@ -535,23 +442,12 @@ end:
 
 static void ppm_cpi_pmu_remove_cpu(int cpu)
 {
-#if 0
-	struct perf_event *c_event = per_cpu(cpu_cycle_events, cpu);
-#endif
 	struct perf_event *i_event = per_cpu(inst_events, cpu);
 	struct perf_event *p1_event = per_cpu(pmu_e1_events, cpu);
 	struct perf_event *p7_event = per_cpu(pmu_e7_events, cpu);
 	struct perf_event *p8_event = per_cpu(pmu_e8_events, cpu);
 
-#if 0
-	if (c_event) {
-		perf_event_disable(c_event);
-		per_cpu(cpu_cycle_events, cpu) = NULL;
-		perf_event_release_kernel(c_event);
-	}
-#else
 	smp_call_function_single(cpu, ppm_cpi_disable_cycle_cnt, NULL, 1);
-#endif
 
 	if (i_event) {
 		perf_event_disable(i_event);
@@ -585,8 +481,6 @@ static void ppm_cpi_pmu_remove(void)
 #ifdef CONFIG_CPU_PM
 	cpu_pm_unregister_notifier(&ppm_cpi_cpupm_nb);
 #endif
-
-	unregister_cpu_notifier(&ppm_cpi_nb);
 
 	for_each_online_cpu(cpu) {
 		if (cpu >= num_possible_cpus() || cpu >= TOTAL_CORE_NUM)
@@ -770,7 +664,7 @@ static int ppm_cpi_enable_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_cpi_enable_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int enable;
+	unsigned int enable = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 

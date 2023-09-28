@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -31,6 +23,7 @@
 #include <linux/mm_types.h>
 #include <linux/uaccess.h>
 #include <linux/pm_qos.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 #include <mmdvfs_pmqos.h>
 
 
@@ -79,11 +72,13 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 	char desc[32];
 	char arg_name[32] = { 0 };
 	char trailing[32] = { 0 };
-	int isEnabled, len = 0, arg_val = 0;
-
+	int isEnabled, arg_val = 0;
+	unsigned int len = 0;
 
 	clVR_ISP_dprintk("%s %d\n", __func__, __LINE__);
+
 	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);
+
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 

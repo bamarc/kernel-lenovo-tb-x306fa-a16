@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __LINUX_RT_TCPC_H
@@ -22,12 +14,6 @@
 #include <linux/cpu.h>
 #include <linux/delay.h>
 #include <linux/sched.h>
-
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
-#include <linux/usb/class-dual-role.h>
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 
 #include "tcpci_core.h"
 
@@ -150,7 +136,8 @@ int tcpci_disable_vbus_control(struct tcpc_device *tcpc);
 int tcpci_notify_attachwait_state(struct tcpc_device *tcpc, bool as_sink);
 int tcpci_enable_ext_discharge(struct tcpc_device *tcpc, bool en);
 int tcpci_enable_auto_discharge(struct tcpc_device *tcpc, bool en);
-int tcpci_enable_force_discharge(struct tcpc_device *tcpc, int mv);
+int __tcpci_enable_force_discharge(struct tcpc_device *tcpc, bool en, int mv);
+int tcpci_enable_force_discharge(struct tcpc_device *tcpc, bool en, int mv);
 int tcpci_disable_force_discharge(struct tcpc_device *tcpc);
 
 #ifdef CONFIG_USB_POWER_DELIVERY
@@ -200,7 +187,6 @@ int tcpci_notify_request_bat_info(
 #endif	/* CONFIG_USB_PD_REV30 */
 
 #endif	/* CONFIG_USB_POWER_DELIVERY */
-
 int tcpci_notify_irq_enabled(struct tcpc_device *tcpc);
 int tcpci_notify_pogo_en(struct tcpc_device *tcpc, bool en);
 

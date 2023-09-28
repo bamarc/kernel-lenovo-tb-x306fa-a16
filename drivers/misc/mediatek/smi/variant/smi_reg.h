@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #ifndef _SMI_REG_H__
@@ -185,7 +177,7 @@ extern struct mtk_smi_data *smi_data;
 #define F_INT_L2_TABLE_WALK_FAULT           F_BIT_SET(1)
 #define F_INT_L2_PFH_DMA_FIFO_OVERFLOW      F_BIT_SET(2)
 #define F_INT_L2_MISS_DMA_FIFO_OVERFLOW     F_BIT_SET(3)
-#define F_INT_L2_INVALD_DONE                F_BIT_SET(4)
+#define F_INT_L2_INVALID_DONE                F_BIT_SET(4)
 #define F_INT_L2_PFH_IN_OUT_FIFO_ERROR      F_BIT_SET(5)
 #define F_INT_L2_MISS_FIFO_ERR              F_BIT_SET(6)
 

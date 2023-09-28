@@ -1,15 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 
 #ifndef __IMGSENSOR_HW_REGULATOR_H__
 #define __IMGSENSOR_HW_REGULATOR_H__
@@ -41,22 +34,9 @@ enum REGULATOR_VOLTAGE {
 };
 
 enum REGULATOR_TYPE {
-	REGULATOR_TYPE_MAIN_VCAMA,
-	REGULATOR_TYPE_MAIN_VCAMD,
-	REGULATOR_TYPE_MAIN_VCAMIO,
-	REGULATOR_TYPE_MAIN_VCAMAF,
-	REGULATOR_TYPE_SUB_VCAMA,
-	REGULATOR_TYPE_SUB_VCAMD,
-	REGULATOR_TYPE_SUB_VCAMIO,
-	REGULATOR_TYPE_MAIN2_VCAMA,
-	REGULATOR_TYPE_MAIN2_VCAMD,
-	REGULATOR_TYPE_MAIN2_VCAMIO,
-	REGULATOR_TYPE_SUB2_VCAMA,
-	REGULATOR_TYPE_SUB2_VCAMD,
-	REGULATOR_TYPE_SUB2_VCAMIO,
-	REGULATOR_TYPE_MAIN3_VCAMA,
-	REGULATOR_TYPE_MAIN3_VCAMD,
-	REGULATOR_TYPE_MAIN3_VCAMIO,
+	REGULATOR_TYPE_VCAMA,
+	REGULATOR_TYPE_VCAMD,
+	REGULATOR_TYPE_VCAMIO,
 	REGULATOR_TYPE_MAX_NUM
 };
 
@@ -65,8 +45,10 @@ struct REGULATOR_CTRL {
 };
 
 struct REGULATOR {
-	struct regulator *pregulator[REGULATOR_TYPE_MAX_NUM];
-	atomic_t    enable_cnt[REGULATOR_TYPE_MAX_NUM];
+	struct regulator *pregulator[
+		IMGSENSOR_SENSOR_IDX_MAX_NUM][REGULATOR_TYPE_MAX_NUM];
+	atomic_t          enable_cnt[
+		IMGSENSOR_SENSOR_IDX_MAX_NUM][REGULATOR_TYPE_MAX_NUM];
 	pid_t pid;
 };
 

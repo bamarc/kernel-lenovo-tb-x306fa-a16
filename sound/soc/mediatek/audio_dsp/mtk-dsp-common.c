@@ -146,6 +146,8 @@ int get_dspscene_by_dspdaiid(int id)
 		return TASK_SCENE_CALL_FINAL;
 	case AUDIO_TASK_KTV_ID:
 		return TASK_SCENE_KTV;
+	case AUDIO_TASK_CAPTURE_RAW_ID:
+		return TASK_SCENE_CAPTURE_RAW;
 	default:
 		pr_warn("%s() err\n", __func__);
 		return -1;
@@ -176,6 +178,8 @@ int get_dspdaiid_by_dspscene(int dspscene)
 		return AUDIO_TASK_CALL_FINAL_ID;
 	case TASK_SCENE_KTV:
 		return AUDIO_TASK_KTV_ID;
+	case TASK_SCENE_CAPTURE_RAW:
+		return AUDIO_TASK_CAPTURE_RAW_ID;
 	default:
 		pr_info("%s() dspscene[%d] err\n", __func__, dspscene);
 		return -1;
@@ -224,6 +228,32 @@ int get_dsp_task_attr(int dsp_id, int task_attr)
 	return get_task_attr(dsp_id, task_attr);
 }
 
+int get_dsp_task_id_from_str(const char *task_name)
+{
+	int ret = -1;
+
+	if (strstr(task_name, "primary"))
+		ret = AUDIO_TASK_PRIMARY_ID;
+	else if (strstr(task_name, "deepbuffer"))
+		ret = AUDIO_TASK_DEEPBUFFER_ID;
+	else if (strstr(task_name, "voip"))
+		ret = AUDIO_TASK_VOIP_ID;
+	else if (strstr(task_name, "playback"))
+		ret = AUDIO_TASK_PLAYBACK_ID;
+	else if (strstr(task_name, "call_final"))
+		ret = AUDIO_TASK_CALL_FINAL_ID;
+	else if (strstr(task_name, "ktv"))
+		ret = AUDIO_TASK_KTV_ID;
+	else if (strstr(task_name, "offload"))
+		ret = AUDIO_TASK_OFFLOAD_ID;
+	else if (strstr(task_name, "capture"))
+		ret = AUDIO_TASK_CAPTURE_UL1_ID;
+	else
+		pr_info("%s(), %s has no task id, ret %d",
+			__func__, task_name, ret);
+
+	return ret;
+}
 
 static int set_aud_buf_attr(struct audio_hw_buffer *audio_hwbuf,
 			    struct snd_pcm_substream *substream,
@@ -235,7 +265,7 @@ static int set_aud_buf_attr(struct audio_hw_buffer *audio_hwbuf,
 	int ret = 0;
 
 	ret = set_afe_audio_pcmbuf(&dsp_memif->audio_afepcm_buf,
-				   substream, params);
+				   substream);
 	if (ret < 0) {
 		pr_info("set_afe_audio_pcmbuf fail\n");
 		return -1;
@@ -289,7 +319,6 @@ static int set_aud_buf_attr(struct audio_hw_buffer *audio_hwbuf,
 	return 0;
 }
 
-
 /* function warp playback buffer information send to dsp */
 int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 		       struct snd_pcm_hw_params *params,
@@ -303,19 +332,16 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 	struct mtk_base_afe_memif *memif = &afe->memif[dai->id];
 
 	task_id = get_taskid_by_afe_daiid(dai->id);
-
-	if (get_task_attr(task_id, ADSP_TASK_ATTR_RUMTIME) <= 0 ||
-	    get_task_attr(task_id, ADSP_TASK_ATTR_DEFAULT) <= 0) {
-		pr_info("%s task_id[%d] disable", __func__, task_id);
-		return -1;
-	}
-
-	if (task_id < 0) {
+	if (task_id < 0 || task_id >= AUDIO_TASK_DAI_NUM) {
 		pr_debug("%s() not support\n", __func__);
 		return -1;
 	}
 
-	dsp_memif = &dsp->dsp_mem[task_id];
+	if (get_task_attr(task_id, ADSP_TASK_ATTR_RUMTIME) <= 0 ||
+	    get_task_attr(task_id, ADSP_TASK_ATTR_DEFAULT) <= 0)
+		return -1;
+
+	dsp_memif = (struct mtk_base_dsp_mem *)&dsp->dsp_mem[task_id];
 
 	/* send msg by task , unsing common function*/
 	switch (command) {
@@ -327,6 +353,7 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 				 memif,
 				 dai);
 
+		/* send audio_afepcm_buf to SCP side*/
 		ipi_audio_buf = (void *)
 				 dsp_memif->msg_atod_share_buf.va_addr;
 		memcpy((void *)ipi_audio_buf,
@@ -336,6 +363,7 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 #ifdef DEBUG_VERBOSE
 		dump_audio_hwbuffer(ipi_audio_buf);
 #endif
+
 		/* send to task with hw_param information ,
 		 * buffer and pcm attribute
 		 */
@@ -346,8 +374,8 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 				 sizeof(unsigned int),
 				 (unsigned int)
 				 dsp_memif->msg_atod_share_buf.phy_addr,
-				 (char *)&dsp->dsp_mem[task_id].
-				 msg_atod_share_buf.phy_addr);
+				 (char *)
+				 &dsp_memif->msg_atod_share_buf.phy_addr);
 		break;
 	case AUDIO_DSP_TASK_PCM_PREPARE:
 		set_aud_buf_attr(&dsp_memif->audio_afepcm_buf,
@@ -361,7 +389,7 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 		ipi_audio_buf =
 			(void *)dsp_memif->msg_atod_share_buf.va_addr;
 		memcpy((void *)ipi_audio_buf,
-		       (void *)&dsp->dsp_mem[task_id].audio_afepcm_buf,
+		       (void *)&dsp_memif->audio_afepcm_buf,
 		       sizeof(struct audio_hw_buffer));
 
 #ifdef DEBUG_VERBOSE
@@ -376,8 +404,8 @@ int afe_pcm_ipi_to_dsp(int command, struct snd_pcm_substream *substream,
 				       sizeof(unsigned int),
 				       (unsigned int)
 				       dsp_memif->msg_atod_share_buf.phy_addr,
-				       (char *)&dsp->dsp_mem[task_id]
-				       .msg_atod_share_buf.phy_addr);
+				       (char *)
+				       &dsp_memif->msg_atod_share_buf.phy_addr);
 		break;
 	case AUDIO_DSP_TASK_PCM_HWFREE:
 		set_aud_buf_attr(&dsp_memif->audio_afepcm_buf,

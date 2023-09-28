@@ -11,7 +11,9 @@
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
-#include <linux/sched.h>
+#include <linux/sched/mm.h>
+#include <linux/sched/hotplug.h>
+#include <linux/sched/task_stack.h>
 #include <linux/interrupt.h>
 #include <linux/cache.h>
 #include <linux/profile.h>
@@ -27,15 +29,6 @@
 #include <linux/completion.h>
 #include <linux/cpufreq.h>
 #include <linux/irq_work.h>
-#include <linux/slab.h>
-
-#ifdef CONFIG_TRUSTY
-#ifdef CONFIG_TRUSTY_INTERRUPT_MAP
-#include <linux/trusty/trusty.h>
-#else
-#include <linux/irqdomain.h>
-#endif
-#endif
 
 #include <linux/atomic.h>
 #include <asm/bugs.h>
@@ -61,10 +54,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
-
-#ifdef CONFIG_MTK_SCHED_MONITOR
-#include "mtk_sched_mon.h"
-#endif
 
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
@@ -92,22 +81,12 @@ enum ipi_msg_type {
 	 * or tracable with trace_ipi_*
 	 */
 	IPI_CPU_BACKTRACE,
-#ifdef CONFIG_TRUSTY
-	IPI_CUSTOM_FIRST,
-	IPI_CUSTOM_LAST = 15,
-#endif
 	/*
 	 * SGI8-15 can be reserved by secure firmware, and thus may
 	 * not be usable by the kernel. Please keep the above limited
 	 * to at most 8 entries.
 	 */
 };
-
-#ifdef CONFIG_TRUSTY
-#ifndef CONFIG_TRUSTY_INTERRUPT_MAP
-struct irq_domain *ipi_custom_irq_domain;
-#endif
-#endif
 
 static DECLARE_COMPLETION(cpu_running);
 
@@ -169,7 +148,7 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
 	 */
 	secondary_data.stack = task_stack_page(idle) + THREAD_START_SP;
 #ifdef CONFIG_ARM_MPU
-	secondary_data.mpu_rgn_szr = mpu_rgn_info.rgns[MPU_RAM_REGION].drsr;
+	secondary_data.mpu_rgn_info = &mpu_rgn_info;
 #endif
 
 #ifdef CONFIG_MMU
@@ -281,7 +260,6 @@ int __cpu_disable(void)
 		local_irq_save(flags);
 	}
 #endif
-
 	/*
 	 * Take this CPU offline.  Once we clear this, we can't return,
 	 * and we must not schedule until we're ready to give up the cpu.
@@ -303,8 +281,6 @@ int __cpu_disable(void)
 	flush_cache_louis();
 	local_flush_tlb_all();
 
-	clear_tasks_mm_cpumask(cpu);
-
 	return 0;
 }
 
@@ -320,8 +296,9 @@ void __cpu_die(unsigned int cpu)
 		pr_err("CPU%u: cpu didn't die\n", cpu);
 		return;
 	}
-	pr_notice("CPU%u: shutdown\n", cpu);
+	pr_debug("CPU%u: shutdown\n", cpu);
 
+	clear_tasks_mm_cpumask(cpu);
 	/*
 	 * platform_cpu_kill() is generally expected to do the powering off
 	 * and/or cutting of clocks to the dying CPU.  Optionally, this may
@@ -442,12 +419,15 @@ asmlinkage void secondary_start_kernel(void)
 	 * reference and switch to it.
 	 */
 	cpu = smp_processor_id();
-	atomic_inc(&mm->mm_count);
+	mmgrab(mm);
 	current->active_mm = mm;
 	cpumask_set_cpu(cpu, mm_cpumask(mm));
 
 	cpu_init();
 
+#ifndef CONFIG_MMU
+	setup_vectors_base();
+#endif
 	pr_debug("CPU%u: Booted secondary processor\n", cpu);
 
 	preempt_disable();
@@ -547,6 +527,14 @@ void __init set_smp_cross_call(void (*fn)(const struct cpumask *, unsigned int))
 		__smp_cross_call = fn;
 }
 
+static void (*__smp_update_ipi_history_cb)(int cpu);
+
+void set_update_ipi_history_callback(void (*fn)(int))
+{
+	__smp_update_ipi_history_cb = fn;
+}
+EXPORT_SYMBOL_GPL(set_update_ipi_history_callback);
+
 static const char *ipi_types[NR_IPI] __tracepoint_string = {
 #define S(x,s)	[x] = s
 	S(IPI_WAKEUP, "CPU wakeup interrupts"),
@@ -627,8 +615,7 @@ static DEFINE_RAW_SPINLOCK(stop_lock);
  */
 static void ipi_cpu_stop(unsigned int cpu)
 {
-	if (system_state == SYSTEM_BOOTING ||
-	    system_state == SYSTEM_RUNNING) {
+	if (system_state <= SYSTEM_RUNNING) {
 		raw_spin_lock(&stop_lock);
 		pr_crit("CPU%u: stopping\n", cpu);
 		dump_stack();
@@ -671,30 +658,23 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 {
 	unsigned int cpu = smp_processor_id();
 	struct pt_regs *old_regs = set_irq_regs(regs);
+	unsigned long long ts = 0;
+	int count = 0;
 
 	if ((unsigned)ipinr < NR_IPI) {
+		check_start_time_preempt(ipi_note, count, ts, ipinr);
 		trace_ipi_entry_rcuidle(ipi_types[ipinr]);
 		__inc_irq_stat(cpu, ipi_irqs[ipinr]);
 	}
 
 	switch (ipinr) {
 	case IPI_WAKEUP:
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-		mt_trace_IPI_end(ipinr);
-#endif
 		break;
 
 #ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
 	case IPI_TIMER:
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		tick_receive_broadcast();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		break;
 #endif
@@ -705,171 +685,56 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 
 	case IPI_CALL_FUNC:
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		generic_smp_call_function_interrupt();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		break;
-#if 0
-	// kernel 4.9 migration waits IPI_CALL_FUNC_SINGLE to be define
-	case IPI_CALL_FUNC_SINGLE:
-		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
-		generic_smp_call_function_single_interrupt();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
-		irq_exit();
-		break;
-#endif
+
 	case IPI_CPU_STOP:
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		ipi_cpu_stop(cpu);
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		break;
 
 #ifdef CONFIG_IRQ_WORK
 	case IPI_IRQ_WORK:
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		irq_work_run();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		break;
 #endif
 
 	case IPI_COMPLETION:
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		ipi_complete(cpu);
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		break;
 
 	case IPI_CPU_BACKTRACE:
 		printk_nmi_enter();
 		irq_enter();
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_start(ipinr);
-#endif
 		nmi_cpu_backtrace(regs);
-#ifdef CONFIG_MTK_SCHED_MONITOR
-		mt_trace_IPI_end(ipinr);
-#endif
 		irq_exit();
 		printk_nmi_exit();
 		break;
 
 	default:
-#ifdef CONFIG_TRUSTY
-		if (ipinr >= IPI_CUSTOM_FIRST && ipinr <= IPI_CUSTOM_LAST)
-#ifndef CONFIG_TRUSTY_INTERRUPT_MAP
-			handle_domain_irq(ipi_custom_irq_domain, ipinr, regs);
-#else
-			handle_trusty_ipi(ipinr);
-#endif
-		else
-#endif
-
 		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
 		        cpu, ipinr);
 		break;
 	}
 
-	if ((unsigned)ipinr < NR_IPI)
+	if ((unsigned int)ipinr < NR_IPI) {
 		trace_ipi_exit_rcuidle(ipi_types[ipinr]);
+		check_process_time_preempt(ipi_note, count, "ipi %d %s", ts,
+					   ipinr, ipi_types[ipinr]);
+	}
 	set_irq_regs(old_regs);
 }
 
-#ifdef CONFIG_TRUSTY
-#ifndef CONFIG_TRUSTY_INTERRUPT_MAP
-static void custom_ipi_enable(struct irq_data *data)
-{
-	/*
-	 * Always trigger a new ipi on enable. This only works for clients
-	 * that then clear the ipi before unmasking interrupts.
-	 */
-	smp_cross_call(cpumask_of(smp_processor_id()), data->irq);
-}
-
-static void custom_ipi_disable(struct irq_data *data)
-{
-}
-
-static struct irq_chip custom_ipi_chip = {
-	.name                   = "CustomIPI",
-	.irq_enable             = custom_ipi_enable,
-	.irq_disable            = custom_ipi_disable,
-};
-
-static void handle_custom_ipi_irq(struct irq_desc *desc)
-{
-	unsigned int irq = irq_desc_get_irq(desc);
-
-	if (!desc->action) {
-/*
-		pr_info("CPU%u: Unknown IPI message 0x%x, no custom handler\n",
-			smp_processor_id(), irq);
-*/
-		return;
-	}
-
-	if (!cpumask_test_cpu(smp_processor_id(), desc->percpu_enabled))
-		return; /* IPIs may not be maskable in hardware */
-
-	handle_percpu_devid_irq(desc);
-}
-
-static int __init smp_custom_ipi_init(void)
-{
-	int ipinr;
-
-	/* alloc descs for these custom ipis/irqs before using them */
-	irq_alloc_descs(IPI_CUSTOM_FIRST, 0,
-		IPI_CUSTOM_LAST - IPI_CUSTOM_FIRST + 1, 0);
-
-	for (ipinr = IPI_CUSTOM_FIRST; ipinr <= IPI_CUSTOM_LAST; ipinr++) {
-		irq_set_percpu_devid(ipinr);
-		irq_set_chip_and_handler(ipinr, &custom_ipi_chip,
-					handle_custom_ipi_irq);
-		/* set_irq_flags(ipinr, IRQF_VALID | IRQF_NOAUTOEN); */
-		/* irq_set_status_flags(ipinr, IRQ_NOAUTOEN); */
-		irq_modify_status(ipinr, IRQ_NOREQUEST, IRQ_NOPROBE | IRQ_NOAUTOEN);
-	}
-	ipi_custom_irq_domain = irq_domain_add_legacy(NULL,
-					IPI_CUSTOM_LAST - IPI_CUSTOM_FIRST + 1,
-					IPI_CUSTOM_FIRST, IPI_CUSTOM_FIRST,
-					&irq_domain_simple_ops,
-					&custom_ipi_chip);
-
-	return 0;
-}
-core_initcall(smp_custom_ipi_init);
-#endif
-#endif
-
 void smp_send_reschedule(int cpu)
 {
+	if (__smp_update_ipi_history_cb)
+		__smp_update_ipi_history_cb(cpu);
 	smp_cross_call(cpumask_of(cpu), IPI_RESCHEDULE);
 }
 

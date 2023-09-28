@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -36,7 +28,7 @@
 #endif
 
 #if UPOWER_ENABLE_TINYSYS_SSPM
-#include <sspm_reservedmem_define.h>
+#include <sspm_reservedmem_define_mt6779.h>
 #endif
 
 #ifndef EARLY_PORTING_SPOWER
@@ -46,8 +38,33 @@
 #ifdef UPOWER_USE_QOS_IPI
 #if UPOWER_ENABLE_TINYSYS_SSPM
 //#include <mtk_spm_vcore_dvfs_ipi.h>
-#include <mtk_vcorefs_governor.h>
-#include <helio-dvfsrc-ipi.h>
+//#include <mtk_vcorefs_governor.h>
+//#include <helio-dvfsrc-ipi.h>
+#include <sspm_ipi.h>
+
+enum {
+	QOS_IPI_UPOWER_DATA_TRANSFER,
+	QOS_IPI_UPOWER_DUMP_TABLE,
+};
+
+struct upower_ipi_data {
+	unsigned int cmd;
+	struct {
+		unsigned int arg[3];
+	} upower_data;
+};
+
+static int upower_qos_ipi_to_sspm(void *buffer, int slot)
+{
+	int ack_data = 0;
+
+#if defined(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+	return sspm_ipi_send_sync(IPI_ID_QOS, IPI_OPT_POLLING,
+				buffer, slot, &ack_data, 1);
+#else
+	return ack_data;
+#endif
+}
 #endif
 #endif
 
@@ -87,60 +104,6 @@ struct upower_tbl_info *upower_tbl_infos;
 phys_addr_t upower_data_phy_addr, upower_data_virt_addr;
 unsigned long long upower_data_size;
 
-#if 0
-static void print_tbl(void)
-{
-	int i, j;
-/* --------------------print static orig table -------------------------*/
-#if 0
-	struct upower_tbl *tbl;
-
-	for (i = 0; i < NR_UPOWER_BANK; i++) {
-		tbl = upower_tbl_infos[i].p_upower_tbl;
-		/* table size must be 512 bytes */
-		upower_debug("Bank %d , tbl size %ld\n",
-			i, sizeof(struct upower_tbl));
-		for (j = 0; j < UPOWER_OPP_NUM; j++) {
-			upower_debug(" cap, volt, dyn, lkg: %llu, %u, %u, {%u, %u, %u, %u, %u}\n",
-				tbl->row[j].cap, tbl->row[j].volt,
-				tbl->row[j].dyn_pwr,
-				tbl->row[j].lkg_pwr[0],
-				tbl->row[j].lkg_pwr[1],
-				tbl->row[j].lkg_pwr[2],
-				tbl->row[j].lkg_pwr[3],
-				tbl->row[j].lkg_pwr[4]);
-		}
-
-		upower_debug(" lkg_idx, num_row: %d, %d\n",
-				tbl->lkg_idx, tbl->row_num);
-		upower_debug("-----------------------------------------------------------------\n");
-	}
-#else
-/* --------------------print sram table -------------------------*/
-	for (i = 0; i < NR_UPOWER_BANK; i++) {
-		/* table size must be 512 bytes */
-		upower_debug("---Bank %d , tbl size %ld---\n",
-			i, sizeof(struct upower_tbl));
-		for (j = 0; j < UPOWER_OPP_NUM; j++) {
-			upower_debug(" cap = %llu, volt = %u, dyn = %u, lkg = {%u, %u, %u, %u, %u}\n",
-				upower_tbl_ref[i].row[j].cap,
-				upower_tbl_ref[i].row[j].volt,
-				upower_tbl_ref[i].row[j].dyn_pwr,
-				upower_tbl_ref[i].row[j].lkg_pwr[0],
-				upower_tbl_ref[i].row[j].lkg_pwr[1],
-				upower_tbl_ref[i].row[j].lkg_pwr[2],
-				upower_tbl_ref[i].row[j].lkg_pwr[3],
-				upower_tbl_ref[i].row[j].lkg_pwr[4]);
-		}
-		upower_debug(" lkg_idx, num_row: %d, %d\n",
-			upower_tbl_ref[i].lkg_idx,
-			upower_tbl_ref[i].row_num);
-		upower_debug("-------------------------------------------------\n");
-	}
-#endif
-}
-#endif
-
 #ifdef UPOWER_UT
 void upower_ut(void)
 {
@@ -156,11 +119,6 @@ void upower_ut(void)
 	ptr_tbl_info = *addr_ptr_tbl_info;
 	upower_debug("get upower tbl location = %p\n",
 			ptr_tbl_info[0].p_upower_tbl);
-#if 0
-	upower_debug("ptr_tbl_info --> %p --> tbl %p (p_upower_tbl_infos --> %p)\n",
-				ptr_tbl_info, ptr_tbl_info[0].p_upower_tbl,
-				p_upower_tbl_infos);
-#endif
 
 	/* print all the tables that record in upower_tbl_infos[]*/
 	for (i = 0; i < NR_UPOWER_BANK; i++) {
@@ -376,11 +334,7 @@ static void upower_init_rownum(void)
 static unsigned int eem_is_enabled(void)
 {
 /* #ifndef EARLY_PORTING_EEM */
-#if 1
 	return mt_eem_is_enabled();
-#else
-	return 0;
-#endif
 }
 
 static void upower_wait_for_eem_volt_done(void)
@@ -649,20 +603,20 @@ static int upower_cal_turn_point(void)
 #if UPOWER_ENABLE_TINYSYS_SSPM
 void upower_send_data_ipi(phys_addr_t phy_addr, unsigned long long size)
 {
-	struct qos_ipi_data qos_d;
+	struct upower_ipi_data qos_d;
 
 	qos_d.cmd = QOS_IPI_UPOWER_DATA_TRANSFER;
-	qos_d.u.upower_data.arg[0] = phy_addr;
-	qos_d.u.upower_data.arg[1] = size;
-	qos_ipi_to_sspm_command(&qos_d, 3);
+	qos_d.upower_data.arg[0] = phy_addr;
+	qos_d.upower_data.arg[1] = size;
+	upower_qos_ipi_to_sspm(&qos_d, 3);
 }
 
 void upower_dump_data_ipi(void)
 {
-	struct qos_ipi_data qos_d;
+	struct upower_ipi_data qos_d;
 
 	qos_d.cmd = QOS_IPI_UPOWER_DUMP_TABLE;
-	qos_ipi_to_sspm_command(&qos_d, 1);
+	upower_qos_ipi_to_sspm(&qos_d, 1);
 }
 #endif
 #endif
@@ -845,9 +799,11 @@ static int create_procfs(void)
 			0644,
 			upower_dir,
 			upower_entries[i].fops)) {
-		upower_error("[%s]: create /proc/upower/%s failed\n", __func__,
-		upower_entries[i].name);
-		return -3;
+			upower_error(
+			"[%s]: create /proc/upower/%s failed\n",
+			__func__,
+			upower_entries[i].name);
+			return -3;
 		}
 	}
 	return 0;
@@ -864,11 +820,6 @@ static int __init upower_init(void)
 	/* before upower_init_volt(), PTP has called
 	 * upower_update_volt_by_eem()
 	 */
-#if 0
-	get_original_table();
-	upower_debug("upower tbl orig location([0](%p)= %p\n",
-			upower_tbl_infos, upower_tbl_infos[0].p_upower_tbl);
-#endif
 
 #ifdef UPOWER_UT
 	upower_debug("--------- (UT)before tbl ready--------------\n");
@@ -900,7 +851,7 @@ static int __init upower_init(void)
 	get_L_pwr_efficiency();
 	get_LL_pwr_efficiency();
 	turn = upower_cal_turn_point();
-	set_sched_turn_point_cap();
+	/* set_sched_turn_point_cap(); */
 	upower_debug("@@~turn point is %d\n", turn);
 #ifdef UPOWER_L_PLUS
 	upower_update_L_plus_cap();
@@ -923,7 +874,7 @@ static int __init upower_init(void)
 	return 0;
 }
 #ifdef __KERNEL__
-subsys_initcall(upower_get_tbl_ref);
+module_init(upower_get_tbl_ref);
 late_initcall(upower_init);
 #endif
 MODULE_DESCRIPTION("MediaTek Unified Power Driver v1.0");

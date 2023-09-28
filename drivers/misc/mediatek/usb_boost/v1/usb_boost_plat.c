@@ -1,24 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 #include <linux/module.h>
-#include <linux/pm_qos.h>
 #include <linux/topology.h>
 #include <linux/slab.h>
 #include "mtk_ppm_api.h"
 #include "cpu_ctrl.h"
 #include "usb_boost.h"
-/* #include <mtk_vcorefs_manager.h> */
-#include <helio-dvfsrc-opp.h>
+#include <linux/plist.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
+#include <linux/pm_qos.h>
+#include <linux/topology.h>
 
 /* platform specific parameter here */
 #if defined(CONFIG_MACH_MT6758)
@@ -70,9 +63,9 @@ struct act_arg_obj dram_vcore_test_arg = {DDR_OPP_0, -1, -1};
 /* add new here */
 #endif
 
-static struct pm_qos_request pm_qos_req;
-static struct pm_qos_request pm_qos_emi_req;
-static struct ppm_limit_data *freq_to_set;
+static struct mtk_pm_qos_request pm_qos_req;
+static struct mtk_pm_qos_request pm_qos_emi_req;
+static struct cpu_ctrl_data *freq_to_set;
 static int cluster_num;
 
 static int freq_hold(struct act_arg_obj *arg)
@@ -113,7 +106,7 @@ static int core_hold(struct act_arg_obj *arg)
 	 *"Power ON CPU -> CPU context restore"
 	 */
 
-	pm_qos_update_request(&pm_qos_req, 50);
+	mtk_pm_qos_update_request(&pm_qos_req, 50);
 	return 0;
 }
 
@@ -122,19 +115,19 @@ static int core_release(struct act_arg_obj *arg)
 	USB_BOOST_DBG("\n");
 
 	/*Enable MCDI*/
-	pm_qos_update_request(&pm_qos_req, PM_QOS_DEFAULT_VALUE);
+	mtk_pm_qos_update_request(&pm_qos_req, PM_QOS_DEFAULT_VALUE);
 	return 0;
 }
 
 static int vcorefs_hold(struct act_arg_obj *arg)
 {
-	pm_qos_update_request(&pm_qos_emi_req, DDR_OPP_0);
+	mtk_pm_qos_update_request(&pm_qos_emi_req, DDR_OPP_0);
 	return 0;
 }
 
 static int vcorefs_release(struct act_arg_obj *arg)
 {
-	pm_qos_update_request(&pm_qos_emi_req, DDR_OPP_UNREQ);
+	mtk_pm_qos_update_request(&pm_qos_emi_req, DDR_OPP_UNREQ);
 	return 0;
 }
 
@@ -159,17 +152,18 @@ static int __init usbboost(void)
 	register_usb_boost_act(TYPE_DRAM_VCORE, ACT_HOLD, vcorefs_hold);
 	register_usb_boost_act(TYPE_DRAM_VCORE, ACT_RELEASE, vcorefs_release);
 
-	pm_qos_add_request(&pm_qos_req, PM_QOS_CPU_DMA_LATENCY,
+	mtk_pm_qos_add_request(&pm_qos_req, PM_QOS_CPU_DMA_LATENCY,
 		PM_QOS_DEFAULT_VALUE);
 
-	pm_qos_add_request(&pm_qos_emi_req, PM_QOS_DDR_OPP,
-		PM_QOS_DDR_OPP_DEFAULT_VALUE);
+	mtk_pm_qos_add_request(&pm_qos_emi_req, MTK_PM_QOS_DDR_OPP,
+		MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE);
 
 	/* init freq ppm data */
-	cluster_num = arch_get_nr_clusters();
+	cluster_num = arch_nr_clusters();
+	USB_BOOST_DBG("cluster_num=%d\n", cluster_num);
 
 	freq_to_set = kcalloc(cluster_num,
-				sizeof(struct ppm_limit_data), GFP_KERNEL);
+				sizeof(struct cpu_ctrl_data), GFP_KERNEL);
 
 	if (!freq_to_set) {
 		USB_BOOST_DBG("kcalloc freq_to_set fail\n");

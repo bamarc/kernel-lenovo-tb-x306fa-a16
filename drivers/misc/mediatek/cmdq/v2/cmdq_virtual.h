@@ -1,119 +1,109 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #ifndef __CMDQ_CORE_VIRTUAL_H__
 #define __CMDQ_CORE_VIRTUAL_H__
 
-#include "cmdq_core.h"
 #include "cmdq_def.h"
 
 /* get subsys LSB in arg_a */
-typedef uint32_t (*CmdqGetSubsysLSBArgA)(void);
+typedef uint32_t(*CmdqGetSubsysLSBArgA) (void);
 
 /* is a secure thread */
-typedef bool (*CmdqIsSecureThread)(const int32_t thread);
+typedef bool(*CmdqIsSecureThread) (const int32_t thread);
 
 /* is valid notify thread for secure path */
-typedef bool (*CmdqIsValidNotifyThread)(const int32_t thread);
+typedef bool(*CmdqIsValidNotifyThread) (const int32_t thread);
 
 /* is display scenario */
-typedef bool (*CmdqIsDispScenario)(const enum CMDQ_SCENARIO_ENUM scenario);
+typedef bool(*CmdqIsDispScenario) (const enum CMDQ_SCENARIO_ENUM scenario);
 
 /* should enable prefetch */
-typedef bool (*CmdqShouldEnablePrefetch)(
+typedef bool(*CmdqShouldEnablePrefetch) (
 	const enum CMDQ_SCENARIO_ENUM scenario);
 
 /* should profile */
-typedef bool (*CmdqShouldProfile)(const enum CMDQ_SCENARIO_ENUM scenario);
+typedef bool(*CmdqShouldProfile) (const enum CMDQ_SCENARIO_ENUM scenario);
 
 /* display thread index from scenario */
-typedef int (*CmdqDispThread)(enum CMDQ_SCENARIO_ENUM scenario);
+typedef int (*CmdqDispThread) (enum CMDQ_SCENARIO_ENUM scenario);
 
 /* get thread index from scenario and secure */
-typedef int (*CmdqGetThreadID)(enum CMDQ_SCENARIO_ENUM scenario,
+typedef int (*CmdqGetThreadID) (enum CMDQ_SCENARIO_ENUM scenario,
 	const bool secure);
 
 /*  priority from scenario */
-typedef enum CMDQ_HW_THREAD_PRIORITY_ENUM(*CmdqPriority)(
+typedef enum CMDQ_HW_THREAD_PRIORITY_ENUM(*CmdqPriority) (
 	enum CMDQ_SCENARIO_ENUM scenario);
 
 /*  force loop IRQ from scenario */
-typedef bool (*cmdq_force_loop_irq)(enum CMDQ_SCENARIO_ENUM scenario);
+typedef bool(*cmdq_force_loop_irq) (enum CMDQ_SCENARIO_ENUM scenario);
 
 /*  is disp loop */
-typedef bool (*cmdq_is_disp_loop)(enum CMDQ_SCENARIO_ENUM scenario);
+typedef bool(*cmdq_is_disp_loop) (enum CMDQ_SCENARIO_ENUM scenario);
 
 /* get register index from hwflag */
-typedef void (*CmdqGetRegID)(uint64_t hwflag,
+typedef void(*CmdqGetRegID) (uint64_t hwflag,
 			     enum CMDQ_DATA_REGISTER_ENUM *valueRegId,
 			     enum CMDQ_DATA_REGISTER_ENUM *destRegId,
 			     enum CMDQ_EVENT_ENUM *regAccessToken);
 
 /*  module from event index */
-typedef const char *(*CmdqModuleFromEvent)(const int32_t event,
-					   struct CmdqCBkStruct *groupCallback,
-					   uint64_t engineFlag);
+typedef const char *(*CmdqModuleFromEvent) (const int32_t event,
+	struct CmdqCBkStruct *groupCallback, uint64_t engineFlag);
 
 /* parse module from register addr */
-typedef const char *(*CmdqParseModule)(uint32_t reg_addr);
+typedef const char *(*CmdqParseModule) (uint32_t reg_addr);
 
 /* can module entry suspend */
-typedef int32_t (*CmdqModuleEntrySuspend)(struct EngineStruct *engineList);
+typedef int32_t(*CmdqModuleEntrySuspend) (struct EngineStruct *engineList);
 
 /* print status clock */
-typedef ssize_t (*CmdqPrintStatusClock)(char *buf);
+typedef ssize_t(*CmdqPrintStatusClock) (char *buf);
 
 /* print seq status clock */
-typedef void (*CmdqPrintStatusSeqClock)(struct seq_file *m);
+typedef void (*CmdqPrintStatusSeqClock) (struct seq_file *m);
 
 /* enable common clock locked */
-typedef void (*CmdqEnableCommonClockLocked)(bool enable);
+typedef void (*CmdqEnableCommonClockLocked) (bool enable);
 
 /* enable GCE clock locked */
-typedef void (*CmdqEnableGCEClockLocked)(bool enable);
+typedef void (*CmdqEnableGCEClockLocked) (bool enable);
 
 /* parse error module by hwflag */
-typedef const char *(*CmdqParseErrorModule)(const struct TaskStruct *pTask);
+typedef const char *(*CmdqParseErrorModule) (const struct TaskStruct *pTask);
 
 /* dump mmsys config */
-typedef void (*CmdqDumpMMSYSConfig)(void);
+typedef void (*CmdqDumpMMSYSConfig) (void);
 
 /* dump clock gating */
-typedef void (*CmdqDumpClockGating)(void);
+typedef void (*CmdqDumpClockGating) (void);
 
 /* dump SMI */
-typedef int (*CmdqDumpSMI)(const int showSmiDump);
+typedef int (*CmdqDumpSMI) (const int showSmiDump);
 
 /* dump GPR */
-typedef void (*CmdqDumpGPR)(void);
+typedef void (*CmdqDumpGPR) (void);
 
 /* flag from scenario */
-typedef uint64_t (*CmdqFlagFromScenario)(enum CMDQ_SCENARIO_ENUM scenario);
+typedef uint64_t(*CmdqFlagFromScenario) (enum CMDQ_SCENARIO_ENUM scenario);
 
 /* evet backup */
-typedef void (*CmdqEventBackup)(void);
+typedef void (*CmdqEventBackup) (void);
 
 /* evet restore */
-typedef void (*CmdqEventRestore)(void);
+typedef void (*CmdqEventRestore) (void);
 
 /* test setup */
-typedef void (*CmdqTestSetup)(void);
+typedef void (*CmdqTestSetup) (void);
 
 /* test cleanup */
-typedef void (*CmdqTestCleanup)(void);
+typedef void (*CmdqTestCleanup) (void);
 
 /* test for instruction statistic */
-typedef void (*CmdqInitModulePAStat)(void);
+typedef void (*CmdqInitModulePAStat) (void);
 
 struct cmdqCoreFuncStruct {
 	CmdqGetSubsysLSBArgA getSubsysLSBArgA;
@@ -151,10 +141,10 @@ struct cmdqCoreFuncStruct {
 #ifdef __cplusplus
 extern "C" {
 #endif
-void cmdq_virtual_function_setting(void);
-struct cmdqCoreFuncStruct *cmdq_get_func(void);
+	void cmdq_virtual_function_setting(void);
+	struct cmdqCoreFuncStruct *cmdq_get_func(void);
 
 #ifdef __cplusplus
 }
 #endif
-#endif /* __CMDQ_CORE_VIRTUAL_H__ */
+#endif				/* __CMDQ_CORE_VIRTUAL_H__ */

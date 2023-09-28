@@ -1,11 +1,14 @@
 config SND_SOC_MEDIATEK
 	tristate
 
-config SND_SOC_MTK_SRAM
-	tristate
-
-config SND_SOC_MTK_SMART_PHONE
-	tristate
+config SND_SOC_AW87519
+	bool "SoC Audio for awinic AW87519 Smart K PA"
+	depends on I2C
+	help
+	  This option enables support for AW87519 Smart K PA
+	  If the speaker PA is AW87519, enable this.
+	  This is a config for speaker PA is AW87519.
+	  Generally you select "N", if unsupport it.
 
 config SND_SOC_MT2701
 	tristate "ASoC support for Mediatek MT2701 chip"
@@ -28,65 +31,55 @@ config SND_SOC_MT2701_CS42448
 	  Select Y if you have such device.
 	  If unsure select "N".
 
-config SND_SOC_MT2712_D1V1
-	tristate "ASoc Audio driver for MT2712 with D1V1 DTB"
-	depends on SND_SOC_MT2701
-	select SND_SOC_BT_SCO
+config SND_SOC_MT2701_WM8960
+	tristate "ASoc Audio driver for MT2701 with WM8960 codec"
+	depends on SND_SOC_MT2701 && I2C
+	select SND_SOC_WM8960
 	help
 	  This adds ASoC driver for Mediatek MT2701 boards
-	  with the MTKD1V1 DTB.
-	  Select Y if you have such device.
-	  If unsure select "N".
-
-config SND_SOC_MT3967
-	tristate "ASoC support for Mediatek MT3967 chip"
-	select REGMAP_MMIO
-	select SND_SOC_MEDIATEK
-	select SND_SOC_MTK_SRAM
-	select SND_SOC_MTK_SMART_PHONE
-	help
-	  This adds ASoC driver for Mediatek MT3967 boards
-	  that can be used with other codecs.
-	  Select Y if you have such device.
-	  If unsure select "N".
-
-config SND_SOC_MT3967_MT6358
-	tristate "ASoc Audio driver for MT3967 with MT6358 codec"
-	select SND_SOC_MT3967
-	select SND_SOC_MT6358
-	help
-	  This adds ASoC driver for Mediatek MT3967 boards
-	  with the MT6358 codecs.
-	  Select Y if you have such device.
-	  If unsure select "N".
-
-config SND_SOC_MT8163
-	tristate "ASoC support for Mediatek MT8163 chip"
-	help
-	  This adds ASoC platform driver support for Mediatek MT8163 chip
-	  that can be used with other codecs.
+	  with the WM8960 codecs.
 	  Select Y if you have such device.
 	  If unsure select "N".
 
 config SND_SOC_MT6779
-	tristate "ASoC support for Mediatek MT6779 chip"
-	select REGMAP_MMIO
+        tristate "ASoC support for Mediatek MT6779 chip"
+        depends on ARCH_MEDIATEK
+        select SND_SOC_MEDIATEK
+        select SND_SOC_MTK_SRAM
+        select SND_SOC_MTK_SMART_PHONE
+        help
+          This adds ASoC driver for Mediatek MT6779 boards
+          that can be used with other codecs.
+          Select Y if you have such device.
+          If unsure select "N".
+
+config SND_SOC_MT6779_MT6359
+        tristate "ASoc Audio driver for MT6779 with MT6359 codec"
+        depends on SND_SOC_MT6779 && MTK_PMIC_WRAP
+        select SND_SOC_MT6359
+        help
+          This adds ASoC driver for Mediatek MT6779 boards
+          with the MT6359 codecs.
+          Select Y if you have such device.
+          If unsure select "N".
+
+config SND_SOC_MT6797
+	tristate "ASoC support for Mediatek MT6797 chip"
+	depends on ARCH_MEDIATEK
 	select SND_SOC_MEDIATEK
-	select SND_SOC_MTK_SRAM
-	select SND_SOC_MTK_SMART_PHONE
 	help
-	  This adds ASoC driver for Mediatek MT6779 boards
+	  This adds ASoC driver for Mediatek MT6797 boards
 	  that can be used with other codecs.
 	  Select Y if you have such device.
 	  If unsure select "N".
 
-config SND_SOC_MT6779_MT6359
-	tristate "ASoc Audio driver for MT6779 with MT6359 codec"
-	select SND_SOC_MT6779
-	select SND_SOC_MT6359
+config SND_SOC_MT6797_MT6351
+	tristate "ASoc Audio driver for MT6797 with MT6351 codec"
+	depends on SND_SOC_MT6797 && MTK_PMIC_WRAP
+	select SND_SOC_MT6351
 	help
-	  This adds ASoC driver for Mediatek MT6779 boards
-	  with the MT6359 codecs.
+	  This adds ASoC driver for Mediatek MT6797 boards
+	  with the MT6351 codecs.
 	  Select Y if you have such device.
 	  If unsure select "N".
 
@@ -144,6 +137,22 @@ config SND_SOC_MT8173_RT5650_RT5676
 	  Select Y if you have such device.
 	  If unsure select "N".
 
+config SND_SOC_MTK_SMART_PHONE
+	tristate "Mediatek Smart Phone PCM Operation"
+	help
+	  Mediatek PCM operation which is specific for
+	  smart phone product.
+	  Select Y if product is smart phone.
+	  If unsure select "N".
+
+config SND_SOC_MTK_SRAM
+	tristate "Mediatek Audio SRAM Management"
+	help
+	  Mediatek Audio SRAM management for
+	  normal mode and compact mode.
+	  Select Y if you use this SRAM management.
+	  If unsure select "N".
+
 config MTK_SND_SOC_CODEC
 	string "String for Mediatek audio codec"
 	help
@@ -155,7 +164,6 @@ config MTK_SND_SOC_CODEC
 
 config MTK_SPEAKER
 	bool "MTK SPEAKER AMP"
-	default n
 	help
 	  If you say Y, enable MTK_SPEAKER_AMP
 	  If the codec has internal speaker, enable this.
@@ -164,7 +172,6 @@ config MTK_SPEAKER
 
 config MTK_NXP_TFA9890
 	bool "MTK NXP TFA9890 SMART PA DRIVER"
-	default n
 	help
 	  If you say Y, enable MTK_NXP_TFA9890 driver.
 	  This is 3rd party's speaker amp driver.
@@ -173,7 +180,6 @@ config MTK_NXP_TFA9890
 
 config MTK_SPKGPIO_REWORK
 	bool "MTK SPEAKER GPIO REWORK"
-	default n
 	help
 	  This is only for MTK internal phone only
 	  Enable SPKGPIO REWORK check functionality
@@ -182,7 +188,6 @@ config MTK_SPKGPIO_REWORK
 
 config MTK_HP_ANASWITCH
 	bool "MTK HEADPHONE ANALOG SWITCH"
-	default n
 	help
 	  This will enable headphone analog switch control
 	  for de-pop functionality
@@ -191,7 +196,6 @@ config MTK_HP_ANASWITCH
 
 config SND_SOC_MTK_BTCVSD
 	bool "MTK BT CVSD ALSA ARICHITECTURE"
-	default n
 	help
 	  If you say Y, enable SND_SOC_MTK_BTCVSD.
 	  This is for software BTCVSD. This enable
@@ -200,7 +204,6 @@ config SND_SOC_MTK_BTCVSD
 
 config MTK_HDMI_TDM
 	bool "MTK HDMI MULTI CHANNEL "
-	default n
 	help
 	  If you say Y, enable MTK_HDMI_TDM.
 	  This is for HDMI TDM function.
@@ -231,7 +234,8 @@ config MTK_AUDIO_SCP_SPKPROTECT_SUPPORT
 	  Only enable this when we have DSP.
 	  This makes speaker protection processing from dsp side.
 	  The process is done in DSP.
-	  Select Y to enable CONFIG_MTK_AUDIO_SCP_SPKPROTECT_SUPPORT for DSP playback.
+	  Select Y to enable CONFIG_MTK_AUDIO_SCP_SPKPROTECT_SUPPORT for
+	  DSP playback.
 
 config MTK_VOW_BARGE_IN_SUPPORT
 	bool "Support VOW barge-in"
@@ -244,7 +248,6 @@ config MTK_VOW_BARGE_IN_SUPPORT
 
 config SND_SOC_MTK_AUDIO_DSP
 	bool "ASoC support for Mediatek audiodsp chip"
-	default n
 	help
 	  This adds dsp driver for Mediatek boards
 	  that can be used with other platforms

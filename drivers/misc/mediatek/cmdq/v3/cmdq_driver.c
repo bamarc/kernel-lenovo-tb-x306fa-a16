@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include "cmdq_driver.h"
@@ -21,6 +13,8 @@
 #include "cmdq_helper_ext.h"
 #include "cmdq_record.h"
 #include "cmdq_device.h"
+#include "mdp_ioctl_ex.h"
+#include "mdp_def_ex.h"
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 #include "cmdq_sec.h"
@@ -43,6 +37,7 @@
 #include <linux/pm.h>
 #include <linux/suspend.h>
 #include <linux/soc/mediatek/mtk-cmdq.h>
+#include <linux/sched/clock.h>
 #ifdef CMDQ_USE_LEGACY
 #include <mach/mt_boot.h>
 #endif
@@ -62,18 +57,47 @@ static dev_t gCmdqDevNo;
 static struct cdev *gCmdqCDev;
 static struct class *gCMDQClass;
 
-static ssize_t cmdq_driver_dummy_write(struct device *dev,
+static ssize_t error_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return cmdq_core_print_error(dev, attr, buf);
+}
+
+static ssize_t error_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t size)
 {
 	return -EACCES;
 }
 
-static DEVICE_ATTR(error, 0600, cmdq_core_print_error,
-	cmdq_driver_dummy_write);
-static DEVICE_ATTR(log_level, 0600, cmdq_core_print_log_level,
-	cmdq_core_write_log_level);
-static DEVICE_ATTR(profile_enable, 0600,
-	cmdq_core_print_profile_enable, cmdq_core_write_profile_enable);
+static DEVICE_ATTR_RW(error);
+
+static ssize_t log_level_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t size)
+{
+	return cmdq_core_write_log_level(dev, attr, buf, size);
+}
+
+static ssize_t log_level_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return cmdq_core_print_log_level(dev, attr, buf);
+}
+
+static DEVICE_ATTR_RW(log_level);
+
+static ssize_t profile_enable_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return cmdq_core_print_profile_enable(dev, attr, buf);
+}
+
+static ssize_t profile_enable_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t size)
+{
+	return cmdq_core_write_profile_enable(dev, attr, buf, size);
+}
+
+static DEVICE_ATTR_RW(profile_enable);
 
 
 static int cmdq_proc_status_open(struct inode *inode, struct file *file)
@@ -103,9 +127,19 @@ static const struct file_operations cmdqDebugRecordOp = {
 };
 
 #ifdef CMDQ_INSTRUCTION_COUNT
-static DEVICE_ATTR(instruction_count_level, 0600,
-	cmdqCorePrintInstructionCountLevel,
-	cmdqCoreWriteInstructionCountLevel);
+static ssize_t instruction_count_level_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	return cmdqCorePrintInstructionCountLevel(dev, attr, buf);
+}
+
+static ssize_t instruction_count_level_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t size)
+{
+	return cmdqCoreWriteInstructionCountLevel(dev, attr, buf, size);
+}
+
+static DEVICE_ATTR_RW(instruction_count_level);
 
 static int cmdq_proc_instruction_count_open(struct inode *inode,
 	struct file *file)
@@ -123,14 +157,8 @@ static const struct file_operations cmdqDebugInstructionCountOp = {
 };
 #endif
 
-static u64 job_mapping_idx = 1;
-static struct list_head job_mapping_list;
-struct cmdq_job_mapping_struct {
-	u64 id;
-	struct cmdqRecStruct *job;
-	struct list_head list_entry;
-};
-static DEFINE_MUTEX(cmdq_job_mapping_list_mutex);
+void cmdq_driver_dump_readback(u32 *addrs, u32 count, u32 *values)
+{}
 
 static int cmdq_open(struct inode *pInode, struct file *pFile)
 {
@@ -338,7 +366,6 @@ do { \
 static long cmdq_driver_destroy_secure_medadata(
 	struct cmdqCommandStruct *pCommand)
 {
-#ifdef CMDQ_SECURE_PATH_SUPPORT
 	u32 i;
 
 	kfree(CMDQ_U32_PTR(pCommand->secData.addrMetadatas));
@@ -346,7 +373,7 @@ static long cmdq_driver_destroy_secure_medadata(
 
 	for (i = 0; i < ARRAY_SIZE(pCommand->secData.ispMeta.ispBufs); i++)
 		CMDQ_PTR_FREE_NULL(pCommand->secData.ispMeta.ispBufs[i].va);
-#endif
+
 	return 0;
 }
 
@@ -479,12 +506,6 @@ static long cmdq_driver_create_secure_medadata(
 		}
 	}
 
-#if 0
-	cmdq_core_dump_secure_metadata(&(pCommand->secData));
-#endif
-#else
-	pCommand->secData.addrMetadatas = 0;
-	pCommand->secData.addrMetadataCount = 0;
 #endif
 	return 0;
 }
@@ -536,18 +557,13 @@ static long cmdq_driver_process_command_request(
 	}
 
 	/* create kernel-space value buffer */
-	if (pCommand->regRequest.count) {
-		pCommand->regValue.regValues = (cmdqU32Ptr_t) (unsigned long)
-			kzalloc(pCommand->regRequest.count * sizeof(u32),
-			GFP_KERNEL);
-		if (CMDQ_U32_PTR(pCommand->regValue.regValues) == NULL) {
-			kfree(CMDQ_U32_PTR(pCommand->regRequest.regAddresses));
-			return -ENOMEM;
-		}
-	} else {
-		pCommand->regValue.regValues = 0;
-	}
+	pCommand->regValue.regValues = (cmdqU32Ptr_t) (unsigned long)
+	    kzalloc(pCommand->regRequest.count * sizeof(u32), GFP_KERNEL);
 	pCommand->regValue.count = pCommand->regRequest.count;
+	if (CMDQ_U32_PTR(pCommand->regValue.regValues) == NULL) {
+		kfree(CMDQ_U32_PTR(pCommand->regRequest.regAddresses));
+		return -ENOMEM;
+	}
 
 	/* scenario id fixup */
 	cmdq_mdp_fix_command_scenario_for_user_space(pCommand);
@@ -602,58 +618,46 @@ static long cmdq_driver_process_command_request(
 	return 0;
 }
 
-static s32 cmdq_driver_copy_handle_prop_from_user(
-	struct cmdqCommandStruct *command)
+static s32 cmdq_driver_copy_handle_prop_from_user(void *from, u32 size,
+	void **to)
 {
-	void *task_prop = NULL, *pprop_addr = NULL;
+	void *task_prop = NULL;
 
 	/* considering backward compatible,
 	 * we won't return error when argument not available
 	 */
-	if (!command)
-		return 0;
-
-	pprop_addr = (void *)CMDQ_U32_PTR(command->prop_addr);
-
-	if (pprop_addr && command->prop_size) {
-		task_prop = kzalloc(command->prop_size, GFP_KERNEL);
+	if (from && size && to) {
+		task_prop = kzalloc(size, GFP_KERNEL);
 		if (!task_prop) {
 			CMDQ_ERR("allocate task_prop failed\n");
 			return -ENOMEM;
 		}
 
-		if (copy_from_user(task_prop, pprop_addr,
-			command->prop_size)) {
+		if (copy_from_user(task_prop, from, size)) {
 			CMDQ_ERR(
 				"cannot copy task property from user, size=%d\n",
-				command->prop_size);
+				size);
 			kfree(task_prop);
 			return -EFAULT;
 		}
 
-		command->prop_addr = (cmdqU32Ptr_t)(unsigned long)task_prop;
-	} else {
-		command->prop_addr = 0;
-		command->prop_size = 0;
+		*to = task_prop;
 	}
 
 	return 0;
 }
 
-static void cmdq_release_handle_property(struct cmdqCommandStruct *command)
+static void cmdq_release_handle_property(void **prop_addr, u32 *prop_size)
 {
-	if (!command)
+	if (!prop_addr || !prop_size)
 		return;
 
-	if (!(void *)CMDQ_U32_PTR(command->prop_addr) || !command->prop_size)
-		return;
-
-	kfree((void *)CMDQ_U32_PTR(command->prop_addr));
-	command->prop_addr = 0;
-	command->prop_size = 0;
+	kfree(*prop_addr);
+	*prop_addr = NULL;
+	*prop_size = 0;
 }
 
-static s32 cmdq_driver_ioctl_exec_command(struct file *pf, unsigned long param)
+s32 cmdq_driver_ioctl_exec_command(struct file *pf, unsigned long param)
 {
 	struct cmdqCommandStruct command;
 	struct task_private desc_private = {0};
@@ -674,7 +678,9 @@ static s32 cmdq_driver_ioctl_exec_command(struct file *pf, unsigned long param)
 		return -EINVAL;
 	}
 
-	status = cmdq_driver_copy_handle_prop_from_user(&command);
+	status = cmdq_driver_copy_handle_prop_from_user(
+		(void *)CMDQ_U32_PTR(command.prop_addr), command.prop_size,
+		(void *)CMDQ_U32_PTR(&command.prop_addr));
 	if (status < 0) {
 		CMDQ_ERR("copy prop_addr failed, err=%d\n", status);
 		return status;
@@ -686,7 +692,8 @@ static s32 cmdq_driver_ioctl_exec_command(struct file *pf, unsigned long param)
 
 	status = cmdq_driver_process_command_request(&command);
 
-	cmdq_release_handle_property(&command);
+	cmdq_release_handle_property(
+		(void *)CMDQ_U32_PTR(&command.prop_addr), &command.prop_size);
 
 	if (status < 0)
 		return -EFAULT;
@@ -694,7 +701,7 @@ static s32 cmdq_driver_ioctl_exec_command(struct file *pf, unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_query_usage(struct file *pf, unsigned long param)
+s32 cmdq_driver_ioctl_query_usage(struct file *pf, unsigned long param)
 {
 	int count[CMDQ_MAX_ENGINE_COUNT] = {0};
 
@@ -710,7 +717,7 @@ static s32 cmdq_driver_ioctl_query_usage(struct file *pf, unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
+s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	unsigned long param)
 {
 	struct cmdqJobStruct job;
@@ -718,17 +725,10 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	struct cmdqRecStruct *handle = NULL;
 	u32 userRegCount;
 	s32 status;
-	struct cmdq_job_mapping_struct *mapping_job = NULL;
 
 	if (copy_from_user(&job, (void *)param, sizeof(job))) {
 		CMDQ_ERR("copy job from user fail\n");
 		return -EFAULT;
-	}
-
-	mapping_job = kzalloc(sizeof(*mapping_job), GFP_KERNEL);
-	if (!mapping_job) {
-		CMDQ_ERR("allocate mapping_job failed\n");
-		return -ENOMEM;
 	}
 
 	if (job.command.regRequest.count > CMDQ_MAX_DUMP_REG_COUNT ||
@@ -739,7 +739,6 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 			"invalid input reg count:%u block size:%u prop size:%u\n",
 			job.command.regRequest.count,
 			job.command.blockSize, job.command.prop_size);
-		kfree(mapping_job);
 		return -EINVAL;
 	}
 
@@ -754,7 +753,6 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	status = cmdq_driver_create_reg_address_buffer(&job.command);
 	if (status != 0) {
 		CMDQ_ERR("create reg buffer fail:%d\n", status);
-		kfree(mapping_job);
 		return status;
 	}
 
@@ -768,62 +766,36 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	/* allocate secure medatata */
 	status = cmdq_driver_create_secure_medadata(&job.command);
 	if (status != 0) {
-		u32 reg_count = job.command.regRequest.count;
-
-		if (reg_count && reg_count < CMDQ_MAX_DUMP_REG_COUNT &&
-			job.command.regRequest.regAddresses) {
-			kfree(CMDQ_U32_PTR(
-				job.command.regRequest.regAddresses));
-			job.command.regRequest.regAddresses = 0;
-		}
 		CMDQ_ERR("create secure meta fail:%d\n", status);
-		kfree(mapping_job);
 		return status;
 	}
 
-	status = cmdq_driver_copy_handle_prop_from_user(&job.command);
-	if (status < 0) {
-		u32 reg_count = job.command.regRequest.count;
+	status = cmdq_driver_copy_handle_prop_from_user(
+			(void *)CMDQ_U32_PTR(job.command.prop_addr),
+			job.command.prop_size,
+			(void *)CMDQ_U32_PTR(&job.command.prop_addr));
 
-		CMDQ_ERR("copy prop_addr failed, err=%d\n", status);
-		if (reg_count && reg_count < CMDQ_MAX_DUMP_REG_COUNT &&
-			job.command.regRequest.regAddresses) {
-			kfree(CMDQ_U32_PTR(
-				job.command.regRequest.regAddresses));
-			job.command.regRequest.regAddresses = 0;
-		}
-		cmdq_driver_destroy_secure_medadata(&job.command);
-		kfree(mapping_job);
+	if (status < 0) {
+		CMDQ_ERR("copy prop_addr failed, err=status\n");
 		return status;
 	}
 
 	status = cmdq_mdp_flush_async(&job.command, true, &handle);
 
-	cmdq_release_handle_property(&job.command);
-	/* privateData can reset since it has passed to handle */
-	job.command.privateData = 0;
+	cmdq_release_handle_property(
+		(void *)CMDQ_U32_PTR(&job.command.prop_addr),
+		&job.command.prop_size);
 
 	if (status < 0) {
-		u32 reg_count = job.command.regRequest.count;
-
 		CMDQ_ERR(
 			"CMDQ_IOCTL_ASYNC_JOB_EXEC flush task fail status:%d\n",
 			status);
-		if (reg_count && reg_count < CMDQ_MAX_DUMP_REG_COUNT &&
-			job.command.regRequest.regAddresses) {
-			kfree(CMDQ_U32_PTR(
-				job.command.regRequest.regAddresses));
-			job.command.regRequest.regAddresses = 0;
-		}
-		cmdq_driver_destroy_secure_medadata(&job.command);
-
 		if (handle) {
 			if (handle->thread != CMDQ_INVALID_THREAD)
 				cmdq_mdp_unlock_thread(handle);
 			cmdq_task_destroy(handle);
 		}
 
-		kfree(mapping_job);
 		return status;
 	}
 
@@ -838,20 +810,7 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	/* free secure path metadata */
 	cmdq_driver_destroy_secure_medadata(&job.command);
 
-	INIT_LIST_HEAD(&mapping_job->list_entry);
-	if (job_mapping_idx == 0)
-		job_mapping_idx = 1;
-	mapping_job->id = job_mapping_idx;
-	job.hJob = job_mapping_idx;
-	job_mapping_idx++;
-	mapping_job->job = handle;
-	mutex_lock(&cmdq_job_mapping_list_mutex);
-	list_add_tail(&mapping_job->list_entry, &job_mapping_list);
-	mutex_unlock(&cmdq_job_mapping_list_mutex);
-	CMDQ_MSG(
-		"%s mapping_job->job:%p mapping_job->id:%llx job.hJob:%llx\n",
-		__func__, mapping_job->job, mapping_job->id, job.hJob);
-
+	job.hJob = (unsigned long)handle;
 	if (copy_to_user((void *)param, (void *)&job, sizeof(job))) {
 		CMDQ_ERR("CMDQ_IOCTL_ASYNC_JOB_EXEC copy_to_user failed\n");
 		return -EFAULT;
@@ -860,15 +819,14 @@ static s32 cmdq_driver_ioctl_async_job_exec(struct file *pf,
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_async_job_wait_and_close(unsigned long param)
+s32 cmdq_driver_ioctl_async_job_wait_and_close(unsigned long param)
 {
 	struct cmdqJobResultStruct jobResult;
-	struct cmdqRecStruct *handle = NULL;
+	struct cmdqRecStruct *handle;
 	u32 *userRegValue = NULL;
 	/* backup value after task release */
 	s32 status;
 	u64 exec_cost = sched_clock();
-	struct cmdq_job_mapping_struct *mapping_job = NULL, *tmp = NULL;
 
 	if (copy_from_user(&jobResult, (void *)param, sizeof(jobResult))) {
 		CMDQ_ERR("copy_from_user jobResult fail\n");
@@ -876,22 +834,9 @@ static s32 cmdq_driver_ioctl_async_job_wait_and_close(unsigned long param)
 	}
 
 	/* verify job handle */
-	mutex_lock(&cmdq_job_mapping_list_mutex);
-	list_for_each_entry_safe(mapping_job, tmp, &job_mapping_list,
-		list_entry) {
-		if (mapping_job->id == jobResult.hJob) {
-			handle = mapping_job->job;
-			CMDQ_MSG("find handle:%p with id:%llx\n",
-				handle, jobResult.hJob);
-			list_del(&mapping_job->list_entry);
-			kfree(mapping_job);
-			break;
-		}
-	}
-	mutex_unlock(&cmdq_job_mapping_list_mutex);
-
+	handle = cmdq_mdp_get_valid_handle((unsigned long)jobResult.hJob);
 	if (!handle) {
-		CMDQ_ERR("cannot find job:0x%llx\n", jobResult.hJob);
+		CMDQ_ERR("job does not exists:0x%016llx\n", jobResult.hJob);
 		return -EFAULT;
 	}
 
@@ -900,7 +845,7 @@ static s32 cmdq_driver_ioctl_async_job_wait_and_close(unsigned long param)
 		return -EINVAL;
 	}
 
-	CMDQ_MSG("async job wait with handle:0x%p\n", handle);
+	CMDQ_VERBOSE("async job wait with handle:0x%p\n", handle);
 
 	/* utility service, fill the engine flag. this is required by MDP. */
 	jobResult.engineFlag = handle->engineFlag;
@@ -992,7 +937,7 @@ static s32 cmdq_driver_ioctl_async_job_wait_and_close(unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_alloc_write_address(unsigned long param)
+s32 cmdq_driver_ioctl_alloc_write_address(void *fp, unsigned long param)
 {
 	struct cmdqWriteAddressStruct addrReq;
 	dma_addr_t paStart = 0;
@@ -1021,7 +966,7 @@ static s32 cmdq_driver_ioctl_alloc_write_address(unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_free_write_address(unsigned long param)
+s32 cmdq_driver_ioctl_free_write_address(unsigned long param)
 {
 	struct cmdqWriteAddressStruct freeReq;
 
@@ -1035,7 +980,7 @@ static s32 cmdq_driver_ioctl_free_write_address(unsigned long param)
 	return cmdqCoreFreeWriteAddress(freeReq.startPA, CMDQ_CLT_MDP);
 }
 
-static s32 cmdq_driver_ioctl_read_address_value(unsigned long param)
+s32 cmdq_driver_ioctl_read_address_value(unsigned long param)
 {
 	struct cmdqReadAddressStruct readReq;
 
@@ -1052,7 +997,7 @@ static s32 cmdq_driver_ioctl_read_address_value(unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_query_cap_bits(unsigned long param)
+s32 cmdq_driver_ioctl_query_cap_bits(unsigned long param)
 {
 	int capBits = 0;
 
@@ -1067,7 +1012,7 @@ static s32 cmdq_driver_ioctl_query_cap_bits(unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_query_dts(unsigned long param)
+s32 cmdq_driver_ioctl_query_dts(unsigned long param)
 {
 	struct cmdqDTSDataStruct *dts;
 
@@ -1081,7 +1026,7 @@ static s32 cmdq_driver_ioctl_query_dts(unsigned long param)
 	return 0;
 }
 
-static s32 cmdq_driver_ioctl_notify_engine(unsigned long param)
+s32 cmdq_driver_ioctl_notify_engine(unsigned long param)
 {
 	u64 engineFlag;
 
@@ -1102,30 +1047,8 @@ static long cmdq_ioctl(struct file *pf, unsigned int code,
 	CMDQ_VERBOSE("%s code:0x%08x f:0x%p\n", __func__, code, pf);
 
 	switch (code) {
-	case CMDQ_IOCTL_EXEC_COMMAND:
-		status = cmdq_driver_ioctl_exec_command(pf, param);
-		break;
 	case CMDQ_IOCTL_QUERY_USAGE:
 		status = cmdq_driver_ioctl_query_usage(pf, param);
-		break;
-	case CMDQ_IOCTL_ASYNC_JOB_EXEC:
-		CMDQ_SYSTRACE_BEGIN("%s_async_job_exec\n", __func__);
-		status = cmdq_driver_ioctl_async_job_exec(pf, param);
-		CMDQ_SYSTRACE_END();
-		break;
-	case CMDQ_IOCTL_ASYNC_JOB_WAIT_AND_CLOSE:
-		CMDQ_SYSTRACE_BEGIN("%s_async_job_wait_and_close\n", __func__);
-		status = cmdq_driver_ioctl_async_job_wait_and_close(param);
-		CMDQ_SYSTRACE_END();
-		break;
-	case CMDQ_IOCTL_ALLOC_WRITE_ADDRESS:
-		status = cmdq_driver_ioctl_alloc_write_address(param);
-		break;
-	case CMDQ_IOCTL_FREE_WRITE_ADDRESS:
-		status = cmdq_driver_ioctl_free_write_address(param);
-		break;
-	case CMDQ_IOCTL_READ_ADDRESS_VALUE:
-		status = cmdq_driver_ioctl_read_address_value(param);
 		break;
 	case CMDQ_IOCTL_QUERY_CAP_BITS:
 		status = cmdq_driver_ioctl_query_cap_bits(param);
@@ -1135,6 +1058,26 @@ static long cmdq_ioctl(struct file *pf, unsigned int code,
 		break;
 	case CMDQ_IOCTL_NOTIFY_ENGINE:
 		status = cmdq_driver_ioctl_notify_engine(param);
+		break;
+	case CMDQ_IOCTL_ASYNC_EXEC:
+		CMDQ_MSG("ioctl CMDQ_IOCTL_ASYNC_EXEC\n");
+		status = mdp_ioctl_async_exec(pf, param);
+		break;
+	case CMDQ_IOCTL_ASYNC_WAIT:
+		CMDQ_MSG("ioctl CMDQ_IOCTL_ASYNC_WAIT\n");
+		status = mdp_ioctl_async_wait(param);
+		break;
+	case CMDQ_IOCTL_ALLOC_READBACK_SLOTS:
+		CMDQ_MSG("ioctl CMDQ_IOCTL_ALLOC_READBACK_SLOTS\n");
+		status = mdp_ioctl_alloc_readback_slots(pf, param);
+		break;
+	case CMDQ_IOCTL_FREE_READBACK_SLOTS:
+		CMDQ_MSG("ioctl CMDQ_IOCTL_FREE_READBACK_SLOTS\n");
+		status = mdp_ioctl_free_readback_slots(pf, param);
+		break;
+	case CMDQ_IOCTL_READ_READBACK_SLOTS:
+		CMDQ_MSG("ioctl CMDQ_IOCTL_READ_READBACK_SLOTS\n");
+		status = mdp_ioctl_read_readback_slots(param);
 		break;
 	default:
 		CMDQ_ERR("unrecognized ioctl 0x%08x\n", code);
@@ -1162,6 +1105,11 @@ static long cmdq_ioctl_compat(struct file *pFile, unsigned int code,
 	case CMDQ_IOCTL_QUERY_CAP_BITS:
 	case CMDQ_IOCTL_QUERY_DTS:
 	case CMDQ_IOCTL_NOTIFY_ENGINE:
+	case CMDQ_IOCTL_ASYNC_EXEC:
+	case CMDQ_IOCTL_ASYNC_WAIT:
+	case CMDQ_IOCTL_ALLOC_READBACK_SLOTS:
+	case CMDQ_IOCTL_FREE_READBACK_SLOTS:
+	case CMDQ_IOCTL_READ_READBACK_SLOTS:
 		/* All ioctl structures should be the same size in
 		 * 32-bit and 64-bit linux.
 		 */
@@ -1259,9 +1207,6 @@ static int cmdq_probe(struct platform_device *pDevice)
 
 	/* init cmdq context */
 	cmdq_mdp_init();
-#if 0
-	cmdqCoreInitialize();
-#endif
 
 	status = alloc_chrdev_region(&gCmdqDevNo, 0, 1,
 		CMDQ_DRIVER_DEVICE_NAME);
@@ -1285,41 +1230,8 @@ static int cmdq_probe(struct platform_device *pDevice)
 	gCMDQClass = class_create(THIS_MODULE, CMDQ_DRIVER_DEVICE_NAME);
 	object = device_create(gCMDQClass, NULL, gCmdqDevNo, NULL,
 		CMDQ_DRIVER_DEVICE_NAME);
-	if (IS_ERR(object)) {
-		status = PTR_ERR(object);
-		CMDQ_ERR("%s device_create fail! ret=%d\n", __func__, status);
-		return status;
-	}
 
 	/* mtk-cmdq-mailbox will register the irq */
-#if 0
-	status = request_irq(cmdq_dev_get_irq_id(), cmdq_irq_handler,
-		IRQF_TRIGGER_LOW | IRQF_SHARED,
-		CMDQ_DRIVER_DEVICE_NAME, gCmdqCDev);
-	if (status != 0) {
-		CMDQ_ERR("Register cmdq driver irq handler(%d) failed(%d)\n",
-			gCmdqDevNo, status);
-		return -EFAULT;
-	}
-
-	/* although secusre CMDQ driver is responsible for handle secure IRQ,
-	 * MUST registet secure IRQ to GIC in normal world to ensure it
-	 * will be initialize correctly
-	 * (that's because t-base does not support GIC init IRQ
-	 * in secure world...)
-	 */
-#ifdef CMDQ_SECURE_PATH_SUPPORT
-	status = request_irq(cmdq_dev_get_irq_secure_id(), cmdq_irq_handler,
-		IRQF_TRIGGER_LOW, CMDQ_DRIVER_DEVICE_NAME, gCmdqCDev);
-	CMDQ_MSG("register sec IRQ:%d\n", cmdq_dev_get_irq_secure_id());
-	if (status != 0) {
-		CMDQ_ERR(
-			"Register cmdq driver secure irq handler(%d) failed(%d)\n",
-			gCmdqDevNo, status);
-		return -EFAULT;
-	}
-#endif
-#endif
 
 	/* proc debug access point */
 	cmdq_create_debug_entries();
@@ -1340,8 +1252,8 @@ static int cmdq_probe(struct platform_device *pDevice)
 	if (status != 0)
 		CMDQ_ERR("%s attr inst count create fail\n", __func__);
 #endif
-	INIT_LIST_HEAD(&job_mapping_list);
 
+	mdp_limit_dev_create(pDevice);
 	CMDQ_LOG("CMDQ driver probe end\n");
 
 	return 0;
@@ -1401,6 +1313,18 @@ static struct platform_driver gCmdqDriver = {
 	}
 };
 
+static int __init mdp_late_init(void)
+{
+	int status;
+
+	CMDQ_LOG("%s begin\n", __func__);
+	status = mdp_limit_late_init();
+	CMDQ_LOG("%s end\n", __func__);
+
+	return 0;
+}
+late_initcall(mdp_late_init);
+
 static int __init cmdq_init(void)
 {
 	int status;
@@ -1420,10 +1344,6 @@ static int __init cmdq_init(void)
 	cmdq_core_register_task_cycle_cb(CMDQ_GROUP_MDP,
 			cmdq_mdp_get_func()->beginTask,
 			cmdq_mdp_get_func()->endTask);
-
-	cmdq_core_register_task_cycle_cb(CMDQ_GROUP_ISP,
-			cmdq_mdp_get_func()->beginISPTask,
-			cmdq_mdp_get_func()->endISPTask);
 
 	status = platform_driver_register(&gCmdqDriver);
 	if (status != 0) {
@@ -1482,6 +1402,7 @@ static void __exit cmdq_exit(void)
 
 	/* De-Initialize cmdq dev related data */
 	cmdq_dev_deinit();
+	mdp_limit_dev_destroy();
 
 	CMDQ_LOG("CMDQ driver exit end\n");
 }

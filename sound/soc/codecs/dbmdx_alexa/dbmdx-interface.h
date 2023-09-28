@@ -70,17 +70,25 @@
 #endif
 #endif
 
-#if defined(CONFIG_SND_SOC_DBMDX_I2S_CATCHUP_SUPPORTED)
-#if !defined(DBMDX_I2S_CATCHUP_SUPPORTED)
-#define DBMDX_I2S_CATCHUP_SUPPORTED		1
+#if defined(CONFIG_SND_SOC_DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
+#if !defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
+#define DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE	1
 #endif
 #endif
 
-#if defined(CONFIG_SND_SOC_DBMDX_VT_WHILE_VC_SUPPORTED)
-#if !defined(VT_WHILE_VC_SUPPORTED)
-#define VT_WHILE_VC_SUPPORTED		1
+
+#if defined(CONFIG_SND_SOC_DBMDX_VT_LOCAL_WHILE_VC_SUPPORTED)
+#if !defined(VT_LOCAL_WHILE_VC_SUPPORTED)
+#define VT_LOCAL_WHILE_VC_SUPPORTED		1
 #endif
 #endif
+
+#if defined(CONFIG_SND_SOC_DBMDX_VT_CLOUD_WHILE_VC_SUPPORTED)
+#if !defined(VT_CLOUD_WHILE_VC_SUPPORTED)
+#define VT_CLOUD_WHILE_VC_SUPPORTED		1
+#endif
+#endif
+
 
 #if defined(CONFIG_SND_SOC_DBMDX_VC_RX_PROCESS_SUPPORTED)
 #if !defined(VC_RX_PROCESS_SUPPORTED)
@@ -94,14 +102,19 @@
 #endif
 #endif
 
-#if defined(CONFIG_SND_SOC_DBMDX_VA_VE_TDM_RX_MASTER)
-/* #if !defined(VA_VE_TDM_RX_MASTER_SUPPORTED)
-#define VA_VE_TDM_RX_MASTER		1
-*/
+#if defined(CONFIG_SND_SOC_DBMDX_VA_VE_I2S_MASTER)
 #if !defined(VA_VE_I2S_MASTER_SUPPORTED)
 #define VA_VE_I2S_MASTER		1
 #endif
 #endif
+
+
+#if defined(CONFIG_SND_SOC_DBMDX_VA_I2S_MASTER)
+#if !defined(VA_I2S_MASTER)
+#define VA_I2S_MASTER		1
+#endif
+#endif
+
 
 #if defined(CONFIG_SND_SOC_DBMDX_OKG_WWE_SUPPORT)
 #if !defined(DMBDX_OKG_AMODEL_SUPPORT)
@@ -109,11 +122,6 @@
 #endif
 #endif
 
-#if defined(CONFIG_SND_SOC_DBMDX_OKG_2_CH_AEC_ONLY)
-#if !defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-#define OKG_2_CH_AEC_ONLY_AUDIO_BUF	1
-#endif
-#endif
 
 #if defined(CONFIG_SND_SOC_DBMDX_SENSORY_WWE_SUPPORT)
 #if !defined(DMBDX_SENSORY_AMODEL_SUPPORT)
@@ -140,11 +148,24 @@
 #endif
 #endif
 
+#if defined(CONFIG_SND_SOC_DBMDX_MANGO_BARGEIN_USES_2_MICS)
+#if !defined(DBMDX_MANGO_BARGEIN_USES_2_MICS)
+#define DBMDX_MANGO_BARGEIN_USES_2_MICS		1
+#endif
+#endif
+
+#if defined(CONFIG_SND_SOC_DBMDX_MANGO_SRATE_16KHZ)
+#if !defined(DBMDX_MANGO_SRATE_16000)
+#define DBMDX_MANGO_SRATE_16000	1
+#endif
+#endif
+
 #if defined(CONFIG_SND_SOC_DBMDX_MELON_SRATE_48KHZ)
 #if !defined(DBMDX_MELON_SRATE_48000)
 #define DBMDX_MELON_SRATE_48000	1
 #endif
 #endif
+
 
 #if defined(CONFIG_SND_SOC_DBMDX_USE_EVBS_CONFIG)
 #if !defined(USE_EVBS_CONFIG)
@@ -155,12 +176,6 @@
 #if defined(CONFIG_SND_SOC_DBMDX_PSAD_SUPPORTED)
 #if !defined(DBMDX_PSAD_SUPPORTED)
 #define DBMDX_PSAD_SUPPORTED		1
-#endif
-#endif
-
-#if defined(CONFIG_SND_SOC_DBMDX_USE_VCPF_OUTPUT)
-#if !defined(USE_VCPF_OUTPUT)
-#define USE_VCPF_OUTPUT		1
 #endif
 #endif
 
@@ -178,6 +193,12 @@
 #endif
 #if defined(DBMDX_MIC_TYPE_IS_ANALOG)
 #undef DBMDX_MIC_TYPE_IS_ANALOG
+#endif
+#endif
+
+#if defined(CONFIG_SND_SOC_DBMDX_SAR_ADC_SELECT_MIC2)
+#if !defined(DBMDX_SAR_ADC_SELECT_SEC)
+#define DBMDX_SAR_ADC_SELECT_SEC		1
 #endif
 #endif
 
@@ -312,6 +333,7 @@
 #define DBMDX_MSLEEP_SET_MODE			40
 #define DBMDX_MSLEEP_ENABLE_VTE_DETECTION	30
 #define DBMDX_MSLEEP_DISABLE_VTE		100
+#define DBMDX_MSLEEP_SAR_MIC_SEC_CONFIG		100
 
 #define DBMDX_USLEEP_DBG_MODE_CMD_RX		5000
 #define DBMDX_USLEEP_DBG_MODE_CMD_TX		5000
@@ -323,7 +345,7 @@
 #define DBMDX_USLEEP_AUDIO_PROCESSING_CONFIG	5000
 #define DBMDX_USLEEP_GAIN_NORM_SET		15000
 #define DBMDX_USLEEP_BEFORE_INIT_CONFIG		20000
-#define DBMDX_USLEEP_CONFIG_HOST_CLOCK		10000
+#define DBMDX_USLEEP_CONFIG_HOST_CLOCK		15000
 #define DBMDX_USLEEP_MIC_CONFIG			1000
 
 #define DBMDX_MSLEEP_UART_PROBE			50
@@ -422,10 +444,10 @@
 #define DBMDX_OKG_MODEL_SELECTED		0x0002
 
 #define DBMDX_LOAD_MODEL_NO_DETECTION		0x0001
+#define DBMDX_ADD_MODEL_PREFIX			0x0001
 #define DBMDX_DO_NOT_RELOAD_MODEL		0x0002
 #define DBMDX_LOAD_MODEL_FROM_MEMORY		0x0004
 #define DBMDX_DO_NOT_SEND_TO_FW			0x0008
-
 
 #define DBMDX_NO_EXT_DETECTION_MODE_PARAMS	0x0000
 
@@ -442,6 +464,7 @@
 #define DBMDX_FRAME_LENGTH			512
 #define DBMDX_SYSTEM_FRAME_OFFSET		3
 #define DBMDX_INTERRUPT_DELAY_TIME		30
+#define MAX_AMODEL_PREFIX_INDEX			127
 
 
 
@@ -507,7 +530,7 @@
 
 
 #ifndef DBMDX_MIC_DISABLE_VAL
-#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+#if !defined(DBMDX_MIC_TYPE_IS_DIGITAL) && !defined(DBMDX_SAR_ADC_SELECT_SEC)
 #define	DBMDX_MIC_DISABLE_VAL		DBMDX_REGV_CLOSING_MICS_SAR_LOW_AMP
 #else
 #define DBMDX_MIC_DISABLE_VAL		DBMDX_REGV_CLOSING_MICS_NO_DM_CLOCK
@@ -617,6 +640,7 @@ struct va_ve_flags {
 	int	sleep_not_allowed;
 	unsigned int	usecase_mode;
 	unsigned int	mode;
+	unsigned int	ignore_vt_data;
 };
 
 enum dbmdx_va_ve_project_sub_types {
@@ -666,6 +690,7 @@ extern const char *dbmdx_vte_names[DBMDX_VT_ENGINE_TYPE_MAX];
 struct clock_config {
 	u32 wanted_pll;
 	u32 wanted_tl3_clk;
+	u32 wanted_tl3_clk_debug;
 	u32 wanted_ahb_clk;
 	u32 wanted_apb_clk;
 	bool use_pll_post_div;
@@ -677,7 +702,8 @@ enum clock_type {
 };
 
 enum dbmdx_clock_op {
-	DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK = 0,
+	DBMDX_CLOCK_OP_DO_NOT_CONFIG = 0,
+	DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
 	DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
 	DBMDX_CLOCK_OP_CONFIG_MASTER_CLOCK,
 };
@@ -844,6 +870,7 @@ struct dbmdx_private {
 	bool				asleep_va_ve;
 	bool				device_ready_va_ve;
 	u32				va_ve_mic_mode;
+	u32				va_ve_gain_mode;
 	bool				start_usecase_disabled;
 	bool				external_usecase_loaded;
 	char				usecase_info[MAX_USECASE_NAME_LEN+1];
@@ -918,8 +945,11 @@ struct dbmdx_private {
 
 	unsigned int			num_dais;
 	struct snd_soc_dai_driver	*dais;
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	int				remote_component_in_use;
+#else
 	int				remote_codec_in_use;
-
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 	u8				read_audio_buf[MAX_REQ_SIZE + 8];
 	struct snd_pcm_substream	*active_substream;
 
@@ -1061,8 +1091,13 @@ void snd_dbmdx_pcm_exit(void);
 #endif
 int dbmdx_snd_init(struct dbmdx_private *p);
 void dbmdx_snd_deinit(struct dbmdx_private *p);
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_dev_probe(struct snd_soc_component *component);
+void dbmdx_dev_remove(struct snd_soc_component *component);
+#else
 int dbmdx_dev_remove(struct snd_soc_codec *codec);
 int dbmdx_dev_probe(struct snd_soc_codec *codec);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 int dbmdx_set_usecase_mode(struct dbmdx_private *p, int mode);
 int dbmdx_set_power_mode(
 		struct dbmdx_private *p, enum dbmdx_power_modes mode);

@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #include <linux/kernel.h>
@@ -22,19 +15,19 @@
 #include <linux/memblock.h>
 #include <linux/sched.h>
 #include <linux/delay.h>
+#include <linux/timer.h>
 #include <asm/cacheflush.h>
 /* #include <mach/mtk_clkmgr.h> */
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_fdt.h>
 #include <asm/setup.h>
-#include <mt-plat/mtk_io.h>
-#include <mt-plat/dma.h>
 #include <mt-plat/sync_write.h>
 #ifdef DVFS_READY
 #include <mtk_spm_vcore_dvfs.h>
 #endif
 
+#include <dramc_io.h>
 #include "mtk_dramc.h"
 #include "dramc.h"
 #ifdef EMI_READY
@@ -43,7 +36,16 @@
 
 #include <mt-plat/aee.h>
 #include <mt-plat/mtk_chip.h>
-#include <mt-plat/mtk_devinfo.h>
+
+struct mem_desc {
+	u64 start;
+	u64 size;
+};
+
+struct dram_info {
+	u32 rank_num;
+	struct mem_desc rank_info[4];
+};
 
 static int enable_lp3_1333;
 static unsigned int lp3_highest_freq;
@@ -164,10 +166,6 @@ static unsigned int read_dram_mode_reg(
 		*mr_value = Reg_Readl(DRAMC_NAO_MRR_STATUS) & 0xFFFF;
 		time_cnt--;
 	} while ((*mr_value == 0) && (time_cnt > 0));
-#if 0
-	if (time_cnt == 0)
-		dramc_info("read mode reg time out 2\n");
-#endif
 
 	/* set MRR fire bit MRREN to 0 for next MRR */
 	temp = Reg_Readl(DRAMC_AO_SPCMD);
@@ -319,28 +317,6 @@ void __iomem *dramc_ao_chx_base, void __iomem *dramc_nao_chx_base)
 
 	res = TX_DONE;
 
-#if 0 /* print message for debugging */
-	/* byte 0 */
-	dqs_cnt = (mr18_cur & 0xFF) | ((mr19_cur & 0xFF) << 8);
-	/* sagy: our frequency is double data rate */
-	if (dqs_cnt != 0)
-		dqs_osc[0] = mr23_value*16000000/(dqs_cnt * frequency);
-	else
-		dqs_osc[0] = 0;
-	/* byte 1 */
-	dqs_cnt = (mr18_cur >> 8) | (mr19_cur & 0xFF00);
-	/* sagy: our frequency is double data rate */
-	if (dqs_cnt != 0)
-		dqs_osc[1] = mr23_value*16000000/(dqs_cnt * frequency);
-	else
-		dqs_osc[1] = 0;
-
-	dramc_info("Rank %d, (LSB)MR18= 0x%x, (MSB)MR19= 0x%x,",
-		rank, mr18_cur, mr19_cur);
-	dramc_info(" tDQSOscB0 = %d ps tDQSOscB1 = %d ps\n",
-		dqs_osc[0], dqs_osc[1]);
-#endif
-
 ret_auto_dram_dqs_osc:
 	Reg_Sync_Writel(DRAMC_AO_MRS, backup_mrs);
 	Reg_Sync_Writel(DRAMC_AO_CKECTRL, backup_ckectrl);
@@ -487,14 +463,6 @@ static unsigned int dramc_tx_tracking(int channel)
 					dqm_new[shu_index][rank][byte] =
 						(dqm_orig[shu_index][rank][byte]
 						 - pi_adj) & 0x3F;
-#if 0 /* print message for debugging */
-dramc_info("CH%d RK%d B%d, shu=%d base=%X cur=%X ",
-channel, rank, byte, shu_index, mr1819_base[rank][byte], mr1819_cur[byte]);
-dramc_info("delta=%d INC=%d PI=0x%x Adj=%d newPI=0x%x\n",
-mr1819_delta, dqsosc_inc[rank], pi_orig[shu_index][rank][byte],
-(pi_adjust * tx_freq_ratio[shu_index] / tx_freq_ratio[shu_level]),
-pi_new[shu_index][rank][byte]);
-#endif
 				}
 			} else {
 				mr1819_delta = mr1819_base[rank][byte] -
@@ -515,14 +483,6 @@ pi_new[shu_index][rank][byte]);
 					dqm_new[shu_index][rank][byte] =
 						(dqm_orig[shu_index][rank][byte]
 						 + pi_adj) & 0x3F;
-#if 0 /* print message for debugging */
-dramc_info("CH%d RK%d B%d, shu=%d base=%X cur=%X "
-channel, rank, byte, shu_index, mr1819_base[rank][byte], mr1819_cur[byte]);
-dramc_info("delta=%d DEC=%d PI=0x%x Adj=%d newPI=0x%x\n",
-mr1819_delta, dqsosc_dec[rank], pi_orig[shu_index][rank][byte],
-(pi_adjust * tx_freq_ratio[shu_index] / tx_freq_ratio[shu_level]),
-pi_new[shu_index][rank][byte]);
-#endif
 				}
 			}
 		}
@@ -1322,7 +1282,7 @@ int dram_can_support_fh(void)
 }
 EXPORT_SYMBOL(dram_can_support_fh);
 
-static ssize_t complex_mem_test_show(struct device_driver *driver, char *buf)
+static ssize_t emi_clk_mem_test_show(struct device_driver *driver, char *buf)
 {
 	int ret;
 
@@ -1333,7 +1293,7 @@ static ssize_t complex_mem_test_show(struct device_driver *driver, char *buf)
 		return snprintf(buf, PAGE_SIZE, "MEM TEST failed %d\n", ret);
 }
 
-static ssize_t complex_mem_test_store(struct device_driver *driver,
+static ssize_t emi_clk_mem_test_store(struct device_driver *driver,
 const char *buf, size_t count)
 {
 	/*snprintf(buf, "do nothing\n");*/
@@ -1352,18 +1312,14 @@ const char *buf, size_t count)
 	return count;
 }
 
-DRIVER_ATTR(emi_clk_mem_test, 0664,
-complex_mem_test_show, complex_mem_test_store);
+DRIVER_ATTR_RW(emi_clk_mem_test);
+DRIVER_ATTR_RW(read_dram_data_rate);
 
-DRIVER_ATTR(read_dram_data_rate, 0664,
-read_dram_data_rate_show, read_dram_data_rate_store);
-
-/*DRIVER_ATTR(dram_dfs, 0664, dram_dfs_show, dram_dfs_store);*/
 static struct timer_list zqcs_timer;
 static unsigned char low_freq_counter;
 DEFINE_SPINLOCK(sw_zq_tx_lock);
 
-void zqcs_timer_callback(unsigned long data)
+static void zqcs_timer_callback(struct timer_list *t)
 {
 #ifdef SW_ZQCS
 	unsigned int Response, TimeCnt, CHCounter, RankCounter;
@@ -1628,6 +1584,7 @@ static int dram_probe(struct platform_device *pdev)
 	struct resource *res;
 	void __iomem *base_temp[8];
 	struct device_node *node = NULL;
+	struct device_node *dramc_node = pdev->dev.of_node;
 
 	pr_debug("[DRAMC] module probe.\n");
 
@@ -1769,9 +1726,8 @@ static int dram_probe(struct platform_device *pdev)
 	if (((DRAM_TYPE == TYPE_LPDDR4) || (DRAM_TYPE == TYPE_LPDDR4X)) &&
 			(dram_sw_tx || dram_sw_zq)) {
 		low_freq_counter = 10;
-		init_timer_deferrable(&zqcs_timer);
-		zqcs_timer.function = zqcs_timer_callback;
-		zqcs_timer.data = 0;
+		timer_setup(&zqcs_timer, zqcs_timer_callback,
+			TIMER_DEFERRABLE);
 		if (mod_timer(&zqcs_timer, jiffies + msecs_to_jiffies(280)))
 			dramc_info("Error in ZQCS mod_timer\n");
 	}
@@ -1790,7 +1746,13 @@ static int dram_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	enable_lp3_1333 = get_devinfo_with_index(133) & 0x1;
+	ret = of_property_read_s32(dramc_node, "enable_lp3_1333",
+		&enable_lp3_1333);
+	if (ret) {
+		pr_info("fail to read enable_lp3_1333\n");
+		enable_lp3_1333 = 0;
+	}
+	dramc_info("lp3_1333 %s\n", (enable_lp3_1333) ? "enable" : "disable");
 
 	if (dram_can_support_fh())
 		dramc_info("dram can support DFS\n");

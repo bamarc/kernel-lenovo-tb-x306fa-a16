@@ -1,17 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (c) 2014 MediaTek Inc.
- * Author: Maoguang.Meng <maoguang.meng@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
-
 
 #ifndef __MTK_GIC_EXTEND_H
 #define __MTK_GIC_EXTEND_H
@@ -21,16 +11,14 @@
 #define MT_POLARITY_LOW		0
 #define MT_POLARITY_HIGH	1
 
+#define INTID_INVALID		1024
+
 #ifndef FIQ_SMP_CALL_SGI
 #define FIQ_SMP_CALL_SGI	13
 #endif
 
-#define GICD_V3_IIDR_PROD_ID	(24)
-#define GICD_V3_IIDR_GIC500	(0x0)
-#define GICD_V3_IIDR_GIC600	(0x2)
 
 #include <linux/irq.h>
-
 typedef void (*fiq_isr_handler) (void *arg, void *regs, void *svc_sp);
 
 enum {
@@ -70,13 +58,11 @@ extern unsigned int mt_irq_get_pending(unsigned int irq);
 extern unsigned int mt_irq_get_pending_hw(unsigned int hwirq);
 extern u32 mt_irq_get_pol(u32 irq);
 extern u32 mt_irq_get_pol_hw(u32 hwirq);
-extern int mt_irq_dump_cpu(int irq);
 extern void mt_irq_dump_status(int irq);
 void mt_gic_set_priority(unsigned int irq);
 void mt_set_irq_priority(unsigned int irq, unsigned int priority);
 unsigned int mt_get_irq_priority(unsigned int irq);
-int add_cpu_to_prefer_schedule_domain(unsigned long cpu);
-int remove_cpu_from_prefer_schedule_domain(unsigned long cpu);
+
 #ifdef CONFIG_FAST_CIRQ_CLONE_FLUSH
 extern void __iomem *get_dist_base(void);
 extern u32 mt_irq_get_en_hw(unsigned int hwirq);
@@ -84,16 +70,17 @@ extern u32 mt_irq_get_en_hw(unsigned int hwirq);
 
 #if defined(CONFIG_FIQ_GLUE)
 int request_fiq(int irq, fiq_isr_handler handler,
-	unsigned long irq_flags, void *arg);
+		unsigned long irq_flags, void *arg);
 void irq_raise_softirq(const struct cpumask *mask, unsigned int irq);
 #endif
 /* set the priority mask to 0x10 for masking all irqs to this cpu */
 void gic_set_primask(void);
 /* restore the priority mask value */
 void gic_clear_primask(void);
+int add_cpu_to_prefer_schedule_domain(unsigned long cpu);
+int remove_cpu_from_prefer_schedule_domain(unsigned long cpu);
 
-
-#ifdef CONFIG_MTK_SYSIRQ
+#ifdef CONFIG_ARCH_MEDIATEK
 static inline struct irq_data *get_gic_irq_data(struct irq_data *d)
 {
 	return d->parent_data;
@@ -103,7 +90,7 @@ static inline struct irq_data *get_gic_irq_data(struct irq_data *d)
 
 static inline unsigned int gic_irq(struct irq_data *d)
 {
-#ifdef CONFIG_MTK_SYSIRQ
+#ifdef CONFIG_ARCH_MEDIATEK
 	d = get_gic_irq_data(d);
 #endif
 	return d->hwirq;
@@ -116,9 +103,12 @@ static inline unsigned int virq_to_hwirq(unsigned int virq)
 
 	desc = irq_to_desc(virq);
 
-	WARN_ON(!desc);
-
-	hwirq = gic_irq(&desc->irq_data);
+	if (desc) {
+		hwirq = gic_irq(&desc->irq_data);
+	} else {
+		WARN_ON(!desc);
+		hwirq = INTID_INVALID;
+	}
 
 	return hwirq;
 }

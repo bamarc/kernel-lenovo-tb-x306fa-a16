@@ -1,17 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __FBT_USEDEXT_H__
@@ -23,6 +12,8 @@ extern unsigned int mt_ppm_userlimit_freq_limit_by_others(
 		unsigned int cluster);
 extern unsigned long get_cpu_orig_capacity(unsigned int cpu);
 extern int upower_get_turn_point(void);
+extern void set_capacity_margin(unsigned int margin);
+extern unsigned int get_capacity_margin(void);
 
 extern int fpsgo_fbt2minitop_start(int count, struct fpsgo_loading *fl);
 extern int fpsgo_fbt2minitop_query(int count, struct fpsgo_loading *fl);

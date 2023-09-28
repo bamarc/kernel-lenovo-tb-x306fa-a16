@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef TMEM_ERROR_H
@@ -60,6 +52,7 @@ enum TMEM_ERROR_STATUS {
 	TMEM_MTEE_NOTIFY_MEM_ADD_CFG_TO_TEE_FAILED = -1007,
 	TMEM_MTEE_NOTIFY_MEM_REMOVE_CFG_TO_TEE_FAILED = -1008,
 	TMEM_MTEE_INVOKE_COMMAND_FAILED = -1009,
+	TMEM_MTEE_PHYSICAL_ADDR_OUT_OF_SUPPORT_RANGE = -1010,
 
 	TMEM_TEE_CREATE_SESSION_DATA_FAILED = -2000,
 	TMEM_TEE_CREATE_SESSION_FAILED = -2001,

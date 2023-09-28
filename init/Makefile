@@ -1,36 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0
 #
 # Makefile for the linux kernel.
 #
-#subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/mtprof
-subdir-ccflags-y += -Werror
+
 ccflags-y := -fno-function-sections -fno-data-sections
 
-ifdef CONFIG_MTPROF
-ccflags-y += -Idrivers/misc/mediatek/mtprof/
-endif
-
-ifdef CONFIG_MTK_RAM_CONSOLE
-ccflags-y += -Idrivers/misc/mediatek/include/
+ifdef CONFIG_KASAN_SW_TAGS
+KASAN_SANITIZE_main.o := n
 endif
 
 obj-y                          := main.o version.o mounts.o
+ifneq ($(CONFIG_BLK_DEV_INITRD),y)
 obj-y                          += noinitramfs.o
+else
 obj-$(CONFIG_BLK_DEV_INITRD)   += initramfs.o
+endif
 obj-$(CONFIG_GENERIC_CALIBRATE_DELAY) += calibrate.o
 
-ifneq ($(CONFIG_ARCH_INIT_TASK),y)
 obj-y                          += init_task.o
-endif
 
 mounts-y			:= do_mounts.o
 mounts-$(CONFIG_BLK_DEV_RAM)	+= do_mounts_rd.o
 mounts-$(CONFIG_BLK_DEV_INITRD)	+= do_mounts_initrd.o
 mounts-$(CONFIG_BLK_DEV_MD)	+= do_mounts_md.o
-mounts-$(CONFIG_BLK_DEV_DM)	+= do_mounts_dm.o
-
-ifeq (yes, $(strip $(MTK_BUILD_ROOT)))
-mounts-y			+= do_mounts_post.o
-endif
 
 # dependencies on generated files need to be listed explicitly
 $(obj)/version.o: include/generated/compile.h
@@ -45,5 +37,6 @@ $(obj)/version.o: include/generated/compile.h
 silent_chk_compile.h = :
 include/generated/compile.h: FORCE
 	@$($(quiet)chk_compile.h)
-	$(Q)$(CONFIG_SHELL) $(srctree)/scripts/mkcompile_h $@ \
-	"$(UTS_MACHINE)" "$(CONFIG_SMP)" "$(CONFIG_PREEMPT)" "$(CC) $(KBUILD_CFLAGS)"
+	$(Q)$(CONFIG_SHELL) $(srctree)/scripts/mkcompile_h $@	\
+	"$(UTS_MACHINE)" "$(CONFIG_SMP)" "$(CONFIG_PREEMPT)"	\
+	"$(CC) $(KBUILD_CFLAGS)" "$(LD)"

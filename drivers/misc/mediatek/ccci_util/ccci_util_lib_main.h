@@ -1,16 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 
 struct md_check_header_v3 {
 	/* magic number is "CHECK_HEADER"*/
@@ -213,69 +205,7 @@ struct md_check_header_struct {
 	unsigned int  mem_size;
 	/* md image size, exclude head size*/
 	unsigned int  md_img_size;
-#if 0 /* no use now, we still use struct */
-	union {
-		struct {
-			/* for reserved */
-			unsigned int  reserved_info;
-			/* the size of this structure */
-			unsigned int  size;
-		} v12;
-		struct {
-			/* RPC secure memory address */
-			unsigned int  rpc_sec_mem_addr;
 
-			unsigned int  dsp_img_offset;
-			unsigned int  dsp_img_size;
-			unsigned char reserved2[88];
-			/* the size of this structure */
-			unsigned int  size;
-		} v3;
-		struct {
-			/* RPC secure memory address */
-			unsigned int rpc_sec_mem_addr;
-
-			unsigned int dsp_img_offset;
-			unsigned int dsp_img_size;
-
-			/* total region number */
-			unsigned int region_num;
-			/* max support 8 regions */
-			struct _md_regin_info region_info[8];
-			/* max support 4 domain settings,
-			 * each region has 4 control bits
-			 */
-			unsigned int domain_attr[4];
-
-			unsigned char reserved2[4];
-			/* the size of this structure */
-			unsigned int size;
-		} v4;
-		struct {
-			/* RPC secure memory address */
-			unsigned int  rpc_sec_mem_addr;
-
-			unsigned int  dsp_img_offset;
-			unsigned int  dsp_img_size;
-
-			/* total region number */
-			unsigned int  region_num;
-			/* max support 8 regions */
-			struct _md_regin_info region_info[8];
-			/* max support 4 domain settings,
-			 * each region has 4 control bits
-			 */
-			unsigned int  domain_attr[4];
-
-			unsigned int  arm7_img_offset;
-			unsigned int  arm7_img_size;
-
-			unsigned char reserved_1[56];
-			/* the size of this structure */
-			unsigned int  size;
-		} v5;
-	} diff;
-#endif
 } __packed;
 
 struct _free_padding_block {
@@ -369,7 +299,6 @@ struct md_check_header_v6 {
 #define MD_LWG_FLAG (MD_LTE_FLAG|MD_FDD_FLAG|MD_2G_FLAG)
 #define MD_LTG_FLAG (MD_LTE_FLAG|MD_TDD_FLAG|MD_2G_FLAG)
 
-extern char *ccci_get_ap_platform(void);
 extern int ccci_common_sysfs_init(void);
 extern void ccci_log_init(void);
 extern int __init ccci_util_fo_init(void);

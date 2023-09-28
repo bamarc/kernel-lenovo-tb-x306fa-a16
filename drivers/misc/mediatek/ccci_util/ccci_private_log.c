@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #include <linux/slab.h>
@@ -18,16 +10,15 @@
 #include <linux/poll.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h> /* local_clock() */
 #include <linux/skbuff.h>
 #include <linux/timer.h>
 #include <linux/types.h>
 #include <linux/ktime.h>
 #include <linux/delay.h>
 #include <linux/vmalloc.h>
-#include <mt-plat/mtk_ccci_common.h>
-#include <mt-plat/mtk_rtc.h>
-
+#include "mt-plat/mtk_ccci_common.h"
+#include <linux/rtc.h>
 #include "ccci_util_log.h"
 
 /******************************************************************************/
@@ -82,6 +73,12 @@ int ccci_log_write(const char *fmt, ...)
 						this_cpu,
 						current->pid,
 						current->comm);
+	if (write_len < 0) {
+		pr_notice("%s-%d:snprintf fail,write_len = %d\n",
+			__func__, __LINE__, write_len);
+		write_len = 0;
+	} else if (write_len >= CCCI_LOG_MAX_WRITE)
+		write_len = CCCI_LOG_MAX_WRITE - 1;
 
 	va_start(args, fmt);
 	write_len +=
@@ -146,6 +143,12 @@ int ccci_log_write_raw(unsigned int set_flags, const char *fmt, ...)
 					(unsigned long)ts_nsec,
 					rem_nsec / 1000, state,
 					this_cpu);
+		if (write_len < 0) {
+			pr_notice("%s-%d:snprintf fail,write_len = %d\n",
+				__func__, __LINE__, write_len);
+			write_len = 0;
+		} else if (write_len >= CCCI_LOG_MAX_WRITE)
+			write_len = CCCI_LOG_MAX_WRITE - 1;
 	} else
 		write_len = 0;
 
@@ -278,15 +281,17 @@ static const struct file_operations ccci_log_fops = {
 /******************************************************************************/
 #define CCCI_INIT_SETTING_BUF	(4096*2)
 #define CCCI_BOOT_UP_BUF		(4096*16)
-#ifndef CCCI_LOG_DISABLE
-#define CCCI_NORMAL_BUF			(4096*2)
-#define CCCI_REPEAT_BUF			(4096*32)
-#define CCCI_HISTORY_BUF		(4096*128)
-#else
+
+#ifdef CCCI_LOG_DISABLE
 #define CCCI_NORMAL_BUF			(0)
 #define CCCI_REPEAT_BUF			(0)
 #define CCCI_HISTORY_BUF		(0)
+#else
+#define CCCI_NORMAL_BUF			(4096*2)
+#define CCCI_REPEAT_BUF			(4096*32)
+#define CCCI_HISTORY_BUF		(4096*128)
 #endif
+
 #define CCCI_REG_DUMP_BUF		(4096*64 * 2)
 
 #define MD3_CCCI_INIT_SETTING_BUF   (4096*2)
@@ -411,7 +416,7 @@ int ccci_dump_write(int md_id, int buf_type,
 	if (unlikely(buf_type >= CCCI_DUMP_MAX))
 		return -2;
 	buf_id = buff_bind_md_id[md_id];
-	if (buf_id == -1)
+	if (buf_id < 0 || buf_id >= 2 || buf_type < 0)
 		return -3;
 	if (unlikely(node_array[buf_id][buf_type].index != buf_type))
 		return -4;
@@ -452,6 +457,12 @@ int ccci_dump_write(int md_id, int buf_type,
 						this_cpu,
 						current->pid,
 						current->comm);
+		if (write_len < 0) {
+			pr_notice("%s-%d:snprintf fail,write_len = %d\n",
+				__func__, __LINE__, write_len);
+			write_len = 0;
+		} else if (write_len >= CCCI_LOG_MAX_WRITE)
+			write_len = CCCI_LOG_MAX_WRITE - 1;
 	}
 
 	va_start(args, fmt);
@@ -513,6 +524,7 @@ int ccci_dump_write(int md_id, int buf_type,
 
 	return write_len;
 }
+EXPORT_SYMBOL(ccci_dump_write);
 
 static void format_separate_str(char str[], int type)
 {
@@ -800,7 +812,7 @@ static void ccci_dump_buffer_init(void)
 	struct buffer_node *node_ptr;
 	struct ccci_dump_buffer *ptr;
 
-	ccci_dump_proc = proc_create("ccci_dump", 0444, NULL, &ccci_dump_fops);
+	ccci_dump_proc = proc_create("ccci_dump", 0440, NULL, &ccci_dump_fops);
 	if (ccci_dump_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for dump\n");
 		return;
@@ -929,6 +941,7 @@ void ccci_util_mem_dump(int md_id, int buf_type, void *start_addr, int len)
 				*(curr_p + 2), *(curr_p + 3));
 	}
 }
+EXPORT_SYMBOL(ccci_util_mem_dump);
 
 void ccci_util_cmpt_mem_dump(int md_id, int buf_type,
 	void *start_addr, int len)
@@ -1067,6 +1080,12 @@ int ccci_event_log(const char *fmt, ...)
 			this_cpu,
 			current->pid,
 			current->comm);
+	if (write_len < 0) {
+		pr_notice("%s-%d:snprintf fail,write_len = %d\n",
+			__func__, __LINE__, write_len);
+		write_len = 0;
+	} else if (write_len >= CCCI_LOG_MAX_WRITE)
+		write_len = CCCI_LOG_MAX_WRITE - 1;
 
 	va_start(args, fmt);
 	write_len += vsnprintf(temp_log
@@ -1101,6 +1120,7 @@ int ccci_event_log(const char *fmt, ...)
 
 	return write_len;
 }
+EXPORT_SYMBOL(ccci_event_log);
 
 int ccci_event_log_cpy(char buf[], int size)
 {
@@ -1145,7 +1165,7 @@ void ccci_log_init(void)
 {
 	struct proc_dir_entry *ccci_log_proc;
 
-	ccci_log_proc = proc_create("ccci_log", 0444, NULL, &ccci_log_fops);
+	ccci_log_proc = proc_create("ccci_log", 0440, NULL, &ccci_log_fops);
 	if (ccci_log_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for log\n");
 		return;

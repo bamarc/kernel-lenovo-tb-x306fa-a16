@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define PR_FMT_HEADER_MUST_BE_INCLUDED_BEFORE_ALL_HDRS
@@ -55,7 +47,7 @@ static bool is_session_ready(struct trusted_peer_session *sess_data)
 static int peer_mgr_chunk_alloc_locked(
 	u32 alignment, u32 size, u32 *refcount, u32 *sec_handle, u8 *owner,
 	u32 id, u32 clean, struct trusted_driver_operations *drv_ops,
-	struct trusted_peer_session *sess_data, void *peer_priv)
+	struct trusted_peer_session *sess_data, void *dev_desc)
 {
 	int ret;
 
@@ -69,8 +61,8 @@ static int peer_mgr_chunk_alloc_locked(
 
 	ret = drv_ops->memory_alloc(alignment, size, refcount, sec_handle,
 				    owner, id, clean, sess_data->peer_data,
-				    peer_priv);
-	if (ret != 0) {
+				    dev_desc);
+	if (ret) {
 		pr_err("peer alloc size: 0x%x failed:%d\n", size, ret);
 		MGR_SESSION_UNLOCK();
 		if (ret == -ENOMEM)
@@ -88,7 +80,7 @@ static int peer_mgr_chunk_alloc_locked(
 static int peer_mgr_chunk_free_locked(u32 sec_handle, uint8_t *owner, u32 id,
 				      struct trusted_driver_operations *drv_ops,
 				      struct trusted_peer_session *sess_data,
-				      void *peer_priv)
+				      void *dev_desc)
 {
 	int ret;
 
@@ -101,8 +93,8 @@ static int peer_mgr_chunk_free_locked(u32 sec_handle, uint8_t *owner, u32 id,
 	MGR_SESSION_LOCK();
 
 	ret = drv_ops->memory_free(sec_handle, owner, id, sess_data->peer_data,
-				   peer_priv);
-	if (ret != 0) {
+				   dev_desc);
+	if (ret) {
 		pr_err("peer free chunk memory failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();
 		return TMEM_MGR_FREE_MEM_FAILED;
@@ -120,7 +112,7 @@ static int peer_mgr_chunk_free_locked(u32 sec_handle, uint8_t *owner, u32 id,
 static int peer_mgr_mem_add_locked(u64 pa, u32 size,
 				   struct trusted_driver_operations *drv_ops,
 				   struct trusted_peer_session *sess_data,
-				   void *peer_priv)
+				   void *dev_desc)
 {
 	int ret;
 
@@ -132,7 +124,7 @@ static int peer_mgr_mem_add_locked(u64 pa, u32 size,
 
 	MGR_SESSION_LOCK();
 
-	ret = drv_ops->memory_grant(pa, size, sess_data->peer_data, peer_priv);
+	ret = drv_ops->memory_grant(pa, size, sess_data->peer_data, dev_desc);
 	if (ret != 0) {
 		pr_err("peer append reg mem failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();
@@ -149,7 +141,7 @@ static int peer_mgr_mem_add_locked(u64 pa, u32 size,
 
 static int peer_mgr_mem_remove_locked(struct trusted_driver_operations *drv_ops,
 				      struct trusted_peer_session *sess_data,
-				      void *peer_priv)
+				      void *dev_desc)
 {
 	int ret;
 
@@ -161,7 +153,7 @@ static int peer_mgr_mem_remove_locked(struct trusted_driver_operations *drv_ops,
 
 	MGR_SESSION_LOCK();
 
-	ret = drv_ops->memory_reclaim(sess_data->peer_data, peer_priv);
+	ret = drv_ops->memory_reclaim(sess_data->peer_data, dev_desc);
 	if (ret != 0) {
 		pr_err("peer release reg mem failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();
@@ -178,7 +170,7 @@ static int peer_mgr_mem_remove_locked(struct trusted_driver_operations *drv_ops,
 static int
 peer_mgr_session_open_locked(struct trusted_driver_operations *drv_ops,
 			     struct trusted_peer_session *sess_data,
-			     void *peer_priv)
+			     void *dev_desc)
 {
 	int ret;
 
@@ -189,7 +181,7 @@ peer_mgr_session_open_locked(struct trusted_driver_operations *drv_ops,
 
 	MGR_SESSION_LOCK();
 
-	ret = drv_ops->session_open(&sess_data->peer_data, peer_priv);
+	ret = drv_ops->session_open(&sess_data->peer_data, dev_desc);
 	if (ret != 0) {
 		pr_err("peer open session failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();
@@ -206,7 +198,7 @@ peer_mgr_session_open_locked(struct trusted_driver_operations *drv_ops,
 
 static int peer_mgr_session_close_locked(
 	bool keep_alive, struct trusted_driver_operations *drv_ops,
-	struct trusted_peer_session *sess_data, void *peer_priv)
+	struct trusted_peer_session *sess_data, void *dev_desc)
 {
 	int ret;
 
@@ -222,7 +214,7 @@ static int peer_mgr_session_close_locked(
 
 	MGR_SESSION_LOCK();
 
-	ret = drv_ops->session_close(sess_data->peer_data, peer_priv);
+	ret = drv_ops->session_close(sess_data->peer_data, dev_desc);
 	if (ret != 0) {
 		pr_err("peer close session failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();
@@ -239,7 +231,7 @@ static int peer_mgr_session_close_locked(
 static int peer_mgr_session_invoke_cmd_locked(
 	struct trusted_driver_cmd_params *invoke_params,
 	struct trusted_driver_operations *drv_ops,
-	struct trusted_peer_session *sess_data, void *peer_priv)
+	struct trusted_peer_session *sess_data, void *dev_desc)
 {
 	int ret;
 
@@ -252,7 +244,7 @@ static int peer_mgr_session_invoke_cmd_locked(
 	MGR_SESSION_LOCK();
 
 	ret = drv_ops->invoke_cmd(invoke_params, sess_data->peer_data,
-				  peer_priv);
+				  dev_desc);
 	if (ret != 0) {
 		pr_err("peer invoke command failed:%d\n", ret);
 		MGR_SESSION_UNLOCK();

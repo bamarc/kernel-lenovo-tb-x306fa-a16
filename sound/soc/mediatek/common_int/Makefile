@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 #
 # Copyright (C) 2015 MediaTek Inc.
 #
@@ -17,7 +18,7 @@ subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/include
 subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 obj-y += mtk-auddrv-devtree-parser.o
-obj-y += mtk-auddrv-underflow-mach.o
+# obj-y += mtk-auddrv-underflow-mach.o
 
 obj-$(CONFIG_MTK_HDMI_TDM) += mtk-soc-pcm-hdmi.o
 

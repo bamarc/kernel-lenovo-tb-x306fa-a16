@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #ifndef __CMDQ_DEF_H__
@@ -46,7 +38,7 @@
 #define CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT (8)
 #define CMDQ_MIN_SECURE_THREAD_ID	(CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT)
 
-#if IS_ENABLED(CONFIG_MACH_MT6779)
+#if IS_ENABLED(CONFIG_MACH_MT6779) || IS_ENABLED(CONFIG_MACH_MT6785)
 /* primary disp / secondary disp / mdp / isp fd */
 #define CMDQ_MAX_SECURE_THREAD_COUNT	(4)
 #else
@@ -80,7 +72,7 @@
 #define CMDQ_MAX_INST_CYCLE             (27)
 #define CMDQ_MAX_ERROR_SIZE             (8 * 1024)
 
-#define CMDQ_MAX_TASK_IN_SECURE_THREAD	(10)
+#define CMDQ_MAX_TASK_IN_SECURE_THREAD_MAX (10)
 
 /* max value of CMDQ_THR_EXEC_CMD_CNT (value starts from 0) */
 #ifdef CMDQ_USE_LARGE_MAX_COOKIE
@@ -145,7 +137,6 @@ typedef u64 CMDQ_VARIABLE;
 #define CMDQ_DELAY_THD_SIZE		(64 * 64) /* delay inst in bytes */
 
 /* #define CMDQ_DUMP_GIC (0) */
-/* #define CMDQ_PROFILE_MMP (0) */
 
 #define CMDQ_DUMP_FIRSTERROR
 /* #define CMDQ_INSTRUCTION_COUNT */
@@ -248,6 +239,10 @@ enum CMDQ_SCENARIO_ENUM {
 	CMDQ_SCENARIO_ISP_RSC = 43,
 	CMDQ_SCENARIO_ISP_FDVT = 44,
 	CMDQ_SCENARIO_ISP_DPE = 45,
+	CMDQ_SCENARIO_ISP_FDVT_OFF = 46,
+
+	/* Trigger loop scenario does not enable HWs */
+	CMDQ_SCENARIO_TRIGGER_LOOP_SUB = 47,
 
 	CMDQ_MAX_SCENARIO_COUNT	/* ALWAYS keep at the end */
 };
@@ -418,6 +413,24 @@ struct cmdqSecIspMeta {
 	uint64_t DmgiHandle;
 };
 
+/* client extension bits for cmdq secure driver
+ * must sync with iwc header sec_extension_iwc
+ */
+enum sec_extension {
+	SEC_MDP_AAL = 0,
+	SEC_TDSHP
+};
+
+#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+/* tablet use */
+enum CMDQ_DISP_MODE {
+	CMDQ_DISP_NON_SUPPORTED_MODE = 0,
+	CMDQ_DISP_SINGLE_MODE = 1,
+	CMDQ_DISP_VIDEO_MODE = 2,
+	CMDQ_MDP_USER_MODE = 3,
+};
+#endif
+
 struct cmdqSecDataStruct {
 	bool is_secure;		/* [IN]true for secure command */
 
@@ -444,6 +457,12 @@ struct cmdqSecDataStruct {
 
 	/* client extension feature */
 	uint64_t extension;
+
+	bool mtee;
+#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+	/* tablet use */
+	uint32_t secMode;
+#endif
 };
 
 struct cmdq_v3_replace_struct {

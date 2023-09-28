@@ -146,7 +146,15 @@ struct dbmdx_platform_data {
 #endif
 
 };
-
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+int dbmdx_get_samples(struct snd_soc_component *component,
+	char *buffer, unsigned int samples);
+int dbmdx_component_lock(struct snd_soc_component *component);
+int dbmdx_start_pcm_streaming(struct snd_soc_component *component,
+	struct snd_pcm_substream *substream);
+int dbmdx_stop_pcm_streaming(struct snd_soc_component *component);
+int dbmdx_component_unlock(struct snd_soc_component *component);
+#else
 int dbmdx_get_samples(struct snd_soc_codec *codec,
 	char *buffer, unsigned int samples);
 int dbmdx_codec_lock(struct snd_soc_codec *codec);
@@ -154,5 +162,5 @@ int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
 	struct snd_pcm_substream *substream);
 int dbmdx_stop_pcm_streaming(struct snd_soc_codec *codec);
 int dbmdx_codec_unlock(struct snd_soc_codec *codec);
-
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #endif

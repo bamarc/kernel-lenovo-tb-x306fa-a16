@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 #ifndef PERF_IOCTL_H
 #define PERF_IOCTL_H
@@ -60,6 +52,7 @@ struct _EARA_NN_PACKAGE {
 
 	__s32 dev_usage;
 	__u32 bw_usage;
+	__s32 thrm_throttled;
 
 	union {
 		__s32 *device;
@@ -88,13 +81,6 @@ enum  {
 	USAGE_DEVTYPE_MAX  = 5,
 };
 
-struct _PERFMGR_PACKAGE {
-	__u32 tid;
-	union {
-		__u32 prefer_type;
-	};
-};
-
 #define FPSGO_QUEUE                  _IOW('g', 1,  struct _FPSGO_PACKAGE)
 #define FPSGO_DEQUEUE                _IOW('g', 3,  struct _FPSGO_PACKAGE)
 #define FPSGO_VSYNC                  _IOW('g', 5,  struct _FPSGO_PACKAGE)
@@ -105,11 +91,7 @@ struct _PERFMGR_PACKAGE {
 #define EARA_NN_BEGIN               _IOW('g', 1, struct _EARA_NN_PACKAGE)
 #define EARA_NN_END                 _IOW('g', 2, struct _EARA_NN_PACKAGE)
 #define EARA_GETUSAGE               _IOW('g', 3, struct _EARA_NN_PACKAGE)
-
-#define PERFMGR_CPU_PREFER          _IOW('g', 1, struct _PERFMGR_PACKAGE)
-
-/* extern API */
-extern int sched_set_cpuprefer(pid_t pid, unsigned int prefer_type);
+#define EARA_GETSTATE               _IOW('g', 4, struct _EARA_NN_PACKAGE)
 
 #endif
 

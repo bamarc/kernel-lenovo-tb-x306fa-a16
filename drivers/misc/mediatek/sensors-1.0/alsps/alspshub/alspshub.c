@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 
 #define pr_fmt(fmt) "[ALS/PS] " fmt
 
@@ -46,7 +37,7 @@ struct alspshub_ipi_data {
 	bool ps_factory_enable;
 	bool als_android_enable;
 	bool ps_android_enable;
-	struct wakeup_source ps_wake_lock;
+	struct wakeup_source *ps_wake_lock;
 };
 
 static struct alspshub_ipi_data *obj_ipi_data;
@@ -117,7 +108,7 @@ long alspshub_read_als(u16 *als)
 	return 0;
 }
 
-static ssize_t alspshub_show_trace(struct device_driver *ddri, char *buf)
+static ssize_t trace_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t res = 0;
 	struct alspshub_ipi_data *obj = obj_ipi_data;
@@ -131,7 +122,7 @@ static ssize_t alspshub_show_trace(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t alspshub_store_trace(struct device_driver *ddri,
+static ssize_t trace_store(struct device_driver *ddri,
 				const char *buf, size_t count)
 {
 	int trace = 0;
@@ -159,7 +150,7 @@ static ssize_t alspshub_store_trace(struct device_driver *ddri,
 	return count;
 }
 
-static ssize_t alspshub_show_als(struct device_driver *ddri, char *buf)
+static ssize_t als_show(struct device_driver *ddri, char *buf)
 {
 	int res = 0;
 	struct alspshub_ipi_data *obj = obj_ipi_data;
@@ -175,7 +166,7 @@ static ssize_t alspshub_show_als(struct device_driver *ddri, char *buf)
 		return snprintf(buf, PAGE_SIZE, "0x%04X\n", obj->als);
 }
 
-static ssize_t alspshub_show_ps(struct device_driver *ddri, char *buf)
+static ssize_t ps_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t res = 0;
 	struct alspshub_ipi_data *obj = obj_ipi_data;
@@ -191,7 +182,7 @@ static ssize_t alspshub_show_ps(struct device_driver *ddri, char *buf)
 		return snprintf(buf, PAGE_SIZE, "0x%04X\n", obj->ps);
 }
 
-static ssize_t alspshub_show_reg(struct device_driver *ddri, char *buf)
+static ssize_t reg_show(struct device_driver *ddri, char *buf)
 {
 	int res = 0;
 
@@ -205,7 +196,7 @@ static ssize_t alspshub_show_reg(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t alspshub_show_alslv(struct device_driver *ddri, char *buf)
+static ssize_t alslv_show(struct device_driver *ddri, char *buf)
 {
 	int res = 0;
 
@@ -219,7 +210,7 @@ static ssize_t alspshub_show_alslv(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t alspshub_show_alsval(struct device_driver *ddri, char *buf)
+static ssize_t alsval_show(struct device_driver *ddri, char *buf)
 {
 	int res = 0;
 
@@ -233,13 +224,12 @@ static ssize_t alspshub_show_alsval(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static DRIVER_ATTR(als, 0644, alspshub_show_als, NULL);
-static DRIVER_ATTR(ps, 0644, alspshub_show_ps, NULL);
-static DRIVER_ATTR(alslv, 0644, alspshub_show_alslv, NULL);
-static DRIVER_ATTR(alsval, 0644, alspshub_show_alsval, NULL);
-static DRIVER_ATTR(trace, 0644, alspshub_show_trace,
-					alspshub_store_trace);
-static DRIVER_ATTR(reg, 0644, alspshub_show_reg, NULL);
+static DRIVER_ATTR_RO(als);
+static DRIVER_ATTR_RO(ps);
+static DRIVER_ATTR_RO(alslv);
+static DRIVER_ATTR_RO(alsval);
+static DRIVER_ATTR_RW(trace);
+static DRIVER_ATTR_RO(reg);
 static struct driver_attribute *alspshub_attr_list[] = {
 	&driver_attr_als,
 	&driver_attr_ps,
@@ -304,8 +294,8 @@ static void alspshub_init_done_work(struct work_struct *work)
 			ID_PROXIMITY, CUST_ACTION_SET_CALI);
 #else
 	spin_lock(&calibration_lock);
-	cfg_data[0] = atomic_read(&obj->ps_thd_val_low);
-	cfg_data[1] = atomic_read(&obj->ps_thd_val_high);
+	cfg_data[0] = atomic_read(&obj->ps_thd_val_high);
+	cfg_data[1] = atomic_read(&obj->ps_thd_val_low);
 	spin_unlock(&calibration_lock);
 	err = sensor_cfg_to_hub(ID_PROXIMITY,
 		(uint8_t *)cfg_data, sizeof(cfg_data));
@@ -333,9 +323,10 @@ static int ps_recv_data(struct data_unit_t *event, void *reserved)
 		err = ps_flush_report();
 	else if (event->flush_action == DATA_ACTION &&
 			READ_ONCE(obj->ps_android_enable) == true) {
-		__pm_wakeup_event(&obj->ps_wake_lock, msecs_to_jiffies(100));
-		err = ps_data_report(event->proximity_t.oneshot,
-			SENSOR_STATUS_ACCURACY_HIGH);
+		__pm_wakeup_event(obj->ps_wake_lock, msecs_to_jiffies(100));
+		err = ps_data_report_t(event->proximity_t.oneshot,
+			SENSOR_STATUS_ACCURACY_HIGH,
+			(int64_t)event->time_stamp);
 	} else if (event->flush_action == CALI_ACTION) {
 		spin_lock(&calibration_lock);
 		atomic_set(&obj->ps_thd_val_high, event->data[0]);
@@ -357,8 +348,9 @@ static int als_recv_data(struct data_unit_t *event, void *reserved)
 		err = als_flush_report();
 	else if ((event->flush_action == DATA_ACTION) &&
 			READ_ONCE(obj->als_android_enable) == true)
-		err = als_data_report(event->light,
-			SENSOR_STATUS_ACCURACY_MEDIUM);
+		err = als_data_report_t(event->light,
+				SENSOR_STATUS_ACCURACY_MEDIUM,
+				(int64_t)event->time_stamp);
 	else if (event->flush_action == CALI_ACTION) {
 		spin_lock(&calibration_lock);
 		atomic_set(&obj->als_cali, event->data[0]);
@@ -375,7 +367,8 @@ static int rgbw_recv_data(struct data_unit_t *event, void *reserved)
 	if (event->flush_action == FLUSH_ACTION)
 		err = rgbw_flush_report();
 	else if (event->flush_action == DATA_ACTION)
-		err = rgbw_data_report(event->data);
+		err = rgbw_data_report_t(event->data,
+			(int64_t)event->time_stamp);
 	return err;
 }
 
@@ -547,6 +540,12 @@ static int pshub_factory_set_threshold(int32_t threshold[2])
 #ifndef MTK_OLD_FACTORY_CALIBRATION
 	int32_t cfg_data[2] = {0};
 #endif
+	if (threshold[0] < threshold[1] || threshold[0] <= 0 ||
+		threshold[1] <= 0) {
+		pr_err("PS set threshold fail! invalid value:[%d, %d]\n",
+			threshold[0], threshold[1]);
+		return -1;
+	}
 
 	spin_lock(&calibration_lock);
 	atomic_set(&obj->ps_thd_val_high, (threshold[0] + obj->ps_cali));
@@ -629,7 +628,7 @@ static int als_enable_nodata(int en)
 
 	res = sensor_enable_to_hub(ID_LIGHT, en);
 	if (res < 0) {
-		pr_err("als_enable_nodata is failed!!\n");
+		pr_err("%s is failed!!\n", __func__);
 		return -1;
 	}
 
@@ -651,10 +650,10 @@ static int als_set_delay(u64 ns)
 	delayms = (unsigned int)ns / 1000 / 1000;
 	err = sensor_set_delay_to_hub(ID_LIGHT, delayms);
 	if (err) {
-		pr_err("als_set_delay fail!\n");
+		pr_err("%s fail!\n", __func__);
 		return err;
 	}
-	pr_debug("als_set_delay (%d)\n", delayms);
+	pr_debug("%s (%d)\n", __func__, delayms);
 	return 0;
 #elif defined CONFIG_NANOHUB
 	return 0;
@@ -694,7 +693,7 @@ static int rgbw_enable(int en)
 
 	res = sensor_enable_to_hub(ID_RGBW, en);
 	if (res < 0) {
-		pr_err("rgbw_enable is failed!!\n");
+		pr_err("%s is failed!!\n", __func__);
 		return -1;
 	}
 	return 0;
@@ -775,11 +774,11 @@ static int ps_set_delay(u64 ns)
 	delayms = (unsigned int)ns / 1000 / 1000;
 	err = sensor_set_delay_to_hub(ID_PROXIMITY, delayms);
 	if (err < 0) {
-		pr_err("ps_set_delay fail!\n");
+		pr_err("%s fail!\n", __func__);
 		return err;
 	}
 
-	pr_debug("ps_set_delay (%d)\n", delayms);
+	pr_debug("%s (%d)\n", __func__, delayms);
 	return 0;
 #elif defined CONFIG_NANOHUB
 	return 0;
@@ -831,8 +830,8 @@ static int ps_set_cali(uint8_t *data, uint8_t count)
 	struct alspshub_ipi_data *obj = obj_ipi_data;
 
 	spin_lock(&calibration_lock);
-	atomic_set(&obj->ps_thd_val_low, buf[0]);
-	atomic_set(&obj->ps_thd_val_high, buf[1]);
+	atomic_set(&obj->ps_thd_val_high, buf[0]);
+	atomic_set(&obj->ps_thd_val_low, buf[1]);
 	spin_unlock(&calibration_lock);
 	return sensor_cfg_to_hub(ID_PROXIMITY, data, count);
 }
@@ -981,7 +980,12 @@ static int alspshub_probe(struct platform_device *pdev)
 		pr_err("tregister fail = %d\n", err);
 		goto exit_create_attr_failed;
 	}
-	wakeup_source_init(&obj->ps_wake_lock, "ps_wake_lock");
+	obj->ps_wake_lock = wakeup_source_register(NULL, "ps_wake_lock");
+	if (!obj->ps_wake_lock) {
+		pr_err("wakeup source init fail\n");
+		err = -ENOMEM;
+		goto exit_create_attr_failed;
+	}
 
 	alspshub_init_flag = 0;
 	pr_debug("%s: OK\n", __func__);
@@ -1003,7 +1007,10 @@ static int alspshub_remove(struct platform_device *pdev)
 	int err = 0;
 	struct platform_driver *paddr =
 			alspshub_init_info.platform_diver_addr;
+	struct alspshub_ipi_data *obj = obj_ipi_data;
 
+	if (obj)
+		wakeup_source_unregister(obj->ps_wake_lock);
 	err = alspshub_delete_attr(&paddr->driver);
 	if (err)
 		pr_err("alspshub_delete_attr fail: %d\n", err);

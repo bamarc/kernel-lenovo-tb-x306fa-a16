@@ -1,31 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 
-#include <trace/events/mtk_idle_event.h> /* trace header */
+//#include <trace/events/mtk_idle_event.h> /* trace header */
 
 #include <mtk_mcdi_governor.h> /* idle_refcnt_inc/dec */
 
 /* add/remove_cpu_to/from_perfer_schedule_domain */
-#include <linux/irqchip/mtk-gic-extend.h>
+//#include <linux/irqchip/mtk-gic-extend.h>
 
 #include <mtk_idle.h>
 #include <mtk_idle_internal.h>
 #include <mtk_spm_internal.h>
 #include <mtk_spm_resource_req_internal.h>
-#include "mtk_idle_sysfs.h"
+#include <mtk_idle_fs/mtk_idle_sysfs.h>
 
 #include "mtk_lp_dts.h"
 /* Change sodi3 */
@@ -52,7 +44,7 @@ struct timeval pre_dpidle_time;
 bool mtk_dpidle_is_active(void)
 {
 	struct timeval current_time;
-	long int diff;
+	long diff;
 
 	do_gettimeofday(&current_time);
 	diff = current_time.tv_sec - pre_dpidle_time.tv_sec;
@@ -112,22 +104,17 @@ static ssize_t idle_state_read(char *ToUserBuf, size_t sz_t, void *priv)
 		mtk_spm_arch_type_get() ? "resource" : "scenario");
 	log("\n");
 
-	#define MTK_DEBUGFS_IDLE	"/d/cpuidle/idle_state"
-	#define MTK_DEBUGFS_DPIDLE	"/d/cpuidle/dpidle_state"
-	#define MTK_DEBUGFS_SODI3	"/d/cpuidle/soidle3_state"
-	#define MTK_DEBUGFS_SODI	"/d/cpuidle/soidle_state"
-
 	log("*************** idle command help ****************\n");
-	log("status help:          cat %s\n", MTK_DEBUGFS_IDLE);
-	log("dpidle help:          cat %s\n", MTK_DEBUGFS_DPIDLE);
-	log("sodi help:            cat %s\n", MTK_DEBUGFS_SODI);
-	log("sodi3 help:           cat %s\n", MTK_DEBUGFS_SODI3);
-	log("idle ratio profile:   echo ratio 1/0 > %s\n", MTK_DEBUGFS_IDLE);
-	log("idle latency profile: echo latency 1/0 > %s\n", MTK_DEBUGFS_IDLE);
+	log("status help:          cat %s\n", MTK_PROCFS_IDLE);
+	log("dpidle help:          cat %s\n", MTK_PROCFS_DPIDLE);
+	log("sodi help:            cat %s\n", MTK_PROCFS_SODI);
+	log("sodi3 help:           cat %s\n", MTK_PROCFS_SODI3);
+	log("idle ratio profile:   echo ratio 1/0 > %s\n", MTK_PROCFS_IDLE);
+	log("idle latency profile: echo latency 1/0 > %s\n", MTK_PROCFS_IDLE);
 	log("cgmon off/dp/so3/so:  echo cgmon 0/1/2/3 > %s\n",
-		MTK_DEBUGFS_IDLE);
+		MTK_PROCFS_IDLE);
 	log("mtk_spm_arch_type:    echo spm_arch_type 0/1 > %s\n",
-		MTK_DEBUGFS_IDLE);
+		MTK_PROCFS_IDLE);
 	log("\n");
 
 	return p - ToUserBuf;

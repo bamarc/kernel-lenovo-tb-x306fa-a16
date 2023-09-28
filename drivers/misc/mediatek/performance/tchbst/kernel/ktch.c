@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "[ktch]"fmt
@@ -62,7 +54,7 @@ int ktch_get_target_freq(void)
 
 void set_freq(int enable, int core, int freq)
 {
-	struct ppm_limit_data freq_to_set[perfmgr_clusters];
+	struct cpu_ctrl_data freq_to_set[perfmgr_clusters];
 	int i, targetclu;
 
 	targetclu = get_min_clstr_cap();
@@ -97,7 +89,7 @@ static int ktchboost_thread(void *ptr)
 		core = ktch_mgr_core;
 		freq = ktch_mgr_freq;
 		spin_unlock_irqrestore(&ktchboost.touch_lock, flags);
-		pr_debug("ktchboost_thread\n");
+		pr_debug("%s\n", __func__);
 		set_freq(event, core, freq);
 
 	}

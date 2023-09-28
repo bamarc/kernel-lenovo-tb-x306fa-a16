@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
@@ -75,7 +67,7 @@ static int led191_pinctrl_init(struct platform_device *pdev)
 	/* get pinctrl */
 	led191_pinctrl = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR(led191_pinctrl)) {
-		pr_err("Failed to get flashlight pinctrl.\n");
+		pr_info("Failed to get flashlight pinctrl.\n");
 		ret = PTR_ERR(led191_pinctrl);
 	}
 
@@ -83,13 +75,14 @@ static int led191_pinctrl_init(struct platform_device *pdev)
 	led191_hwen_high = pinctrl_lookup_state(
 			led191_pinctrl, LED191_PINCTRL_STATE_HWEN_HIGH);
 	if (IS_ERR(led191_hwen_high)) {
-		pr_err("Failed to init (%s)\n", LED191_PINCTRL_STATE_HWEN_HIGH);
+		pr_info("Failed to init (%s)\n",
+			LED191_PINCTRL_STATE_HWEN_HIGH);
 		ret = PTR_ERR(led191_hwen_high);
 	}
 	led191_hwen_low = pinctrl_lookup_state(
 			led191_pinctrl, LED191_PINCTRL_STATE_HWEN_LOW);
 	if (IS_ERR(led191_hwen_low)) {
-		pr_err("Failed to init (%s)\n", LED191_PINCTRL_STATE_HWEN_LOW);
+		pr_info("Failed to init (%s)\n", LED191_PINCTRL_STATE_HWEN_LOW);
 		ret = PTR_ERR(led191_hwen_low);
 	}
 
@@ -101,7 +94,7 @@ static int led191_pinctrl_set(int pin, int state)
 	int ret = 0;
 
 	if (IS_ERR(led191_pinctrl)) {
-		pr_err("pinctrl is not available\n");
+		pr_info("pinctrl is not available\n");
 		return -1;
 	}
 
@@ -116,10 +109,10 @@ static int led191_pinctrl_set(int pin, int state)
 			ret = pinctrl_select_state(
 					led191_pinctrl, led191_hwen_high);
 		else
-			pr_err("set err, pin(%d) state(%d)\n", pin, state);
+			pr_info("set err, pin(%d) state(%d)\n", pin, state);
 		break;
 	default:
-		pr_err("set err, pin(%d) state(%d)\n", pin, state);
+		pr_info("set err, pin(%d) state(%d)\n", pin, state);
 		break;
 	}
 	pr_debug("pin(%d) state(%d), ret:%d\n", pin, state, ret);
@@ -508,14 +501,14 @@ static int __init flashlight_led191_init(void)
 #ifndef CONFIG_OF
 	ret = platform_device_register(&led191_gpio_platform_device);
 	if (ret) {
-		pr_err("Failed to register platform device\n");
+		pr_info("Failed to register platform device\n");
 		return ret;
 	}
 #endif
 
 	ret = platform_driver_register(&led191_platform_driver);
 	if (ret) {
-		pr_err("Failed to register platform driver\n");
+		pr_info("Failed to register platform driver\n");
 		return ret;
 	}
 

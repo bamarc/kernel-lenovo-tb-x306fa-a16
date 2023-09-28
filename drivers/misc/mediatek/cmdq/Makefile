@@ -12,14 +12,10 @@
 #
 
 # common driver code for CMDQ
-ifeq ($(CONFIG_MTK_CMDQ_TAB), y)
-  obj-y += v2/
-else
-ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6757" "mt8167" "kiboplus"))
-	obj-y += v2/
-else
+ifeq ($(CONFIG_MTK_CMDQ_V3),y)
 	obj-y += v3/
-endif
+else ifeq ($(CONFIG_MTK_CMDQ_TAB), y)
+	obj-y += v2/
 endif
 # mdp_sw_sync
 obj-y += mdp_sync/

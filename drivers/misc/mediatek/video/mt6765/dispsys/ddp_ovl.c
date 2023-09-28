@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "OVL"
@@ -26,7 +18,7 @@
 #include "ddp_mmp.h"
 #include "debug.h"
 #include "disp_drv_platform.h"
-#include "mtk_dramc.h"
+//#include "mtk_dramc.h"
 
 #define OVL_REG_BACK_MAX	(40)
 #define OVL_LAYER_OFFSET	(0x20)
@@ -155,7 +147,7 @@ unsigned int ovl_to_index(enum DISP_MODULE_ENUM module)
 
 static inline enum DISP_MODULE_ENUM ovl_index_to_module(int index)
 {
-	if (index >= OVL_NUM) {
+	if (index >= OVL_NUM || index < 0) {
 		DDPERR("invalid ovl index=%d\n", index);
 		ASSERT(0);
 	}
@@ -176,7 +168,7 @@ int ovl_start(enum DISP_MODULE_ENUM module, void *handle)
 	DISP_REG_SET(handle, ovl_base + DISP_REG_OVL_INTEN,
 		     0x1E0 | REG_FLD_VAL(INTEN_FLD_ABNORMAL_SOF, 1) |
 		     REG_FLD_VAL(INTEN_FLD_START_INTEN, 1));
-#if (defined(CONFIG_MTK_TEE_GP_SUPPORT) || \
+#if (defined(CONFIG_TEE) || \
 	defined(CONFIG_TRUSTONIC_TEE_SUPPORT)) && \
 	defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 	DISP_REG_SET_FIELD(handle, INTEN_FLD_FME_CPL_INTEN,
@@ -796,8 +788,7 @@ int ovl_connect(enum DISP_MODULE_ENUM module, enum DISP_MODULE_ENUM prev,
 	if (connect && is_module_rsz(prev)) {
 		_ovl_UFOd_in(module, 1, handle);
 		next_rsz_module = module;
-	}
-	else
+	} else
 		_ovl_UFOd_in(module, 0, handle);
 
 	if (connect && is_module_rsz(next))

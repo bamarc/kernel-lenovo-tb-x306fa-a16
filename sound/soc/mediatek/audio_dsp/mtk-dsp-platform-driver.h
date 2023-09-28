@@ -12,7 +12,9 @@
 
 struct mtk_base_afe;
 
-extern const struct snd_soc_platform_driver mtk_dsp_pcm_platform;
+#define AFE_DSP_NAME "AUDIO_DSP_PCM"
+
+extern const struct snd_soc_component_driver mtk_dsp_pcm_platform;
 extern unsigned int SmartpaSwdspProcessEnable;
 
 #endif

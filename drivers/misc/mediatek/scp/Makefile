@@ -11,9 +11,8 @@
 # GNU General Public License for more details.
 #
 
-ifeq ($(CONFIG_MACH_MT6761),y)
-obj-y += mt6765/
-else
-obj-y += $(subst ",,$(CONFIG_MTK_PLATFORM))/
-endif
+obj-$(CONFIG_MTK_TINYSYS_SCP_CM4_SUPPORT) += cm4/
+
+ccflags-y  += -I$(srctree)/drivers/misc/mediatek/include/
+
 

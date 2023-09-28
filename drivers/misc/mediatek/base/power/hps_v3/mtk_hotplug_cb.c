@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/io.h>
@@ -22,8 +14,10 @@
 #include <linux/bug.h>
 #include <linux/suspend.h>
 #include <asm/cacheflush.h>
-#include <mt-plat/mtk_secure_api.h>
-#include <mt-plat/mtk_auxadc_intf.h>
+/*
+ *#include <mt-plat/mtk_secure_api.h>
+ *#include <mt-plat/mtk_auxadc_intf.h>
+ */
 #include <linux/topology.h>
 #include "mtk_hps_internal.h"
 #if defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT6759) \
@@ -50,7 +44,6 @@
 #define CPU_PRI_PERF 20
 /* FIXME : follow K44 first */
 
-static struct notifier_block cpu_hotplug_nb;
 #if defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT6759)
 static struct notifier_block hps_pm_notifier_func;
 #endif
@@ -67,19 +60,17 @@ static unsigned long default_cluster0_mask = 0x000F;
 static unsigned long default_cluster1_mask = 0x00F0;
 static unsigned long default_cluster2_mask = 0x0300;
 
-static int cpu_hotplug_cb_notifier(struct notifier_block *self,
-					 unsigned long action, void *hcpu)
+static int cpu_hotplug_cb_notifier(unsigned long action, int cpu)
 {
-	unsigned int cpu = (long)hcpu;
 	struct cpumask cpuhp_cpumask;
 	struct cpumask cpu_online_cpumask;
 	unsigned int first_cpu;
 #ifdef CONFIG_MACH_MT6799
 	int ret;
 #endif
+
 	switch (action) {
 	case CPU_UP_PREPARE:
-	case CPU_UP_PREPARE_FROZEN:
 		if (cpu < cpumask_weight(mtk_cpu_cluster0_mask)) {
 			first_cpu = cpumask_first_and(cpu_online_mask,
 						mtk_cpu_cluster0_mask);
@@ -98,11 +89,6 @@ static int cpu_hotplug_cb_notifier(struct notifier_block *self,
 				armpll_control(1, 1);
 #endif
 				/*2. Non-pause FQHP function*/
-#if 0
-				if (action == CPU_UP_PREPARE_FROZEN)
-					mt_pause_armpll(FH_PLL0, 0);
-				else
-#endif
 #ifdef CONFIG_MTK_FREQ_HOPPING
 					mt_pause_armpll(FH_PLL0, 0);
 #endif
@@ -154,11 +140,6 @@ static int cpu_hotplug_cb_notifier(struct notifier_block *self,
 					armpll_control(2, 1);
 #endif
 					/*5. Non-pause FQHP function*/
-#if 0
-					if (action == CPU_UP_PREPARE_FROZEN)
-						mt_pause_armpll(FH_PLL1, 0);
-					else
-#endif
 #ifdef CONFIG_MTK_FREQ_HOPPING
 					mt_pause_armpll(FH_PLL1, 0);
 #endif
@@ -192,11 +173,6 @@ static int cpu_hotplug_cb_notifier(struct notifier_block *self,
 				armpll_control(3, 1);
 #endif
 				/*2. Non-pause FQHP function*/
-#if 0
-				if (action == CPU_UP_PREPARE_FROZEN)
-					mt_pause_armpll(FH_PLL2, 0);
-				else
-#endif
 #ifdef CONFIG_MTK_FREQ_HOPPING
 					mt_pause_armpll(FH_PLL2, 0);
 #endif
@@ -328,12 +304,25 @@ static int hps_pm_event(struct notifier_block *notifier,
 	return NOTIFY_OK;
 }
 #endif
+
+static int cpuhp_cpu_up(unsigned int cpu)
+{
+	cpu_hotplug_cb_notifier(CPU_UP_PREPARE, cpu);
+	return 0;
+}
+
+static int cpuhp_cpu_dead(unsigned int cpu)
+{
+	cpu_hotplug_cb_notifier(CPU_DEAD, cpu);
+	return 0;
+}
+
 static __init int hotplug_cb_init(void)
 {
-	int ret;
 	int i;
 
 	mp_enter_suspend(0, 1);/*Switch LL cluster to HW mode*/
+
 	cpumask_clear(mtk_cpu_cluster0_mask);
 	cpumask_clear(mtk_cpu_cluster1_mask);
 	cpumask_clear(mtk_cpu_cluster2_mask);
@@ -342,14 +331,7 @@ static __init int hotplug_cb_init(void)
 	mtk_cpu_cluster2_mask->bits[0] = default_cluster2_mask;
 	for (i = 0; i < num_possible_cpus(); i++)
 		set_cpu_present(i, true);
-	cpu_hotplug_nb = (struct notifier_block) {
-		.notifier_call	= cpu_hotplug_cb_notifier,
-		.priority	= CPU_PRI_PERF + 1,
-	};
 
-	ret = register_cpu_notifier(&cpu_hotplug_nb);
-	if (ret)
-		return ret;
 	pr_info("CPU Hotplug Low Power Notification\n");
 #if defined(CONFIG_MACH_MT6799) || defined(CONFIG_MACH_MT6759)
 	hps_pm_notifier_func = (struct notifier_block){
@@ -364,6 +346,12 @@ static __init int hotplug_cb_init(void)
 	}
 	pr_info("HPS PM Notification\n");
 #endif
+
+	cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN,
+				"hps/cpuhotplug",
+				cpuhp_cpu_up,
+				cpuhp_cpu_dead);
 	return 0;
 }
-early_initcall(hotplug_cb_init);
+//ccyeh early_initcall(hotplug_cb_init);
+late_initcall(hotplug_cb_init);

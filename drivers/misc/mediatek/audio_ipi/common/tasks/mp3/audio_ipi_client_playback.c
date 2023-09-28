@@ -1,15 +1,6 @@
-/*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// Copyright (c) 2016 MediaTek Inc.
 
 #include "audio_ipi_client_playback.h"
 
@@ -60,7 +51,7 @@
 
 
 #define DUMP_DSP_PCM_DATA_PATH "/sdcard/mtklog"
-static struct wakeup_source playback_pcm_dump_wake_lock;
+static struct wakeup_source *playback_pcm_dump_wake_lock;
 
 enum { /* dump_data_t */
 	DUMP_DECODE = 0,
@@ -128,7 +119,7 @@ void playback_open_dump_file(void)
 
 
 	/* only enable when debug pcm dump on */
-	aud_wake_lock(&playback_pcm_dump_wake_lock);
+	aud_wake_lock(playback_pcm_dump_wake_lock);
 
 	getnstimeofday(&curr_tm);
 
@@ -190,7 +181,7 @@ void playback_close_dump_file(void)
 		filp_close(file_decode_pcm, NULL);
 		file_decode_pcm = NULL;
 	}
-	aud_wake_unlock(&playback_pcm_dump_wake_lock);
+	aud_wake_unlock(playback_pcm_dump_wake_lock);
 }
 
 static void dump_data_routine(struct work_struct *ws)
@@ -329,8 +320,8 @@ static int dump_kthread(void *data)
 
 void audio_ipi_client_playback_init(void)
 {
-	aud_wake_lock_init(&playback_pcm_dump_wake_lock,
-			   "playback_pcm_dump_wake_lock");
+	playback_pcm_dump_wake_lock =
+		aud_wake_lock_init("playback_pcm_dump_wake_lock");
 	dump_workqueue[DUMP_DECODE] = create_workqueue("dump_decode_pcm");
 	if (dump_workqueue[DUMP_DECODE] == NULL)
 		pr_notice("dump_workqueue[DUMP_DECODE] = %p\n",

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define DEBUG 1
@@ -24,22 +16,19 @@
 #include <linux/delay.h>
 #include <linux/proc_fs.h>
 #include <linux/spinlock.h>
-#include <mt-plat/sync_write.h>
 #include "mt-plat/mtk_thermal_monitor.h"
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/ktime.h>
 #include "mach/mtk_thermal.h"
 #include "mtk_thermal_timer.h"
+#include <mtk_ts_setting.h>
 
 #if defined(CONFIG_MTK_CLKMGR)
 #include <mach/mtk_clkmgr.h>
 #else
 #include <linux/clk.h>
 #endif
-
-
-/* #include <mach/mt_wtd.h> */
 #include <linux/time.h>
 
 #include <tscpu_settings.h>
@@ -57,14 +46,14 @@
 #endif
 
 #if defined(ATM_USES_PPM)
+#ifdef CONFIG_MTK_PPM
 #include "mtk_ppm_api.h"
+#endif
 #else
 #include "mt_cpufreq.h"
 #endif
 
 #include <linux/uidgid.h>
-
-#include "mtk_auxadc.h"
 
 #include <ap_thermal_limit.h>
 
@@ -192,7 +181,9 @@ static char g_bind9[20] = "";
 #endif
 
 struct mt_gpufreq_power_table_info *mtk_gpu_power;
-
+/* max GPU opp idx from GPU DVFS driver, default is 0 */
+int gpu_max_opp;
+EXPORT_SYMBOL_GPL(gpu_max_opp);
 #if 0
 int Num_of_GPU_OPP = 1;		/* Set this value =1 for non-DVS GPU */
 #else				/* DVFS GPU */
@@ -204,6 +195,9 @@ int Num_of_GPU_OPP;
 struct regulator *vcore_reg_id;
 #endif
 #endif
+struct platform_device *tscpu_pdev;
+EXPORT_SYMBOL_GPL(tscpu_pdev);
+
 /*=============================================================
  * Local function definition
  *=============================================================
@@ -270,26 +264,13 @@ mt_gpufreq_get_max_power(void)
 	return 0;
 }
 
-	int __attribute__ ((weak))
+#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+int __attribute__ ((weak))
 IMM_IsAdcInitReady(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 0;
 }
-#if 0
-#if defined(ATM_USES_PPM)
-	void __attribute__ ((weak))
-mt_ppm_cpu_thermal_protect(unsigned int limited_power)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-}
-#else
-	void __attribute__ ((weak))
-mt_cpufreq_thermal_protect(unsigned int limited_power)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-}
-#endif
 #endif
 
 	bool __attribute__ ((weak))
@@ -326,6 +307,20 @@ mt_gpufreq_get_cur_freq(void)
 
 	unsigned int __attribute__ ((weak))
 mt_ppm_thermal_get_max_power(void)
+{
+	pr_notice("E_WF: %s doesn't exist\n", __func__);
+	return 0;
+}
+
+	unsigned int  __attribute__((weak))
+mt_gpufreq_get_seg_max_opp_index(void)
+{
+	pr_notice("E_WF: %s doesn't exist\n", __func__);
+	return 0;
+}
+
+	unsigned int  __attribute__((weak))
+mt_gpufreq_get_dvfs_table_num(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 0;
@@ -412,7 +407,14 @@ int mtk_gpufreq_register(struct mt_gpufreq_power_table_info *freqs, int num)
 			i, freqs[i].gpufreq_khz, freqs[i].gpufreq_power);
 	}
 
-	Num_of_GPU_OPP = num;	/* GPU OPP count */
+	gpu_max_opp = mt_gpufreq_get_seg_max_opp_index();
+	Num_of_GPU_OPP = gpu_max_opp + mt_gpufreq_get_dvfs_table_num();
+	/* error check */
+	if (gpu_max_opp >= num || Num_of_GPU_OPP > num || !Num_of_GPU_OPP) {
+		gpu_max_opp = 0;
+		Num_of_GPU_OPP = num;
+	}
+
 	return 0;
 }
 EXPORT_SYMBOL(mtk_gpufreq_register);
@@ -715,14 +717,14 @@ static ssize_t tscpu_write_Tj_out
 			/* TS_CON0[19:16] = 0x8: Tj sensor
 			 * Analog signal output via HW pin
 			 */
-			mt_reg_sync_writel(readl(TS_CON0_TM) | 0x00010000,
-								TS_CON0_TM);
+			writel(readl(TS_CON0_TM) | 0x00010000,
+				(void *)TS_CON0_TM);
 		} else {
 			/* TS_CON0[19:16] = 0x8: Tj sensor
 			 * Analog signal output via HW pin
 			 */
-			mt_reg_sync_writel(readl(TS_CON0_TM) & 0xfffeffff,
-								TS_CON0_TM);
+			writel(readl(TS_CON0_TM) & 0xfffeffff,
+				(void *)TS_CON0_TM);
 		}
 
 		tscpu_dprintk("%s lv_Tj_out_flag=%d\n", __func__,
@@ -1030,7 +1032,7 @@ static int tscpu_read(struct seq_file *m, void *v)
 			trip_temp[8], g_THERMAL_TRIP[8], g_bind8,
 			trip_temp[9], g_THERMAL_TRIP[9], g_bind9, interval);
 
-	for (i = 0; i < Num_of_GPU_OPP; i++)
+	for (i = gpu_max_opp; i < Num_of_GPU_OPP; i++)
 		seq_printf(m, "g %d %d %d\n", i, mtk_gpu_power[i].gpufreq_khz,
 				mtk_gpu_power[i].gpufreq_power);
 
@@ -1491,26 +1493,8 @@ static int tscpu_thermal_suspend
 			cnt++;
 		} while (temp != 0x0 && cnt < 50);
 #if CFG_THERM_LVTS
-		lvts_thermal_disable_all_periodoc_temp_sensing();
-		cnt = 0;
-		/* Wait until all sensoring points idled */
-		while (cnt < 50) {
-			temp = lvts_thermal_check_all_sensing_point_idle();
-			if (temp == 0)
-				break;
-
-			if ((cnt + 1) % 10 == 0) {
-				pr_notice("Cnt = %d LVTS TC %d, LVTSMSRCTL1[10,7,0] = %d,%d,%d\n",
-					cnt + 1, (temp >> 16),
-					((temp & _BIT_(2)) >> 2),
-					((temp & _BIT_(1)) >> 1),
-					(temp & _BIT_(0)));
-			}
-
-			udelay(2);
-			cnt++;
-		}
-
+		lvts_disable_all_sensing_points();
+		lvts_wait_for_all_sensing_point_idle();
 		lvts_reset_device_and_stop_clk();
 #endif
 		/* disable periodic temp measurement on sensor 0~2 */
@@ -1518,9 +1502,12 @@ static int tscpu_thermal_suspend
 #endif
 
 		/*TSCON1[5:4]=2'b11, Buffer off */
+		/*
+		 *mt6768 TSCON0[29:28]=2'b11, Buffer off
+		 */
 		/* turn off the sensor buffer to save power */
-		mt_reg_sync_writel(readl(TS_CONFIGURE) | TS_TURN_OFF,
-								TS_CONFIGURE);
+		writel(readl(TS_CONFIGURE) | TS_TURN_OFF,
+			(void *)TS_CONFIGURE);
 #if defined(THERMAL_EBABLE_TC_CG)
 		tscpu_thermal_clock_off();
 #endif
@@ -1555,17 +1542,21 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 #endif
 		tscpu_reset_thermal();
 		/*
-		 *  TS_CON1 default is 0x30, this is buffer off
+		 *  TS_CON0[29:28] default is 0x03, this is buffer off
 		 *  we should turn on this buffer berore we use thermal sensor,
 		 *  or this buffer off will let TC read a very small value
 		 *  from auxadc and this small value will trigger thermal reboot
 		 */
 		temp = readl(TS_CONFIGURE);
 
-		/* TS_CON1[5:4]=2'b00,   00: Buffer on, TSMCU to AUXADC */
-		temp &= ~(TS_TURN_OFF);
 
-		mt_reg_sync_writel(temp, TS_CONFIGURE);	/* read abb need */
+		/*
+		 * Please set TS_CON0[29:28]=2'b00 before perform
+		 * thermal measurement. It requires 100uS wait time
+		 */
+		temp &= ~(TS_TURN_OFF); //0x30000000
+
+		writel(temp, (void *)TS_CONFIGURE);	/* read abb need */
 		/* RG_TS2AUXADC < set from 2'b11 to 2'b00
 		 * when resume.wait 100uS than turn on thermal controller.
 		 */
@@ -1582,7 +1573,11 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 #if CFG_THERM_LVTS
 		lvts_device_identification();
 		lvts_Device_Enable_Init_all_Devices();
+#if LVTS_DEVICE_AUTO_RCK == 0
 		lvts_device_read_count_RC_N();
+#else
+		lvts_device_enable_auto_rck();
+#endif
 		lvts_efuse_setting();
 #endif
 
@@ -1622,9 +1617,9 @@ static int tscpu_thermal_resume(struct platform_device *dev)
 
 		tscpu_clear_all_temp();
 #if CFG_THERM_LVTS
-		lvts_thermal_disable_all_periodoc_temp_sensing();
-		Enable_LVTS_CTRL_for_thermal_Data_Fetch();
+		lvts_disable_all_sensing_points();
 		lvts_tscpu_thermal_initial_all_tc();
+		lvts_enable_all_sensing_points();
 #endif
 
 #if CFG_LVTS_DOMINATOR
@@ -2206,7 +2201,12 @@ static void init_thermal(void)
 
 	aee_rr_rec_thermal_status(TSCPU_INIT);
 #endif
-
+/*get efuse via nvmem*/
+/*access nvmem need platform_device point*/
+/*move mtk_thermal_get_turbo function from atm to cpu driver*/
+#if defined(CATM_TPCB_EXTEND)
+	mtk_thermal_get_turbo();
+#endif
 	tscpu_thermal_cal_prepare();
 	tscpu_thermal_cal_prepare_2(0);
 
@@ -2216,7 +2216,11 @@ static void init_thermal(void)
 	lvts_thermal_cal_prepare();
 	lvts_device_identification();
 	lvts_Device_Enable_Init_all_Devices();
+#if LVTS_DEVICE_AUTO_RCK == 0
 	lvts_device_read_count_RC_N();
+#else
+	lvts_device_enable_auto_rck();
+#endif
 	lvts_efuse_setting();
 #endif
 
@@ -2226,13 +2230,30 @@ static void init_thermal(void)
 	 *  or this buffer off will let TC read a very small value from auxadc
 	 *  and this small value will trigger thermal reboot
 	 */
+
+	/*
+	 *  mt6768 TS_CON0 default is 2'b00, this is buffer off
+	 *  we should turn on this buffer berore we use thermal sensor,
+	 *  or this buffer off will let TC read a very small value from auxadc
+	 *  and this small value will trigger thermal reboot
+	 */
 	temp = readl(TS_CONFIGURE);
 
-	temp &= ~(TS_TURN_OFF);	/* TS_CON1[5:4]=2'b00,   00: Buffer on,
-				 *	TSMCU to AUXADC
-				 */
 
-	mt_reg_sync_writel(temp, TS_CONFIGURE);	/* read abb need */
+	/*
+	 * TS_CON1[5:4]=2'b00,   00: Buffer on,
+	 *	TSMCU to AUXADC
+	 */
+
+	/*
+	 * mt6768 TS_CON0[29:28]=2'b00,   00: Buffer on,
+	 *	TSMCU to AUXADC
+	 */
+	temp &= ~(TS_TURN_OFF);
+
+
+
+	writel(temp, (void *)TS_CONFIGURE);	/* read abb need */
 	/* RG_TS2AUXADC < set from 2'b11 to 2'b00
 	 * when resume.wait 100uS than turn on thermal controller.
 	 */
@@ -2240,7 +2261,9 @@ static void init_thermal(void)
 
 	WARN_ON_ONCE((readl(TS_CONFIGURE) & TS_TURN_OFF) != 0x0);
 
+#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
 	WARN_ON_ONCE(IMM_IsAdcInitReady() != 1);
+#endif
 
 	/* add this function to read all temp first to avoid
 	 * write TEMPPROTTC first will issue an fake signal to RGU
@@ -2254,28 +2277,24 @@ static void init_thermal(void)
 								__LINE__);
 
 		if (temp == 0x0) {
-			/* pause all periodoc temperature sensing point 0~2 */
-			/* TEMPMSRCTL1 */
 			thermal_pause_all_periodoc_temp_sensing();
 			break;
 		}
+
 		udelay(2);
 		cnt++;
 	}
-	thermal_disable_all_periodoc_temp_sensing();	/* TEMPMONCTL0 */
 
-	/* pr_notice(KERN_CRIT "cnt = %d, %d\n",cnt,__LINE__); */
+	thermal_disable_all_periodoc_temp_sensing();
 
-	/*Normal initial */
 	tscpu_thermal_initial_all_tc();
 
-	/* TEMPMSRCTL1 must release before start */
 	thermal_release_all_periodoc_temp_sensing();
 
 #if CFG_THERM_LVTS
-	lvts_thermal_disable_all_periodoc_temp_sensing();
-	Enable_LVTS_CTRL_for_thermal_Data_Fetch();
+	lvts_disable_all_sensing_points();
 	lvts_tscpu_thermal_initial_all_tc();
+	lvts_enable_all_sensing_points();
 #endif
 	read_all_tc_temperature();
 }
@@ -2354,13 +2373,6 @@ static int tscpu_thermal_probe(struct platform_device *dev)
 
 	tscpu_printk("thermal_prob\n");
 
-	/*
-	 * default is dule mode(irq/reset),if not to config this and hot happen,
-	 * system will reset after 30 secs
-	 *
-	 * Thermal need to config to direct reset mode
-	 * this API provide by Weiqi Fu(RGU SW owner).
-	 */
 	if (get_io_reg_base() == 0)
 		return 0;
 
@@ -2374,6 +2386,9 @@ static int tscpu_thermal_probe(struct platform_device *dev)
 #endif
 
 	tscpu_thermal_clock_on();
+
+	/* let mtk_tc.c to use pdev pointer to access DT */
+	tscpu_pdev = dev;
 	init_thermal();
 
 #if MTK_TS_CPU_RT
@@ -2442,7 +2457,16 @@ static int tscpu_thermal_probe(struct platform_device *dev)
 		tscpu_warn("regulator_get vcore_reg_id failed\n");
 #endif
 #endif
-	return err;
+	err = tscpu_register_thermal();
+	if (err) {
+		tscpu_warn("tscpu_register_thermal fail\n");
+		return err;
+	}
+
+	tscpu_create_fs();
+
+	return 0;
+
 }
 
 static int __init tscpu_init(void)
@@ -2460,19 +2484,7 @@ static int __init tscpu_init(void)
 		return err;
 	}
 
-	err = tscpu_register_thermal();
-	if (err) {
-		tscpu_warn("tscpu_register_thermal fail\n");
-		goto err_unreg;
-	}
-
-	tscpu_create_fs();
-
-
 	return 0;
-
-err_unreg:
-	return err;
 }
 
 

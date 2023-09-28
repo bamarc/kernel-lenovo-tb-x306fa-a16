@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- *  Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -20,6 +13,8 @@
 #include <linux/regulator/of_regulator.h>
 #include <linux/of.h>
 #include "inc/mt6370_pmu.h"
+
+#define MT6370_PMU_LDO_DRV_VERSION	"1.0.1_MTK"
 
 struct mt6370_ldo_regulator_struct {
 	unsigned char vol_reg;
@@ -260,6 +255,8 @@ static int mt6370_pmu_ldo_probe(struct platform_device *pdev)
 	struct mt6370_pmu_ldo_platform_data pdata, mask;
 	int ret;
 
+	pr_info("%s: (%s)\n", __func__, MT6370_PMU_LDO_DRV_VERSION);
+
 	ldo_data = devm_kzalloc(&pdev->dev, sizeof(*ldo_data), GFP_KERNEL);
 	if (!ldo_data)
 		return -ENOMEM;
@@ -295,7 +292,7 @@ static int mt6370_pmu_ldo_probe(struct platform_device *pdev)
 	mt6370_pmu_ldo_irq_register(pdev);
 
 	dev_info(&pdev->dev, "%s successfully\n", __func__);
-	return ret;
+	return 0;
 probe_err:
 	dev_info(&pdev->dev, "%s: register mtk regulator failed\n", __func__);
 	return ret;
@@ -335,13 +332,13 @@ module_platform_driver(mt6370_pmu_ldo);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("MediaTek MT6370 PMU Vib LDO");
-MODULE_VERSION("1.0.1_G");
+MODULE_VERSION(MT6370_PMU_LDO_DRV_VERSION);
 
 /*
- * Revision Note
- * 1.0.1
+ * Release Note
+ * 1.0.1_MTK
  * (1) Remove force OSC on/off for enable/disable LDO
  *
- * 1.0.0
+ * 1.0.0_MTK
  * Initial release
  */

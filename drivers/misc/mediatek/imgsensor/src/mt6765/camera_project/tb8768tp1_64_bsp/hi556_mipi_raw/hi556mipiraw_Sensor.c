@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/videodev2.h>
@@ -34,7 +26,7 @@ static DEFINE_SPINLOCK(imgsensor_drv_lock);
 
 static struct imgsensor_info_struct imgsensor_info = {
 	.sensor_id = HI556_SENSOR_ID,
-	.checksum_value = 0xdc9f7d95,
+	.checksum_value = 0x55e2a82f,
 	.pre = {
 		.pclk = 176000000,
 		.linelength = 2816,
@@ -317,7 +309,7 @@ static void write_shutter(kal_uint32 shutter)
 		else
 			write_cmos_sensor(0x0006, imgsensor.frame_length);
 
-	} else{
+	} else {
 		// Extend frame length
 
 		// ADD ODIN
@@ -326,7 +318,7 @@ static void write_shutter(kal_uint32 shutter)
 		if (realtime_fps > 300 && realtime_fps < 320)
 			set_max_framerate(300, 0);
 		// ADD END
-			write_cmos_sensor(0x0006, imgsensor.frame_length);
+		write_cmos_sensor(0x0006, imgsensor.frame_length);
 	}
 
 	// Update Shutter
@@ -414,67 +406,6 @@ static kal_uint16 set_gain(kal_uint16 gain)
 
 }	/*	set_gain  */
 
-#if 0
-static void ihdr_write_shutter_gain(kal_uint16 le,
-				kal_uint16 se, kal_uint16 gain)
-{
-	cam_pr_debug("le:0x%x, se:0x%x, gain:0x%x\n", le, se, gain);
-	if (imgsensor.ihdr_en) {
-		spin_lock(&imgsensor_drv_lock);
-		if (le > imgsensor.min_frame_length - imgsensor_info.margin)
-			imgsensor.frame_length = le + imgsensor_info.margin;
-		else
-			imgsensor.frame_length = imgsensor.min_frame_length;
-		if (imgsensor.frame_length > imgsensor_info.max_frame_length)
-			imgsensor.frame_length =
-				imgsensor_info.max_frame_length;
-		spin_unlock(&imgsensor_drv_lock);
-		if (le < imgsensor_info.min_shutter)
-			le = imgsensor_info.min_shutter;
-		if (se < imgsensor_info.min_shutter)
-			se = imgsensor_info.min_shutter;
-		// Extend frame length first
-		write_cmos_sensor(0x0006, imgsensor.frame_length);
-		write_cmos_sensor(0x3502, (le << 4) & 0xFF);
-		write_cmos_sensor(0x3501, (le >> 4) & 0xFF);
-		write_cmos_sensor(0x3500, (le >> 12) & 0x0F);
-		write_cmos_sensor(0x3508, (se << 4) & 0xFF);
-		write_cmos_sensor(0x3507, (se >> 4) & 0xFF);
-		write_cmos_sensor(0x3506, (se >> 12) & 0x0F);
-		set_gain(gain);
-	}
-}
-#endif
-
-
-#if 0
-static void set_mirror_flip(kal_uint8 image_mirror)
-{
-	cam_pr_debug("image_mirror = %d", image_mirror);
-
-	switch (image_mirror) {
-	case IMAGE_NORMAL:
-		write_cmos_sensor(0x0000, 0x0000);
-		break;
-	case IMAGE_H_MIRROR:
-		write_cmos_sensor(0x0000, 0x0100);
-
-		break;
-	case IMAGE_V_MIRROR:
-		write_cmos_sensor(0x0000, 0x0200);
-
-		break;
-	case IMAGE_HV_MIRROR:
-		write_cmos_sensor(0x0000, 0x0300);
-
-		break;
-	default:
-		cam_pr_debug("Error image_mirror setting");
-		break;
-	}
-
-}
-#endif
 /*************************************************************************
  * FUNCTION
  *	night_mode
@@ -1141,15 +1072,15 @@ static void capture_setting(kal_uint16 currefps)
 {
 #if MULTI_WRITE
 	if (currefps == 300) {
-	hi556_table_write_cmos_sensor(
-		addr_data_pair_capture_30fps_hi556,
-		sizeof(addr_data_pair_capture_30fps_hi556) /
-		sizeof(kal_uint16));
+		hi556_table_write_cmos_sensor(
+			addr_data_pair_capture_30fps_hi556,
+			sizeof(addr_data_pair_capture_30fps_hi556) /
+			sizeof(kal_uint16));
 	} else {
-	hi556_table_write_cmos_sensor(
-		addr_data_pair_capture_fps_hi556,
-		sizeof(addr_data_pair_capture_fps_hi556) /
-		sizeof(kal_uint16));
+		hi556_table_write_cmos_sensor(
+			addr_data_pair_capture_fps_hi556,
+			sizeof(addr_data_pair_capture_fps_hi556) /
+			sizeof(kal_uint16));
 	}
 #else
 	if (currefps == 300) {
@@ -1965,20 +1896,23 @@ static kal_uint32 set_max_framerate_by_scenario(
 	case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 		if (imgsensor.current_fps ==
 				imgsensor_info.cap1.max_framerate) {
-		frame_length = imgsensor_info.cap1.pclk / framerate * 10 /
+			frame_length = imgsensor_info.cap1.pclk /
+				framerate * 10 /
 				imgsensor_info.cap1.linelength;
-		spin_lock(&imgsensor_drv_lock);
-		imgsensor.dummy_line = (frame_length >
-			imgsensor_info.cap1.framelength) ?
-			(frame_length - imgsensor_info.cap1.framelength) : 0;
-		imgsensor.frame_length = imgsensor_info.cap1.framelength +
-				imgsensor.dummy_line;
-		imgsensor.min_frame_length = imgsensor.frame_length;
-		spin_unlock(&imgsensor_drv_lock);
+			spin_lock(&imgsensor_drv_lock);
+			imgsensor.dummy_line = (frame_length >
+				imgsensor_info.cap1.framelength) ?
+				(frame_length - imgsensor_info.cap1.framelength)
+				: 0;
+			imgsensor.frame_length =
+				imgsensor_info.cap1.framelength +
+					imgsensor.dummy_line;
+			imgsensor.min_frame_length = imgsensor.frame_length;
+			spin_unlock(&imgsensor_drv_lock);
 		} else {
 			if (imgsensor.current_fps !=
 				imgsensor_info.cap.max_framerate)
-			cam_pr_debug("fps %d fps not support,use cap: %d fps!\n",
+				cam_pr_debug("fps %d fps not support,use cap: %d fps!\n",
 			framerate, imgsensor_info.cap.max_framerate/10);
 			frame_length = imgsensor_info.cap.pclk /
 				framerate * 10 / imgsensor_info.cap.linelength;
@@ -2236,10 +2170,6 @@ static kal_uint32 feature_control(
 	    cam_pr_debug("SENSOR_SET_SENSOR_IHDR LE=%d, SE=%d, Gain=%d\n",
 			(UINT16)*feature_data, (UINT16)*(feature_data+1),
 			(UINT16)*(feature_data+2));
-	#if 0
-	    ihdr_write_shutter_gain((UINT16)*feature_data,
-			(UINT16)*(feature_data+1), (UINT16)*(feature_data+2));
-	#endif
 	break;
 	case SENSOR_FEATURE_GET_TEMPERATURE_VALUE:
 		*feature_return_para_i32 = 0;

@@ -16,12 +16,20 @@
 #include "dbmdx-usecase-config-def.h"
 
 #define DBMDX_MELON_OPTIMIZED 1
+#define NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON	124000000
+
+int uc_lp_model_config_dummy(struct dbmdx_private *p,
+				struct usecase_config *uc);
 
 int melon_uc_lp_model_config(struct dbmdx_private *p,
 				struct usecase_config *uc);
 
 int melon_uc_nr_model_config(struct dbmdx_private *p,
 				struct usecase_config *uc);
+
+int melon_uc_production_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
 int uc_load_models_general(struct dbmdx_private *p,
 					struct usecase_config *uc);
 
@@ -93,6 +101,7 @@ static struct usecase_config config_uc_melon_low_power = {
 #else
 			.wanted_tl3_clk = 27000000,
 #endif
+			.wanted_tl3_clk_debug = 98000000,
 			.wanted_ahb_clk = 0,
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
@@ -101,16 +110,18 @@ static struct usecase_config config_uc_melon_low_power = {
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
 	.asrp_output_gain_type = 0,
 	.complex_clb_1 = uc_load_models_general,
 	.complex_clb_2 = melon_uc_lp_model_config,
-
+	.num_of_output_channels = 1,
 
 	.va_cfg_values = (u32 []){
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
-		(DBMDX_REGN_UART_SPEED | DBMDX_REGV_UART_BAUD_RATE_1_Mhz),
+		(DBMDX_REGN_UART_SPEED |
+			DBMDX_REGV_UART_BAUD_RATE_1_Mhz),
 		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
 		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
@@ -146,16 +157,21 @@ static struct usecase_config config_uc_melon_low_power = {
 #else
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_SAR_IIR_FILTER_128 |
-		 DBMDX_REGV_SAR_ADC_IN_SEL_MIC2 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 #endif
 		0x0000,
 		0x0000,
 		0x0000},
+
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
-	.mic_freq = 1536000,
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-	.mic_freq = 384000,
+	.mic_freq = { 384000, 0, 0, 0 },
 #endif
 	.num_of_va_ve_cfg_values = 0,
 
@@ -190,7 +206,7 @@ static struct usecase_config config_uc_melon_low_power = {
 			.enabled	= false,
 		},
 		/* DBMD4 TDM1_RX is disabled */
-		{	.tdm_index	= 0x0,
+		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_RX,
 			.tdm_interface	= TDM_INTERFACE_VA,
 			.enabled	= false,
@@ -209,15 +225,7 @@ static struct usecase_config config_uc_melon_low_power = {
 
 /* Melon NR Dual Mic Usecase*/
 static struct usecase_config config_uc_melon_nr_dual_mic = {
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED)
-#if defined(DBMDX_MELON_SRATE_48000)
-	.usecase_name = "uc_melon_nr_dual_mic_48k",
-#else
-	.usecase_name = "uc_melon_nr_dual_mic_16k",
-#endif
-#else
 	.usecase_name = "uc_melon_nr_dual_mic",
-#endif
 	.id	= (DBMDX_USECASE_ID_UC_IDX_01 |
 			DBMDX_USECASE_ID_PRJ_MELON |
 			DBMDX_USECASE_ID_HWREV_00),
@@ -228,11 +236,7 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 	.send_va_ve_asrp_parms = false,
 	.va_ve_asrp_params_file_name = NULL,
 	.change_clock_src = true,
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && !defined(VA_I2S_MASTER)
-	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
-#else
 	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
-#endif
 
 #if defined(DBMDX_MELON_SRATE_48000)
 	.tdm_clock_freq = TDM_CLK_FREQ_48,
@@ -251,12 +255,15 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 	.clock_config_va = {
 			.wanted_pll = 0,
 #ifndef DBMDX_MELON_OPTIMIZED
-			.wanted_tl3_clk = 124000000,
-#elif defined(DBMDX_I2S_BUFFERING_SUPPORTED) && !defined(VA_I2S_MASTER)
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
+#else
+#ifndef VA_I2S_MASTER
 			.wanted_tl3_clk = 55000000,
 #else
 			.wanted_tl3_clk = 61000000,
 #endif
+#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 			.wanted_ahb_clk = 0,
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
@@ -266,13 +273,18 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
 	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
+	.asrp_tx_out_gain = 0x059f,
 	.complex_clb_1 = uc_load_models_general,
 	.complex_clb_2 = melon_uc_nr_model_config,
+	.num_of_output_channels = 1,
 
 	.va_cfg_values = (u32 []){
+		(DBMDX_REGN_UART_SPEED |
+			DBMDX_REGV_UART_BAUD_RATE_3_Mhz),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
 		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
 		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
@@ -288,9 +300,6 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 			DBMDX_REGV_LOAD_MODEL_TO_DTCM |
 			DBMDX_REGV_ASRP_2ND_INIT),
 		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			DBMDX_REGV_EN_COPY_HIST |
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
 			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
 			DBMDX_REGV_ALGO1_EN_FW_MODE_1_AND_MODE_2),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
@@ -317,22 +326,7 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 #endif
 	},
 
-	.num_of_va_cfg_values = 13,
-
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && !defined(VA_I2S_MASTER)
-	.va_post_tdm_cfg_values = (u32 []){
-		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
-#if defined(DBMDX_MELON_SRATE_48000) && defined(AEC_REF_32_TO_16_BIT)
-			DBMDX_REGV_TDM_SYNC_DELAY_6_CLKS_CYCLES |
-#else
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
-#endif
-			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
-			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM0) },
-	.num_of_va_post_tdm_cfg_values = 1,
-	.usecase_supports_i2s_buffering = true,
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED && !VA_I2S_MASTER */
+	.num_of_va_cfg_values = 14,
 
 	.config_mics = MIC_CONFIG_BY_USECASE,
 	.mic_config = {
@@ -355,6 +349,11 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 		(DBMDX_REGV_SYNCED_START |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_SAR_IIR_FILTER_SD_ALIGN_D8D |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
@@ -362,10 +361,11 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 #endif
 		 0x0000,
 		 0x0000 },
+
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
-	.mic_freq = 1536000,
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-	.mic_freq = 384000,
+	.mic_freq = { 384000, 0, 0, 0 },
 #endif
 	.num_of_va_ve_cfg_values = 0,
 
@@ -409,85 +409,7 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_TX,
 			.tdm_interface	= TDM_INTERFACE_VA,
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			.enabled	= true,
-#else
 			.enabled	= false,
-#endif
-			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-#if defined(DBMDX_MELON_SRATE_48000)
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-#else
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-#endif
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-#if defined(DBMDX_MELON_SRATE_48000) && defined(DBMDX_I2S_CATCHUP_SUPPORTED)
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-#elif defined(DBMDX_MELON_SRATE_48000)
-				DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-				DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-#else
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-#endif
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP3),
-
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-#ifdef VA_I2S_MASTER
-						.value = 0x00804052
-#else
-						.value = 0x00804053
-#endif
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-#ifdef VA_I2S_MASTER
-						.value = 0x00641064
-#else
-						.value = 0x00000064
-#endif
-
-
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-#ifdef VA_I2S_MASTER
-						.value = 0x00000055
-#else
-						.value = 0x00000005
-#endif
-
-				}
-			},
-#else	/* AEC_REF_32_TO_16_BIT */
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-#ifdef VA_I2S_MASTER
-						.value = 0x00804052
-#else
-						.value = 0x00804053
-#endif
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
 		},
 		/* DBMD4 TDM0_RX is disabled */
 		{	.tdm_index	= 0x0,
@@ -502,7 +424,7 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 			.enabled	= false,
 		},
 		/* DBMD4 TDM1_RX is disabled */
-		{	.tdm_index	= 0x0,
+		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_RX,
 			.tdm_interface	= TDM_INTERFACE_VA,
 			.enabled	= false,
@@ -512,21 +434,15 @@ static struct usecase_config config_uc_melon_nr_dual_mic = {
 	.va_start_cmd_type = START_CMD_TYPE_OPMODE,
 	.send_va_start_cmd = true,
 	.va_start_cmd = (DBMDX_DETECTION),
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#endif
 	.send_va_ve_start_cmd = false,
 };
 
 /***********************************************************************/
 
 
-#ifdef OKG_2_CH_AEC_ONLY_AUDIO_BUF
 #define DBMDX_MELON_BARGEIN_GA_MODE
 #include "dbmdx-usecase-config-melon-bargein.h"
 #undef DBMDX_MELON_BARGEIN_GA_MODE
-#endif
 
 #define DBMDX_MELON_BARGEIN_1MIC
 #include "dbmdx-usecase-config-melon-bargein.h"
@@ -579,16 +495,11 @@ static struct usecase_config config_uc_melon_vc = {
 	.clock_config_va = {
 			.wanted_pll = 0,
 #ifndef DBMDX_MELON_OPTIMIZED
-			.wanted_tl3_clk = 124000000,
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 #else /* Optimized */
-#if defined(DBMDX_MELON_SRATE_48000) && defined(VC_RX_PROCESS_SUPPORTED)
-			.wanted_tl3_clk = 120000000,
-#elif defined(DBMDX_MELON_SRATE_48000)
-			.wanted_tl3_clk = 110000000,
-#else
-			.wanted_tl3_clk = 98000000,
+		.wanted_tl3_clk = 98000000,
 #endif
-#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 			.wanted_ahb_clk = 0,
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
@@ -598,13 +509,20 @@ static struct usecase_config config_uc_melon_vc = {
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
 	.asrp_output_gain_type = (ASRP_VCPF_OUT_GAIN | ASRP_RX_OUT_GAIN),
+	.asrp_vcpf_out_gain = 0x059f,
+	.asrp_rx_out_gain = 0x0169,
 	.complex_clb_1 = uc_load_models_unload_all,
 	.complex_clb_2 = uc_stop_all_models,
+	.num_of_output_channels = 1,
+
 
 	.va_cfg_values = (u32 []){
+		(DBMDX_REGN_UART_SPEED |
+			DBMDX_REGV_UART_BAUD_RATE_3_Mhz),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
 		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
@@ -625,7 +543,7 @@ static struct usecase_config config_uc_melon_vc = {
 		(DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN),
 		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
 			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
-		(DBMDX_VA_USLEEP | 0x1388),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x1388),
 		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
 			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_TX),
 #if !defined(VA_I2S_MASTER)
@@ -675,9 +593,9 @@ static struct usecase_config config_uc_melon_vc = {
 	},
 #if !defined(VA_I2S_MASTER)
 #ifdef VC_RX_PROCESS_SUPPORTED
-	.num_of_va_cfg_values = 19,
+	.num_of_va_cfg_values = 20,
 #else
-	.num_of_va_cfg_values = 18,
+	.num_of_va_cfg_values = 19,
 #endif
 #else
 #ifdef VC_RX_PROCESS_SUPPORTED
@@ -700,15 +618,21 @@ static struct usecase_config config_uc_melon_vc = {
 #else
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_SAR_IIR_FILTER_SD_ALIGN_D8D |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 #endif
 		0x0000,
 		0x0000,
 		0x0000 },
+
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
-	.mic_freq = 1536000,
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-	.mic_freq = 384000,
+	.mic_freq = { 384000, 0, 0, 0 },
 #endif
 	.num_of_va_ve_cfg_values = 0,
 	.audio_routing_config = {
@@ -772,7 +696,7 @@ static struct usecase_config config_uc_melon_vc = {
 				DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 #endif /* DBMDX_MELON_SRATE_48000 */
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP0),
 
@@ -899,7 +823,7 @@ static struct usecase_config config_uc_melon_vc = {
 				DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 #endif /* DBMDX_MELON_SRATE_48000 */
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP2),
 
@@ -973,14 +897,6 @@ static struct usecase_config config_uc_melon_vc = {
 #endif
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
 
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
-					DBMDX_REGV_TDM0_TX_EN |
-#ifdef VC_RX_PROCESS_SUPPORTED
-					DBMDX_REGV_TDM0_TX_EN |
-#endif
-			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#endif
 
 	.send_va_ve_start_cmd = false,
 };
@@ -1019,25 +935,33 @@ static struct usecase_config config_uc_melon_production = {
 	.clock_config_va = {
 			.wanted_pll = 0,
 			.wanted_tl3_clk = 98000000,
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 			.wanted_ahb_clk = 0,
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
 		},
 
-	.usecase_requires_amodel = false,
+	.usecase_requires_amodel = true,
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
-	.asrp_output_gain_type = (ASRP_VCPF_OUT_GAIN | ASRP_RX_OUT_GAIN),
-	.complex_clb_1 = uc_load_models_unload_all,
-	.complex_clb_2 = uc_stop_all_models,
+	.asrp_output_gain_type = 0,
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = melon_uc_production_model_config,
+	.num_of_output_channels = 4,
 
 	.va_cfg_values = (u32 []){
+		(DBMDX_REGN_UART_SPEED |
+			DBMDX_REGV_UART_BAUD_RATE_3_Mhz),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
 		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_VT_AUDIO_HISTORY_CFG |
+			DBMDX_REGV_SELECT_VT_NONE |
+			DBMDX_REGV_HIST_POINT_IS_SWITCH_TO_BUFFER),
 		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
 			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_RX),
 #ifdef VA_I2S_MASTER
@@ -1063,9 +987,9 @@ static struct usecase_config config_uc_melon_production = {
 #endif
 	},
 #ifdef VA_I2S_MASTER
-	.num_of_va_cfg_values = 8,
+	.num_of_va_cfg_values = 9,
 #else
-	.num_of_va_cfg_values = 7,
+	.num_of_va_cfg_values = 8,
 #endif
 
 	.config_mics = MIC_CONFIG_BY_USECASE,
@@ -1089,6 +1013,11 @@ static struct usecase_config config_uc_melon_production = {
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_SYNCED_START |
 		 DBMDX_REGV_SAR_IIR_FILTER_SD_ALIGN_D8D |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
@@ -1096,10 +1025,11 @@ static struct usecase_config config_uc_melon_production = {
 #endif
 		 0x0000,
 		 0x0000 },
+
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
-	.mic_freq = 1536000,
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-	.mic_freq = 384000,
+	.mic_freq = { 384000, 0, 0, 0 },
 #endif
 	.num_of_va_ve_cfg_values = 0,
 

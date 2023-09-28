@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -26,23 +19,26 @@
 #include <linux/math64.h>
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
+#include <linux/regulator/driver.h>
 
-#include <mt-plat/upmu_common.h>
-#include <mt-plat/charger_type.h>
-#include <mt-plat/aee.h>
 #include <mt-plat/mtk_boot.h>
-#include <mtk_charger_intf.h>
-#include <mtk_pe20_intf.h>
+#include <mtk_musb.h>
+
+#include <charger_class.h>
+#include <mtk_charger.h>
 
 #include "inc/mt6370_pmu_fled.h"
 #include "inc/mt6370_pmu_charger.h"
 #include "inc/mt6370_pmu.h"
+#include <tcpm.h>
 
-#define MT6370_PMU_CHARGER_DRV_VERSION	"1.1.25_MTK"
+#define MT6370_PMU_CHARGER_DRV_VERSION	"1.1.29_MTK"
 
 static bool dbg_log_en;
 module_param(dbg_log_en, bool, 0644);
 bool factory_discharge_flag = false;
+bool ship_mode_flag = false;
+
 /* ======================= */
 /* MT6370 Charger Variable */
 /* ======================= */
@@ -70,6 +66,17 @@ enum mt6370_pmu_chg_type {
 	MT6370_CHG_TYPE_MAX,
 };
 
+static enum power_supply_usb_type mt6370_charger_usb_types[] = {
+	POWER_SUPPLY_USB_TYPE_UNKNOWN,
+	POWER_SUPPLY_USB_TYPE_SDP,
+	POWER_SUPPLY_USB_TYPE_DCP,
+	POWER_SUPPLY_USB_TYPE_CDP,
+	POWER_SUPPLY_USB_TYPE_C,
+	POWER_SUPPLY_USB_TYPE_PD,
+	POWER_SUPPLY_USB_TYPE_PD_DRP,
+	POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID
+};
+
 enum mt6370_usbsw_state {
 	MT6370_USBSW_CHG = 0,
 	MT6370_USBSW_USB,
@@ -85,9 +92,15 @@ struct mt6370_pmu_charger_desc {
 	u32 ircmp_resistor;
 	u32 ircmp_vclamp;
 	u32 dc_wdt;
+	u32 lbp_hys_sel;
+	u32 lbp_dt;
+	u32 bc12_sel;
 	bool en_te;
 	bool en_wdt;
 	bool en_polling;
+	bool disable_vlgc;
+	bool fast_unknown_ta_dect;
+	bool post_aicl;
 	const char *chg_dev_name;
 	const char *ls_dev_name;
 };
@@ -109,30 +122,44 @@ struct mt6370_pmu_charger_data {
 	struct mutex ieoc_lock;
 	struct mutex tchg_lock;
 	struct device *dev;
-	struct power_supply *psy;
 	wait_queue_head_t wait_queue;
-	enum charger_type chg_type;
 	bool pwr_rdy;
 	u8 irq_flag[MT6370_CHG_IRQIDX_MAX];
 	int aicr_limit;
 	u32 zcv;
 	bool adc_hang;
 	bool bc12_en;
+	int psy_usb_type;
 	u32 hidden_mode_cnt;
 	u32 ieoc;
 	u32 ichg;
+	u32 ichg_dis_chg;
+	u32 mivr;
 	bool ieoc_wkard;
+	bool dcd_timeout;
 	atomic_t bc12_cnt;
 	atomic_t bc12_wkard;
 	int tchg;
 #ifdef CONFIG_TCPC_CLASS
 	atomic_t tcpc_usb_connected;
+
+	struct power_supply *chg_psy;
+	struct tcpc_device *tcpc_dev;
+	struct notifier_block pd_nb;
+	struct completion chrdet_start;
+	struct task_struct *attach_task;
+	struct mutex attach_lock;
+	bool attach;
+	bool tcpc_kpoc;
 #else
 	struct work_struct chgdet_work;
 #endif /* CONFIG_TCPC_CLASS */
-	bool mivr_irq_en;
-	struct delayed_work mivr_irqen_work;
+	struct delayed_work mivr_dwork;
+	struct power_supply_desc psy_desc;
+	struct power_supply *psy;
+	struct regulator_dev *otg_rdev;
 	bool hz_mode;
+
 };
 
 /* These default values will be used if there's no property in dts */
@@ -154,6 +181,7 @@ static struct mt6370_pmu_charger_desc mt6370_default_chg_desc = {
 	.en_te = true,
 	.en_wdt = true,
 	.en_polling = false,
+	.post_aicl = true,
 	.chg_dev_name = "primary_chg",
 	.ls_dev_name = "primary_load_switch",
 };
@@ -162,10 +190,6 @@ static struct mt6370_pmu_charger_desc mt6370_default_chg_desc = {
 static const u32 mt6370_otg_oc_threshold[] = {
 	500000, 700000, 1100000, 1300000, 1800000, 2100000, 2400000, 3000000,
 }; /* uA */
-
-static const u32 mt6370_dc_vbatov_lvl[] = {
-	104, 108, 119,
-}; /* % * VOREG */
 
 static const u32 mt6370_dc_wdt[] = {
 	0, 125000, 250000, 500000, 1000000, 2000000, 4000000, 8000000,
@@ -196,8 +220,8 @@ static const unsigned char mt6370_val_en_hidden_mode[] = {
 };
 
 enum mt6370_iin_limit_sel {
-	MT6370_IIMLMTSEL_AICR_3250 = 0,
-	MT6370_IIMLMTSEL_CHG_TYPE,
+	MT6370_IINLMTSEL_AICR_3250 = 0,
+	MT6370_IINLMTSEL_CHG_TYPE,
 	MT6370_IINLMTSEL_AICR,
 	MT6370_IINLMTSEL_LOWER_LEVEL, /* lower of above three */
 };
@@ -294,7 +318,7 @@ static const unsigned char mt6370_chg_reg_addr[] = {
 	MT6370_PMU_REG_ADCDATAH,
 	MT6370_PMU_REG_ADCDATAL,
 	MT6370_PMU_REG_CHGCTRL19,
-	MT6370_PMU_REG_VDDA_SUPPLY,
+	MT6370_PMU_REG_VDDASUPPLY,
 	MT6370_PMU_REG_CHGSTAT1,
 	MT6370_PMU_REG_CHGSTAT2,
 	MT6370_PMU_REG_CHGSTAT3,
@@ -305,7 +329,6 @@ static const unsigned char mt6370_chg_reg_addr[] = {
 	MT6370_PMU_REG_DICHGSTAT,
 	MT6370_PMU_REG_OVPCTRLSTAT,
 };
-
 int vbus_gpio = -1;
 int pogo2_en = -1;
 /* ===================================================================== */
@@ -316,9 +339,6 @@ static int mt6370_get_aicr(struct charger_device *chg_dev, u32 *uA);
 static int mt6370_set_ichg(struct charger_device *chg_dev, u32 uA);
 static int mt6370_get_ichg(struct charger_device *chg_dev, u32 *uA);
 static int mt6370_enable_charging(struct charger_device *chg_dev, bool en);
-#ifdef CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT
-static int mt6370_inform_psy_changed(struct mt6370_pmu_charger_data *chg_data);
-#endif
 
 static inline void mt6370_chg_irq_set_flag(
 	struct mt6370_pmu_charger_data *chg_data, u8 *irq, u8 mask)
@@ -427,29 +447,6 @@ static inline void mt6370_enable_irq(struct mt6370_pmu_charger_data *chg_data,
 		dev_err(chg_data->dev, "%s: get plat res fail\n", __func__);
 }
 
-static void mt6370_mivr_irqen_work_handler(struct work_struct *work);
-static inline void mt6370_enable_mivr_irq(
-			      struct mt6370_pmu_charger_data *chg_data, bool en)
-{
-	cancel_delayed_work(&chg_data->mivr_irqen_work);
-	if (en && !chg_data->mivr_irq_en) {
-		mt6370_enable_irq(chg_data, "chg_mivr", true);
-		chg_data->mivr_irq_en = true;
-	} else if (!en && chg_data->mivr_irq_en) {
-		mt6370_enable_irq(chg_data, "chg_mivr", false);
-		chg_data->mivr_irq_en = false;
-	}
-}
-
-static void mt6370_mivr_irqen_work_handler(struct work_struct *work)
-{
-	struct mt6370_pmu_charger_data *chg_data = container_of(work,
-		struct mt6370_pmu_charger_data, mivr_irqen_work.work);
-
-	dev_info(chg_data->dev, "%s\n", __func__);
-	mt6370_enable_mivr_irq(chg_data, true);
-}
-
 static int mt6370_set_fast_charge_timer(
 	struct mt6370_pmu_charger_data *chg_data, u32 hour)
 {
@@ -475,21 +472,6 @@ static int mt6370_set_fast_charge_timer(
 	);
 
 	return ret;
-}
-
-static int mt6370_set_usbsw_state(struct mt6370_pmu_charger_data *chg_data,
-	int state)
-{
-#ifdef CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT
-	dev_info(chg_data->dev, "%s: state = %d\n", __func__, state);
-
-	if (state == MT6370_USBSW_CHG)
-		Charger_Detect_Init();
-	else
-		Charger_Detect_Release();
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT */
-
-	return 0;
 }
 
 static int mt6370_enable_hidden_mode(struct mt6370_pmu_charger_data *chg_data,
@@ -528,12 +510,13 @@ out:
 }
 
 static void diff(struct mt6370_pmu_charger_data *chg_data, int index,
-	struct timespec start, struct timespec end) {
+	struct timespec start, struct timespec end)
+{
 	struct timespec temp;
 
 	temp = timespec_sub(end, start);
 	if (temp.tv_sec > 0) {
-		//BUG_ON(1);
+		/* BUG_ON(1); */
 		dev_info(chg_data->dev, "%s: duration[%d] %d %ld\n", __func__,
 			index, (int)temp.tv_sec, temp.tv_nsec);
 	}
@@ -688,7 +671,7 @@ static int mt6370_get_adc(struct mt6370_pmu_charger_data *chg_data,
 		__func__, adc_sel, adc_data[0], adc_data[1]);
 
 	mt_dbg(chg_data->dev,
-		"%s: 0x4e~51 = (0x%02X, 0x%02X, 0x%02X, 0x%02X)\n", __func__,
+		"%s: 0x4E~51 = (0x%02X, 0x%02X, 0x%02X, 0x%02X)\n", __func__,
 		adc_data[2], adc_data[3], adc_data[4], adc_data[5]);
 
 	/* Calculate ADC value */
@@ -734,8 +717,46 @@ out:
 	return ret;
 }
 
-static int __mt6370_enable_chgdet_flow(struct mt6370_pmu_charger_data *chg_data,
-	bool en)
+#ifndef CONFIG_MT6370_DCDTOUT_SUPPORT
+static int __maybe_unused mt6370_enable_dcd_tout(
+			      struct mt6370_pmu_charger_data *chg_data, bool en)
+{
+	dev_info(chg_data->dev, "%s en = %d\n", __func__, en);
+	return (en ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
+		(chg_data->chip, MT6370_PMU_REG_DEVICETYPE,
+		 MT6370_MASK_DCDTOUTEN);
+}
+
+static int __maybe_unused mt6370_is_dcd_tout_enable(
+			     struct mt6370_pmu_charger_data *chg_data, bool *en)
+{
+	int ret;
+
+	ret = mt6370_pmu_reg_read(chg_data->chip, MT6370_PMU_REG_DEVICETYPE);
+	if (ret < 0) {
+		*en = false;
+		return ret;
+	}
+	*en = (ret & MT6370_MASK_DCDTOUTEN ? true : false);
+	return 0;
+}
+#endif
+
+static int mt6370_set_usbsw_state(struct mt6370_pmu_charger_data *chg_data,
+	int state)
+{
+	dev_info(chg_data->dev, "%s: state = %d\n", __func__, state);
+
+	if (state == MT6370_USBSW_CHG)
+		Charger_Detect_Init();
+	else
+		Charger_Detect_Release();
+
+	return 0;
+}
+
+static int __maybe_unused __mt6370_enable_chgdet_flow(
+			      struct mt6370_pmu_charger_data *chg_data, bool en)
 {
 	int ret = 0;
 	enum mt6370_usbsw_state usbsw =
@@ -751,27 +772,40 @@ static int __mt6370_enable_chgdet_flow(struct mt6370_pmu_charger_data *chg_data,
 	return ret;
 }
 
-static int mt6370_enable_chgdet_flow(struct mt6370_pmu_charger_data *chg_data,
-	bool en)
+static int __maybe_unused mt6370_enable_chgdet_flow(
+			      struct mt6370_pmu_charger_data *chg_data, bool en)
 {
-	int i, ret = 0;
+	int ret = 0;
+#if IS_ENABLED(CONFIG_USB_MTK_HDRC)
+	int i;
 #ifndef CONFIG_TCPC_CLASS
 	int vbus = 0;
 #endif /* !CONFIG_TCPC_CLASS */
 	const int max_wait_cnt = 200;
+#endif /* CONFIG_USB_MTK_HDRC */
+#ifndef CONFIG_MT6370_DCDTOUT_SUPPORT
+	bool dcd_en = false;
+#endif /* CONFIG_MT6370_DCDTOUT_SUPPORT */
 
-#ifdef CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT
+#ifdef FIXME /* TODO: wait get_boot_mode */
 	if (en && is_meta_mode()) {
 		/* Skip charger type detection to speed up meta boot.*/
 		dev_notice(chg_data->dev, "force Standard USB Host in meta\n");
 		chg_data->pwr_rdy = true;
-		chg_data->chg_type = STANDARD_HOST;
-		mt6370_inform_psy_changed(chg_data);
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
+		power_supply_changed(chg_data->psy);
 		return 0;
 	}
 #endif
 
 	if (en) {
+#ifndef CONFIG_MT6370_DCDTOUT_SUPPORT
+		ret = mt6370_is_dcd_tout_enable(chg_data, &dcd_en);
+		if (!dcd_en)
+			msleep(180);
+#endif /* CONFIG_MT6370_DCDTOUT_SUPPORT */
+#if IS_ENABLED(CONFIG_USB_MTK_HDRC)
 		/* Workaround for CDP port */
 		for (i = 0; i < max_wait_cnt; i++) {
 			if (is_usb_rdy())
@@ -799,59 +833,12 @@ static int mt6370_enable_chgdet_flow(struct mt6370_pmu_charger_data *chg_data,
 			dev_err(chg_data->dev, "%s: CDP timeout\n", __func__);
 		else
 			dev_info(chg_data->dev, "%s: CDP free\n", __func__);
+#endif /* CONFIG_USB_MTK_HDRC */
 	}
 
 	mutex_lock(&chg_data->bc12_access_lock);
 	ret = __mt6370_enable_chgdet_flow(chg_data, en);
 	mutex_unlock(&chg_data->bc12_access_lock);
-	return ret;
-}
-
-/* Hardware pin current limit */
-static int mt6370_enable_ilim(struct mt6370_pmu_charger_data *chg_data, bool en)
-{
-	int ret = 0;
-
-	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
-
-	ret = (en ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
-		(chg_data->chip, MT6370_PMU_REG_CHGCTRL3, MT6370_MASK_ILIM_EN);
-
-	return ret;
-}
-
-#ifdef CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT
-static int mt6370_inform_psy_changed(struct mt6370_pmu_charger_data *chg_data)
-{
-	int ret = 0;
-	union power_supply_propval propval;
-
-	dev_info(chg_data->dev, "%s: pwr_rdy = %d, type = %d\n", __func__,
-		chg_data->pwr_rdy, chg_data->chg_type);
-
-	/* Get chg type det power supply */
-	chg_data->psy = power_supply_get_by_name("charger");
-	if (!chg_data->psy) {
-		dev_notice(chg_data->dev, "%s: get power supply failed\n",
-			__func__);
-		return -EINVAL;
-	}
-
-	/* Inform chg det power supply */
-	propval.intval = chg_data->pwr_rdy;
-	ret = power_supply_set_property(chg_data->psy, POWER_SUPPLY_PROP_ONLINE,
-		&propval);
-	if (ret < 0)
-		dev_err(chg_data->dev, "%s: psy online failed, ret = %d\n",
-			__func__, ret);
-
-	propval.intval = chg_data->chg_type;
-	ret = power_supply_set_property(chg_data->psy,
-		POWER_SUPPLY_PROP_CHARGE_TYPE, &propval);
-	if (ret < 0)
-		dev_err(chg_data->dev, "%s: psy type failed, ret = %d\n",
-			__func__, ret);
-
 	return ret;
 }
 
@@ -917,13 +904,15 @@ out:
 	return ret;
 }
 
+static int mt6370_enable_power_path(struct charger_device *chg_dev, bool en);
 static int __mt6370_chgdet_handler(struct mt6370_pmu_charger_data *chg_data)
 {
 	int ret = 0;
-	bool pwr_rdy = false, inform_psy = true;
-	u8 usb_status = 0;
+	bool pwr_rdy = false;
+	u8 usb_status = 0, chip_vid = chg_data->chip->chip_vid;
 
 	dev_info(chg_data->dev, "%s\n", __func__);
+
 #ifdef CONFIG_TCPC_CLASS
 	pwr_rdy = atomic_read(&chg_data->tcpc_usb_connected);
 #else
@@ -941,23 +930,29 @@ static int __mt6370_chgdet_handler(struct mt6370_pmu_charger_data *chg_data)
 		atomic_read(&chg_data->bc12_wkard) == 0) {
 		dev_info(chg_data->dev, "%s: pwr rdy(%d) is the same\n",
 			__func__, pwr_rdy);
-		if (!pwr_rdy) {
-			inform_psy = false;
+		if (!pwr_rdy)
 			goto out;
-		}
 		return 0;
 	}
 	chg_data->pwr_rdy = pwr_rdy;
 
 	/* plug out */
 	if (!pwr_rdy) {
-		chg_data->chg_type = CHARGER_UNKNOWN;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		atomic_set(&chg_data->bc12_cnt, 0);
 		goto out;
 	}
 	atomic_inc(&chg_data->bc12_cnt);
 
 	/* plug in */
+	if (chg_data->dcd_timeout) {
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
+		chg_data->dcd_timeout = false;
+		goto dcd_timeout;
+	}
+
 	ret = mt6370_pmu_reg_read(chg_data->chip, MT6370_PMU_REG_USBSTATUS1);
 	if (ret < 0) {
 		dev_err(chg_data->dev, "%s: read chg type fail\n", __func__);
@@ -970,25 +965,35 @@ static int __mt6370_chgdet_handler(struct mt6370_pmu_charger_data *chg_data)
 		dev_info(chg_data->dev, "%s: under going...\n", __func__);
 		return ret;
 	case MT6370_CHG_TYPE_SDP:
-		chg_data->chg_type = STANDARD_HOST;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 		break;
 	case MT6370_CHG_TYPE_SDPNSTD:
-		chg_data->chg_type = NONSTANDARD_CHARGER;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_DCP;
 		break;
 	case MT6370_CHG_TYPE_CDP:
-		chg_data->chg_type = CHARGING_HOST;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB_CDP;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_CDP;
 		break;
 	case MT6370_CHG_TYPE_DCP:
-		chg_data->chg_type = STANDARD_CHARGER;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_USB_DCP;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_DCP;
 		break;
 	default:
-		chg_data->chg_type = CHARGER_UNKNOWN;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		chg_data->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
 		break;
 	}
 
+	dev_info(chg_data->dev, "%s chg_type:%d, pwr_rdy:%d\n",
+		__func__, chg_data->psy_usb_type, chg_data->pwr_rdy);
+
 	/* BC12 workaround (NONSTD -> STD) */
 	if (atomic_read(&chg_data->bc12_cnt) < 3 &&
-		chg_data->chg_type == STANDARD_HOST) {
+		chg_data->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP &&
+		(chip_vid == RT5081_VENDOR_ID ||
+		 chip_vid == MT6370_VENDOR_ID)) {
 		ret = mt6370_bc12_workaround(chg_data);
 		/* Workaround success, wait for next event */
 		if (ret >= 0) {
@@ -1008,14 +1013,18 @@ static int __mt6370_chgdet_handler(struct mt6370_pmu_charger_data *chg_data)
 out:
 	atomic_set(&chg_data->bc12_wkard, 0);
 
+dcd_timeout:
+	mt6370_enable_power_path(chg_data->chg_dev,
+		chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_UNKNOWN);
 	/* Turn off USB charger detection */
-	ret = __mt6370_enable_chgdet_flow(chg_data, false);
-	if (ret < 0)
-		dev_err(chg_data->dev, "%s: disable chrdet fail\n", __func__);
+	if (chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_DCP) {
+		ret = __mt6370_enable_chgdet_flow(chg_data, false);
+		if (ret < 0)
+			dev_notice(chg_data->dev, "%s: disable chgdet fail\n",
+				   __func__);
+	}
 
-	if (inform_psy)
-		mt6370_inform_psy_changed(chg_data);
-
+	power_supply_changed(chg_data->psy);
 	return ret;
 }
 
@@ -1028,7 +1037,6 @@ static int mt6370_chgdet_handler(struct mt6370_pmu_charger_data *chg_data)
 	mutex_unlock(&chg_data->bc12_access_lock);
 	return ret;
 }
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT */
 
 /* Select IINLMTSEL */
 static int mt6370_select_input_current_limit(
@@ -1045,6 +1053,19 @@ static int mt6370_select_input_current_limit(
 		MT6370_MASK_IINLMTSEL,
 		sel << MT6370_SHIFT_IINLMTSEL
 	);
+
+	return ret;
+}
+
+/* Hardware pin current limit */
+static int mt6370_enable_ilim(struct mt6370_pmu_charger_data *chg_data, bool en)
+{
+	int ret = 0;
+
+	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
+
+	ret = (en ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
+		(chg_data->chip, MT6370_PMU_REG_CHGCTRL3, MT6370_MASK_ILIM_EN);
 
 	return ret;
 }
@@ -1215,7 +1236,7 @@ static int __mt6370_get_mivr(struct mt6370_pmu_charger_data *chg_data,
 	if (ret < 0)
 		return ret;
 
-	reg_mivr = ((ret & MT6370_MASK_MIVR) >> MT6370_SHIFT_MIVR) & 0xFF;
+	reg_mivr = (ret & MT6370_MASK_MIVR) >> MT6370_SHIFT_MIVR;
 	*mivr = mt6370_find_closest_real_value(
 		MT6370_MIVR_MIN,
 		MT6370_MIVR_MAX,
@@ -1230,8 +1251,7 @@ static int __mt6370_set_ieoc(struct mt6370_pmu_charger_data *chg_data, u32 ieoc)
 {
 	int ret = 0;
 	u8 reg_ieoc = 0;
-
-	ieoc = ieoc*1000;
+    ieoc = ieoc*1000;
 	/* IEOC workaround */
 	if (chg_data->ieoc_wkard)
 		ieoc += 100000; /* 100mA */
@@ -1349,7 +1369,7 @@ static int __mt6370_set_mivr(struct mt6370_pmu_charger_data *chg_data, u32 uV)
 {
 	int ret = 0;
 	u8 reg_mivr = 0;
-
+	
 	if(factory_discharge_flag)
 	{
 		printk("===============factory discharing=========set mivr return=====\r\n");
@@ -1403,6 +1423,36 @@ static int __mt6370_set_aicr(struct mt6370_pmu_charger_data *chg_data, u32 uA)
 	);
 
 	return ret;
+}
+
+static inline int mt6370_post_aicl_measure(struct charger_device *chg_dev,
+					   u32 start, u32 stop, u32 step,
+					   u32 *measure)
+{
+	struct mt6370_pmu_charger_data *chg_data =
+		dev_get_drvdata(&chg_dev->dev);
+	int cur, ret;
+
+	mt_dbg(chg_data->dev,
+	       "%s: post_aicc = (%d, %d, %d)\n", __func__, start, stop, step);
+	for (cur = start; cur < stop; cur += step) {
+		/* set_aicr to cur */
+		ret = __mt6370_set_aicr(chg_data, cur + step);
+		if (ret < 0)
+			return ret;
+		usleep_range(150, 200);
+		ret = mt6370_pmu_reg_read(chg_data->chip,
+					  MT6370_PMU_REG_CHGSTAT1);
+		if (ret < 0)
+			return ret;
+		/* read mivr stat */
+		if (ret & MT6370_MASK_CHG_MIVR)
+			break;
+	}
+	if (cur > stop)
+		cur = stop;
+	*measure = cur;
+	return 0;
 }
 
 static int __mt6370_run_aicl(struct mt6370_pmu_charger_data *chg_data)
@@ -1470,6 +1520,18 @@ static int __mt6370_run_aicl(struct mt6370_pmu_charger_data *chg_data)
 	if (ret < 0)
 		goto unlock_out;
 
+	if (chg_data->chg_desc->post_aicl == false)
+		goto skip_post_aicl;
+
+	dev_info(chg_data->dev, "%s: aicc pre val = %d\n", __func__, aicr);
+	/* always start/end aicc_val/aicc_val+200mA */
+	ret = mt6370_post_aicl_measure(chg_data->chg_dev, aicr,
+				       aicr + 200000, 50000, &aicr);
+	if (ret < 0)
+		goto out;
+	dev_info(chg_data->dev, "%s: aicc post val = %d\n", __func__, aicr);
+
+skip_post_aicl:
 	chg_data->aicr_limit = aicr;
 	dev_info(chg_data->dev, "%s: OK, aicr upper bound = %dmA\n", __func__,
 		aicr / 1000);
@@ -1481,8 +1543,7 @@ out:
 	return ret;
 }
 
-#if defined(CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
+#ifndef CONFIG_TCPC_CLASS
 static void mt6370_chgdet_work_handler(struct work_struct *work)
 {
 	int ret = 0;
@@ -1524,7 +1585,7 @@ static void mt6370_chgdet_work_handler(struct work_struct *work)
 	if (ret < 0)
 		dev_err(chg_data->dev, "%s: en bc12 fail\n", __func__);
 }
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
+#endif /* !CONFIG_TCPC_CLASS */
 
 static int __mt6370_get_ichg(struct mt6370_pmu_charger_data *chg_data,
 	u32 *ichg)
@@ -1566,10 +1627,11 @@ static int __mt6370_set_ichg(struct mt6370_pmu_charger_data *chg_data, u32 uA)
 {
 	int ret = 0;
 	u8 reg_ichg = 0;
+	u8 chip_vid = chg_data->chip->chip_vid;
 
 	uA = (uA < 500000) ? 500000 : uA;
 
-	if (chg_data->chip->chip_vid == 0xe0) {
+	if (chip_vid == RT5081_VENDOR_ID || chip_vid == MT6370_VENDOR_ID) {
 		ret = mt6370_ichg_workaround(chg_data, uA);
 		if (ret < 0)
 			dev_info(chg_data->dev, "%s: workaround fail\n",
@@ -1600,7 +1662,7 @@ static int __mt6370_set_ichg(struct mt6370_pmu_charger_data *chg_data, u32 uA)
 	/* Store Ichg setting */
 	__mt6370_get_ichg(chg_data, &chg_data->ichg);
 
-	if (chg_data->chip->chip_vid == 0xf0)
+	if (chip_vid != RT5081_VENDOR_ID && chip_vid != MT6370_VENDOR_ID)
 		goto bypass_ieoc_workaround;
 	/* Workaround to make IEOC accurate */
 	if (uA < 900000 && !chg_data->ieoc_wkard) { /* 900mA */
@@ -1727,18 +1789,50 @@ static int mt6370_set_ircmp_vclamp(struct mt6370_pmu_charger_data *chg_data,
 
 static int mt6370_enable_charging(struct charger_device *chg_dev, bool en)
 {
-	int ret = 0;
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
+	int ret = 0;
+	u32 ichg_ramp_t = 0;
 
 	mt_dbg(chg_data->dev, "%s: en = %d\n", __func__, en);
 
+	/* Workaround for avoiding vsys overshoot when charge disable */
+	mutex_lock(&chg_data->ichg_access_lock);
+	if (!en) {
+		if (chg_data->ichg <= 500000)
+			goto out;
+		chg_data->ichg_dis_chg = chg_data->ichg;
+		ichg_ramp_t = (chg_data->ichg - 500000) / 50000 * 2;
+		ret = mt6370_pmu_reg_update_bits(chg_data->chip,
+						 MT6370_PMU_REG_CHGCTRL7,
+						 MT6370_MASK_ICHG,
+						 0x04 << MT6370_SHIFT_ICHG);
+		if (ret < 0) {
+			dev_notice(chg_data->dev,
+				   "%s: set ichg fail\n", __func__);
+			goto out;
+		}
+		mdelay(ichg_ramp_t);
+	} else {
+		if (chg_data->ichg == chg_data->ichg_dis_chg) {
+			ret = __mt6370_set_ichg(chg_data, chg_data->ichg);
+			if (ret < 0)
+				dev_notice(chg_data->dev,
+					   "%s: set ichg fail\n", __func__);
+		}
+	}
+out:
 	ret = (en ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
 		(chg_data->chip, MT6370_PMU_REG_CHGCTRL2, MT6370_MASK_CHG_EN);
-	//add by jiahao
-	if (chg_data->hz_mode)
-		mt6370_enable_hz(chg_data, false);
-
+	if (ret < 0)
+		dev_notice(chg_data->dev, "%s: fail, en = %d\n", __func__, en);
+	mutex_unlock(&chg_data->ichg_access_lock);
+	if (chg_data->hz_mode){
+		if(en)
+			mt6370_enable_hz(chg_data, false);
+		else
+			mt6370_enable_hz(chg_data, true);
+	}
 	return ret;
 }
 
@@ -1841,26 +1935,27 @@ static int mt6370_enable_power_path(struct charger_device *chg_dev, bool en)
 	int ret = 0;
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
-	u32 mivr = en ? 4500000 : MT6370_MIVR_MAX;
+	u32 mivr = en ? chg_data->mivr : MT6370_MIVR_MAX;
 
 	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
-
+	
 	if(factory_discharge_flag)
 	{
 		printk("===============factory discharing=========power path return=====\r\n");
 		return 0;
 	}
+
 	/*
 	 * enable power path -> unmask mivr irq
 	 * mask mivr irq -> disable power path
 	 */
 	if (!en)
-		mt6370_enable_mivr_irq(chg_data, false);
+		mt6370_enable_irq(chg_data, "chg_mivr", false);
 
 	ret = __mt6370_set_mivr(chg_data, mivr);
 
 	if (en)
-		mt6370_enable_mivr_irq(chg_data, true);
+		mt6370_enable_irq(chg_data, "chg_mivr", true);
 
 	return ret;
 }
@@ -1986,7 +2081,8 @@ static int mt6370_set_mivr(struct charger_device *chg_dev, u32 uV)
 	}
 
 	ret = __mt6370_set_mivr(chg_data, uV);
-
+	if (ret >= 0)
+		chg_data->mivr = uV;
 	return ret;
 }
 
@@ -2031,11 +2127,11 @@ static int mt6370_set_otg_current_limit(struct charger_device *chg_dev, u32 uA)
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
 
-	reg_ilimit = mt6370_find_closest_reg_value_via_table(
-		mt6370_otg_oc_threshold,
-		ARRAY_SIZE(mt6370_otg_oc_threshold),
-		uA
-	);
+	/* Set higher OC threshold */
+	for (reg_ilimit = 0;
+	     reg_ilimit < ARRAY_SIZE(mt6370_otg_oc_threshold) - 1; reg_ilimit++)
+		if (uA <= mt6370_otg_oc_threshold[reg_ilimit])
+			break;
 
 	dev_info(chg_data->dev, "%s: ilimit = %d (0x%02X)\n", __func__, uA,
 		reg_ilimit);
@@ -2057,7 +2153,7 @@ static int mt6370_enable_otg(struct charger_device *chg_dev, bool en)
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
 	u8 hidden_val = en ? 0x00 : 0x0F;
-	u8 lg_slew_rate = en ? 0x7c : 0x73;
+	u8 lg_slew_rate = en ? 0x7C : 0x73;
 
 	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
 
@@ -2078,17 +2174,10 @@ static int mt6370_enable_otg(struct charger_device *chg_dev, bool en)
 
 	mt6370_enable_hidden_mode(chg_data, true);
 
-	/* Set OTG_OC to 500mA */
-	ret = mt6370_set_otg_current_limit(chg_dev, 500000);
-	if (ret < 0) {
-		dev_err(chg_data->dev, "%s: set otg oc failed\n", __func__);
-		goto out;
-	}
-
 	/*
 	 * Woraround :
 	 * slow Low side mos Gate driver slew rate for decline VBUS noise
-	 * reg[0x33] = 0x7c after entering OTG mode
+	 * reg[0x33] = 0x7C after entering OTG mode
 	 * reg[0x33] = 0x73 after leaving OTG mode
 	 */
 	ret = mt6370_pmu_reg_write(chg_data->chip, MT6370_PMU_REG_LG_CONTROL,
@@ -2109,13 +2198,6 @@ static int mt6370_enable_otg(struct charger_device *chg_dev, bool en)
 
 	/* Turn off USB charger detection/Enable WDT */
 	if (en) {
-#if 0
-		ret = mt6370_enable_chgdet_flow(chg_data, false);
-		if (ret < 0)
-			dev_err(chg_data->dev, "%s: disable usb chrdet fail\n",
-				__func__);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT */
-
 		if (chg_data->chg_desc->en_wdt) {
 			ret = mt6370_enable_wdt(chg_data, true);
 			if (ret < 0)
@@ -2138,9 +2220,6 @@ static int mt6370_enable_otg(struct charger_device *chg_dev, bool en)
 			dev_err(chg_data->dev, "%s: fail(%d)\n", __func__, ret);
 			goto err_en_otg;
 		}
-#if 0
-		mt6370_set_usbsw_state(chg_data, MT6370_USBSW_USB);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && CONFIG_TCPC_CLASS */
 	}
 
 	/*
@@ -2209,27 +2288,6 @@ int mt6370_is_otg(void)
 	return gpio_get_value(vbus_gpio);
 }
 
-int mt6370_is_pogo_enable(void)
-{
-	return gpio_get_value(pogo2_en);
-}
-
-
-static int mt6370_pogo_enable(struct charger_device *chg_dev, bool en)
-{
-	if(en)
-	{
-		gpio_set_value(pogo2_en,0);
-	}
-	else
-	{
-	gpio_set_value(pogo2_en,1);
-	}
-	printk("================%s================en[%d]===================\n", __func__, en);
-	return 0;
-}
-
-
 static int mt6370_factory_discharge(struct charger_device *chg_dev, bool en)
 {
 	printk("================%s================en[%d]===================\n", __func__, en);
@@ -2246,6 +2304,24 @@ static int mt6370_factory_discharge(struct charger_device *chg_dev, bool en)
 	return 0;
 }
 
+int mt6370_is_pogo_enable(void)
+{
+	return gpio_get_value(pogo2_en);
+}
+
+static int mt6370_pogo_enable(struct charger_device *chg_dev, bool en)
+{
+	if(en)
+		{
+			gpio_set_value(pogo2_en,0);
+		}
+		else
+		{
+		    gpio_set_value(pogo2_en,1);
+		}
+	printk("================%s================en[%d]===================\n", __func__, en);
+	return 0;
+}
 
 static int mt6370_enable_discharge(struct charger_device *chg_dev, bool en)
 {
@@ -2328,7 +2404,7 @@ static int mt6370_set_pep20_reset(struct charger_device *chg_dev)
 		dev_get_drvdata(&chg_dev->dev);
 
 	mutex_lock(&chg_data->pe_access_lock);
-	ret = mt6370_set_mivr(chg_dev, 4500000);
+	ret = mt6370_set_mivr(chg_dev, chg_data->mivr);
 	if (ret < 0)
 		goto out;
 
@@ -2409,6 +2485,7 @@ out:
 
 static int mt6370_set_pep20_efficiency_table(struct charger_device *chg_dev)
 {
+#ifdef FIXME /* TODO: without charger manager */
 	struct charger_manager *chg_mgr = NULL;
 
 	chg_mgr = charger_dev_get_drvdata(chg_dev);
@@ -2425,6 +2502,7 @@ static int mt6370_set_pep20_efficiency_table(struct charger_device *chg_dev)
 	chg_mgr->pe2.profile[7].vchr = 9000000;
 	chg_mgr->pe2.profile[8].vchr = 9500000;
 	chg_mgr->pe2.profile[9].vchr = 9500000;
+#endif
 	return 0;
 }
 
@@ -2465,7 +2543,7 @@ out:
 static int mt6370_is_charging_done(struct charger_device *chg_dev, bool *done)
 {
 	int ret = 0;
-	enum mt6370_charging_status chg_stat = MT6370_CHG_STATUS_READY;
+	unsigned int chg_stat = MT6370_CHG_STATUS_READY;
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
 
@@ -2513,7 +2591,7 @@ static int mt6370_enable_direct_charge(struct charger_device *chg_dev, bool en)
 	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
 
 	if (en) {
-		mt6370_enable_mivr_irq(chg_data, false);
+		mt6370_enable_irq(chg_data, "chg_mivr", false);
 
 		/* Enable bypass mode */
 		ret = mt6370_pmu_reg_set_bit(chg_data->chip,
@@ -2552,7 +2630,7 @@ disable_bypass:
 			__func__);
 
 out:
-	mt6370_enable_mivr_irq(chg_data, true);
+	mt6370_enable_irq(chg_data, "chg_mivr", true);
 	return ret;
 }
 
@@ -2787,15 +2865,13 @@ static int mt6370_dump_register(struct charger_device *chg_dev)
 	ret = mt6370_pmu_reg_block_read(chg_data->chip, MT6370_PMU_REG_CHGCTRL1,
 		2, chg_ctrl);
 
-	//if (chg_status == MT6370_CHG_STATUS_FAULT) {
+//	if (chg_status == MT6370_CHG_STATUS_FAULT) {
 		for (i = 0; i < ARRAY_SIZE(mt6370_chg_reg_addr); i++) {
 			ret = mt6370_pmu_reg_read(chg_data->chip,
 				mt6370_chg_reg_addr[i]);
 			if (ret < 0)
 				return ret;
 
-			printk("=======leon========%s: reg[0x%02X] = 0x%02X\n",
-				__func__, mt6370_chg_reg_addr[i], ret);
 			//dev_dbg(chg_data->dev, "%s: reg[0x%02X] = 0x%02X\n",
 			//	__func__, mt6370_chg_reg_addr[i], ret);
 		}
@@ -2825,11 +2901,14 @@ static int mt6370_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 {
 	int ret = 0;
 
-#if defined(CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT) && defined(CONFIG_TCPC_CLASS)
+#ifdef CONFIG_TCPC_CLASS
 	struct mt6370_pmu_charger_data *chg_data =
 		dev_get_drvdata(&chg_dev->dev);
 
 	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
+
+	if (chg_data->chg_desc->bc12_sel != 0)
+		return ret;
 
 	atomic_set(&chg_data->tcpc_usb_connected, en);
 
@@ -2843,7 +2922,7 @@ static int mt6370_enable_chg_type_det(struct charger_device *chg_dev, bool en)
 	ret = mt6370_enable_chgdet_flow(chg_data, true);
 	if (ret < 0)
 		dev_err(chg_data->dev, "%s: en bc12 fail(%d)\n", __func__, ret);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && CONFIG_TCPC_CLASS */
+#endif /* CONFIG_TCPC_CLASS */
 
 	return ret;
 }
@@ -2859,15 +2938,28 @@ static int mt6370_get_zcv(struct charger_device *chg_dev, u32 *uV)
 
 	return 0;
 }
+static int mt6370_enable_ship_mode(struct charger_device *chg_dev, bool en)
+{
+
+	ship_mode_flag = true;
+	return 0;
+}
 
 static int mt6370_do_event(struct charger_device *chg_dev, u32 event, u32 args)
 {
+	struct mt6370_pmu_charger_data *chg_data =
+		dev_get_drvdata(&chg_dev->dev);
+
+	if (!chg_data->psy) {
+		dev_notice(chg_data->dev, "%s: cannot get psy\n", __func__);
+		return -ENODEV;
+	}
+
 	switch (event) {
-	case EVENT_EOC:
-		charger_dev_notify(chg_dev, CHARGER_DEV_NOTIFY_EOC);
-		break;
+	case EVENT_FULL:
 	case EVENT_RECHARGE:
-		charger_dev_notify(chg_dev, CHARGER_DEV_NOTIFY_RECHG);
+	case EVENT_DISCHARGE:
+		power_supply_changed(chg_data->psy);
 		break;
 	default:
 		break;
@@ -2884,13 +2976,13 @@ static int mt6370_detect_apple_samsung_ta(
 	bool dp_0_9v = false, dp_1_5v = false, dp_2_3v = false, dm_2_3v = false;
 
 	/* Only SDP/CDP/DCP could possibly be Apple/Samsung TA */
-	if (chg_data->chg_type != STANDARD_HOST &&
-	    chg_data->chg_type != CHARGING_HOST &&
-	    chg_data->chg_type != STANDARD_CHARGER)
+	if (chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_SDP &&
+	    chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_CDP &&
+	    chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_DCP)
 		return -EINVAL;
 
-	if (chg_data->chg_type == STANDARD_HOST ||
-	    chg_data->chg_type == CHARGING_HOST) {
+	if (chg_data->psy_usb_type == POWER_SUPPLY_USB_TYPE_SDP ||
+	    chg_data->psy_usb_type == POWER_SUPPLY_USB_TYPE_CDP) {
 		ret = mt6370_pmu_reg_test_bit(chg_data->chip,
 			MT6370_PMU_REG_QCSTAT, MT6370_SHIFT_DCDTI_STAT,
 			&dcd_timeout);
@@ -2933,7 +3025,7 @@ static int mt6370_detect_apple_samsung_ta(
 	/* Samsung charger */
 	if (!dp_1_5v) {
 		dev_info(chg_data->dev, "%s: 0.9V < DP < 1.5V\n", __func__);
-		chg_data->chg_type = SAMSUNG_CHARGER;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 		return ret;
 	}
 
@@ -2965,19 +3057,19 @@ static int mt6370_detect_apple_samsung_ta(
 	if (!dp_2_3v && !dm_2_3v) {
 		dev_info(chg_data->dev, "%s: 1.5V < DP < 2.3V && DM < 2.3V\n",
 			__func__);
-		chg_data->chg_type = APPLE_0_5A_CHARGER;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 	} else if (!dp_2_3v && dm_2_3v) {
 		dev_info(chg_data->dev, "%s: 1.5V < DP < 2.3V && 2.3V < DM\n",
 			__func__);
-		chg_data->chg_type = APPLE_1_0A_CHARGER;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 	} else if (dp_2_3v && !dm_2_3v) {
 		dev_info(chg_data->dev, "%s: 2.3V < DP && DM < 2.3V\n",
 			__func__);
-		chg_data->chg_type = APPLE_2_1A_CHARGER;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 	} else {
 		dev_info(chg_data->dev, "%s: 2.3V < DP && 2.3V < DM\n",
 			__func__);
-		chg_data->chg_type = APPLE_2_4A_CHARGER;
+		chg_data->psy_usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 	}
 
 	return 0;
@@ -3062,17 +3154,21 @@ static irqreturn_t mt6370_pmu_chg_aicr_irq_handler(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static void mt6370_pmu_chg_mivr_dwork_handler(struct work_struct *work)
+{
+	struct mt6370_pmu_charger_data *chg_data = container_of(work,
+		struct mt6370_pmu_charger_data, mivr_dwork.work);
+
+	mt6370_enable_irq(chg_data, "chg_mivr", true);
+}
+
 static irqreturn_t mt6370_pmu_chg_mivr_irq_handler(int irq, void *data)
 {
 	int ret = 0, ibus = 0;
-	bool mivr_stat = 0;
-	struct mt6370_pmu_charger_data *chg_data =
-		(struct mt6370_pmu_charger_data *)data;
+	bool mivr_stat = false;
+	struct mt6370_pmu_charger_data *chg_data = data;
 
 	mt_dbg(chg_data->dev, "%s\n", __func__);
-	mt6370_enable_mivr_irq(chg_data, false);
-	schedule_delayed_work(&chg_data->mivr_irqen_work,
-			      msecs_to_jiffies(500));
 	ret = mt6370_pmu_reg_test_bit(chg_data->chip, MT6370_PMU_REG_CHGSTAT1,
 		MT6370_SHIFT_MIVR_STAT, &mivr_stat);
 	if (ret < 0) {
@@ -3100,6 +3196,8 @@ static irqreturn_t mt6370_pmu_chg_mivr_irq_handler(int irq, void *data)
 	}
 
 out:
+	mt6370_enable_irq(chg_data, "chg_mivr", false);
+	schedule_delayed_work(&chg_data->mivr_dwork, msecs_to_jiffies(500));
 	return IRQ_HANDLED;
 }
 
@@ -3409,24 +3507,24 @@ static irqreturn_t mt6370_pmu_bst_olpi_irq_handler(int irq, void *data)
 
 static irqreturn_t mt6370_pmu_attachi_irq_handler(int irq, void *data)
 {
-#ifdef CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT
 	struct mt6370_pmu_charger_data *chg_data =
 		(struct mt6370_pmu_charger_data *)data;
 
 	dev_info(chg_data->dev, "%s\n", __func__);
+
+	if (chg_data->chg_desc->bc12_sel != 0)
+		return IRQ_HANDLED;
 
 	/* Check bc12 enable flag */
 	mutex_lock(&chg_data->bc12_access_lock);
 	if (!chg_data->bc12_en) {
 		dev_err(chg_data->dev, "%s: bc12 disabled, ignore irq\n",
 			__func__);
-		mutex_unlock(&chg_data->bc12_access_lock);
-		return IRQ_HANDLED;
+		goto out;
 	}
+	__mt6370_chgdet_handler(chg_data);
+out:
 	mutex_unlock(&chg_data->bc12_access_lock);
-	mt6370_chgdet_handler(chg_data);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT */
-
 	return IRQ_HANDLED;
 }
 
@@ -3479,8 +3577,23 @@ static irqreturn_t mt6370_pmu_dcdti_irq_handler(int irq, void *data)
 {
 	struct mt6370_pmu_charger_data *chg_data =
 		(struct mt6370_pmu_charger_data *)data;
+	int ret = 0;
+	bool dcdt = false;
 
 	dev_info(chg_data->dev, "%s\n", __func__);
+	if (chg_data->chg_desc->fast_unknown_ta_dect &&
+	    chg_data->chg_desc->bc12_sel == 0) {
+		ret = mt6370_pmu_reg_test_bit(chg_data->chip,
+				MT6370_PMU_REG_USBSTATUS1,
+				MT6370_SHIFT_DCDT, &dcdt);
+		if (ret < 0 || !dcdt)
+			return IRQ_HANDLED;
+		dev_info(chg_data->dev, "%s: unknown TA Detected\n", __func__);
+		mutex_lock(&chg_data->bc12_access_lock);
+		chg_data->dcd_timeout = true;
+		__mt6370_chgdet_handler(chg_data);
+		mutex_unlock(&chg_data->bc12_access_lock);
+	}
 	return IRQ_HANDLED;
 }
 
@@ -3540,14 +3653,16 @@ static irqreturn_t mt6370_pmu_ovpctrl_swon_evt_irq_handler(int irq, void *data)
 
 static irqreturn_t mt6370_pmu_ovpctrl_uvp_d_evt_irq_handler(int irq, void *data)
 {
-#if defined(CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT) \
-&& !defined(CONFIG_TCPC_CLASS)
+#ifndef CONFIG_TCPC_CLASS
 	int ret = 0;
 	bool uvp_d = false, otg_mode = false;
 	struct mt6370_pmu_charger_data *chg_data =
 		(struct mt6370_pmu_charger_data *)data;
 
 	dev_err(chg_data->dev, "%s\n", __func__);
+
+	if (chg_data->chg_desc->bc12_sel != 0)
+		return IRQ_HANDLED;
 
 	/* Check UVP_D_STAT & OTG mode */
 	ret = mt6370_pmu_reg_test_bit(chg_data->chip,
@@ -3588,7 +3703,7 @@ static irqreturn_t mt6370_pmu_ovpctrl_uvp_d_evt_irq_handler(int irq, void *data)
 	ret = mt6370_chgdet_handler(chg_data);
 
 out:
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
+#endif /* !CONFIG_TCPC_CLASS */
 
 	return IRQ_HANDLED;
 }
@@ -3702,7 +3817,7 @@ static inline int mt_parse_dt(struct device *dev,
 	struct mt6370_pmu_charger_desc *chg_desc = NULL;
 	struct device_node *np = dev->of_node;
 	struct i2c_client *i2c = chg_data->chip->i2c;
-	int ret=-1;
+        int ret=-1;
 
 	dev_info(chg_data->dev, "%s\n", __func__);
 	chg_data->chg_desc = &mt6370_default_chg_desc;
@@ -3764,7 +3879,6 @@ static inline int mt_parse_dt(struct device *dev,
 	if (of_property_read_u32(np, "ircmp_vclamp",
 		&chg_desc->ircmp_vclamp) < 0)
 		dev_err(chg_data->dev, "%s: no ircmp vclamp\n", __func__);
-
 	#if (!defined(CONFIG_MTK_GPIO) || defined(CONFIG_MTK_GPIOLIB_STAND))
 	ret = of_get_named_gpio(np, "usb,vbus_gpio", 0);
 #else
@@ -3781,7 +3895,6 @@ static inline int mt_parse_dt(struct device *dev,
 		ret = gpio_direction_output(vbus_gpio,0);
 	}
 	
-
 	pogo2_en = of_get_named_gpio(np, "dock,pogo2_en", 0);
 	if(pogo2_en < 0)
 	{
@@ -3789,25 +3902,69 @@ static inline int mt_parse_dt(struct device *dev,
 	}
 	else
 	{
-		gpio_request(pogo2_en,"pogo2_en");
+		//gpio_request(pogo2_en,"pogo2_en");
 		ret = gpio_direction_output(pogo2_en,0);
-	}
+	}	
 
+	if (of_property_read_u32(np, "lbp_hys_sel", &chg_desc->lbp_hys_sel) < 0)
+		dev_err(chg_data->dev, "%s: no lbp_hys_sel\n", __func__);
+
+	if (of_property_read_u32(np, "lbp_dt", &chg_desc->lbp_dt) < 0)
+		dev_err(chg_data->dev, "%s: no lbp_dt\n", __func__);
+
+	if (of_property_read_u32(np, "bc12_sel", &chg_desc->bc12_sel) < 0)
+		dev_notice(chg_data->dev, "%s: no bc12_sel\n", __func__);
 
 	chg_desc->en_te = of_property_read_bool(np, "enable_te");
 	chg_desc->en_wdt = of_property_read_bool(np, "enable_wdt");
 	chg_desc->en_polling = of_property_read_bool(np, "enable_polling");
+	chg_desc->disable_vlgc = of_property_read_bool(np, "disable_vlgc");
+	chg_desc->fast_unknown_ta_dect =
+		of_property_read_bool(np, "fast_unknown_ta_dect");
+	chg_desc->post_aicl = of_property_read_bool(np, "post_aicl");
 
 	chg_data->chg_desc = chg_desc;
 
 	return 0;
 }
 
+static int mt6370_set_otglbp(
+	struct mt6370_pmu_charger_data *chg_data, u32 lbp_hys_sel, u32 lbp_dt)
+{
+	u8 reg_data = (lbp_hys_sel << MT6370_SHIFT_LBPHYS_SEL)
+		| (lbp_dt << MT6370_SHIFT_LBP_DT);
+
+	dev_info(chg_data->dev, "%s: otglbp(%d), dt(%d)\n",
+		__func__, lbp_hys_sel, lbp_dt);
+
+	return mt6370_pmu_reg_update_bits(
+		chg_data->chip, MT6370_PMU_REG_VDDASUPPLY,
+		MT6370_MASK_LBP, reg_data);
+}
+
+static int mt6370_disable_vlgc(
+		struct mt6370_pmu_charger_data *chg_data, bool dis)
+{
+	return (dis ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
+		(chg_data->chip, MT6370_PMU_REG_QCSTATUS1,
+		 MT6370_MASK_VLGC_DISABLE);
+}
+
+static int mt6370_enable_fast_unknown_ta_dect(
+		struct mt6370_pmu_charger_data *chg_data, bool en)
+{
+	return (en ? mt6370_pmu_reg_clr_bit : mt6370_pmu_reg_set_bit)
+		(chg_data->chip, MT6370_PMU_REG_USBSTATUS1,
+		 MT6370_MASK_FAST_UNKNOWN_TA_DECT);
+}
+
 static int mt6370_chg_init_setting(struct mt6370_pmu_charger_data *chg_data)
 {
 	int ret = 0;
 	struct mt6370_pmu_charger_desc *chg_desc = chg_data->chg_desc;
+#ifdef FIXME /* TODO: wait get_boot_mode */
 	u32 boot_mode = get_boot_mode();
+#endif
 
 	dev_info(chg_data->dev, "%s\n", __func__);
 
@@ -3829,18 +3986,22 @@ static int mt6370_chg_init_setting(struct mt6370_pmu_charger_data *chg_data)
 	if (ret < 0)
 		dev_err(chg_data->dev, "%s: set ichg failed\n", __func__);
 
+#ifdef FIXME /* TODO: wait get_boot_mode */
 	if (boot_mode == META_BOOT || boot_mode == ADVMETA_BOOT) {
 		ret = __mt6370_set_aicr(chg_data, 200000);
 		dev_info(chg_data->dev, "%s: set aicr to 200mA in meta mode\n",
 			__func__);
 	} else
+#endif
 		ret = __mt6370_set_aicr(chg_data, chg_desc->aicr);
+
 	if (ret < 0)
 		dev_err(chg_data->dev, "%s: set aicr failed\n", __func__);
 
 	ret = __mt6370_set_mivr(chg_data, chg_desc->mivr);
 	if (ret < 0)
 		dev_err(chg_data->dev, "%s: set mivr failed\n", __func__);
+	chg_data->mivr = chg_desc->mivr;
 
 	ret = __mt6370_set_cv(chg_data, chg_desc->cv);
 	if (ret < 0)
@@ -3895,10 +4056,33 @@ static int mt6370_chg_init_setting(struct mt6370_pmu_charger_data *chg_data)
 			"%s: set IR compensation vclamp failed\n", __func__);
 
 	/* Disable USB charger type detection first, no matter use it or not */
-	ret = mt6370_enable_chgdet_flow(chg_data, false);
+	ret = __mt6370_enable_chgdet_flow(chg_data, false);
 	if (ret < 0)
 		dev_err(chg_data->dev,
 			"%s: disable usb chrdet failed\n", __func__);
+
+	ret = mt6370_set_otglbp(
+		chg_data, chg_desc->lbp_hys_sel, chg_desc->lbp_dt);
+	if (ret < 0)
+		dev_err(chg_data->dev, "%s: set otg lbp fail\n", __func__);
+
+	ret = mt6370_disable_vlgc(chg_data, chg_desc->disable_vlgc);
+	if (ret < 0)
+		dev_err(chg_data->dev, "%s: set vlgc fail\n", __func__);
+
+	ret = mt6370_enable_fast_unknown_ta_dect(
+		chg_data, chg_desc->fast_unknown_ta_dect);
+	if (ret < 0) {
+		dev_err(chg_data->dev,
+			"%s: set fast unknown ta dect fail\n", __func__);
+	}
+
+#ifndef CONFIG_MT6370_DCDTOUT_SUPPORT
+	/* Disable DCD */
+	ret = mt6370_enable_dcd_tout(chg_data, false);
+	if (ret < 0)
+		dev_notice(chg_data->dev, "%s disable dcd fail\n", __func__);
+#endif
 
 	return ret;
 }
@@ -3916,8 +4100,6 @@ int mt6370_set_hz_mode(struct charger_device *chg_dev, bool en)
 	pr_err("mt6370_set_hz_mode:%s\n",en ? "enable":"disable");
 	return 0;
 }
-
-
 
 static struct charger_ops mt6370_chg_ops = {
 	/* Normal charging */
@@ -3955,15 +4137,16 @@ static struct charger_ops mt6370_chg_ops = {
 
 	/* Charger type detection */
 	.enable_chg_type_det = mt6370_enable_chg_type_det,
-
+	
+	.enable_ship_mode = mt6370_enable_ship_mode,
 	/* OTG */
 	.enable_otg = mt6370_enable_otg,
 	.set_boost_current_limit = mt6370_set_otg_current_limit,
 	.enable_discharge = mt6370_enable_discharge,
-	.is_otg = mt6370_is_otg,
-	.factory_discharge = mt6370_factory_discharge,
-	.pogo_enable = mt6370_pogo_enable,
-	.is_pogo_enable = mt6370_is_pogo_enable,
+    .is_otg = mt6370_is_otg,
+    .factory_discharge = mt6370_factory_discharge,
+    .pogo_enable = mt6370_pogo_enable,
+    .is_pogo_enable = mt6370_is_pogo_enable,
 	/* PE+/PE+20 */
 	.send_ta_current_pattern = mt6370_set_pep_current_pattern,
 	.set_pe20_efficiency_table = mt6370_set_pep20_efficiency_table,
@@ -4047,14 +4230,416 @@ static ssize_t shipping_mode_store(struct device *dev,
 
 static const DEVICE_ATTR_WO(shipping_mode);
 
+/* ======================= */
+/* MT6370 Power Supply Ops */
+/* ======================= */
+
+static int mt6370_charger_get_online(struct mt6370_pmu_charger_data *chg_data,
+				     bool *val)
+{
+#ifndef CONFIG_TCPC_CLASS
+	int ret;
+#endif
+	bool pwr_rdy = false;
+
+#ifdef CONFIG_TCPC_CLASS
+	mutex_lock(&chg_data->attach_lock);
+	pwr_rdy = chg_data->attach;
+	mutex_unlock(&chg_data->attach_lock);
+#else
+	ret = mt6370_pmu_reg_test_bit(chg_data->chip,
+		MT6370_PMU_REG_OVPCTRLSTAT,
+		MT6370_SHIFT_OVPCTRL_UVP_D_STAT, &pwr_rdy);
+	if (ret < 0) {
+		dev_notice(chg_data->dev,
+			"%s: read uvp_d_stat fail\n", __func__);
+		return ret;
+	}
+	pwr_rdy = !pwr_rdy;
+#endif
+	dev_info(chg_data->dev, "%s: online = %d\n", __func__, pwr_rdy);
+	*val = pwr_rdy;
+	return 0;
+}
+
+static int mt6370_charger_set_online(struct mt6370_pmu_charger_data *chg_data,
+				     const union power_supply_propval *val)
+{
+	return mt6370_enable_chg_type_det(chg_data->chg_dev, val->intval);
+}
+
+static int mt6370_charger_get_property(struct power_supply *psy,
+				       enum power_supply_property psp,
+				       union power_supply_propval *val)
+{
+	struct mt6370_pmu_charger_data *chg_data =
+						  power_supply_get_drvdata(psy);
+	enum mt6370_charging_status chg_stat = MT6370_CHG_STATUS_READY;
+	bool pwr_rdy = false, chg_en = false;
+	int ret = 0;
+
+	dev_dbg(chg_data->dev, "%s: prop = %d\n", __func__, psp);
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		ret = mt6370_charger_get_online(chg_data, &pwr_rdy);
+		val->intval = pwr_rdy;
+		break;
+	case POWER_SUPPLY_PROP_STATUS:
+		ret = mt6370_charger_get_online(chg_data, &pwr_rdy);
+		ret = mt6370_is_charging_enable(chg_data, &chg_en);
+		ret = mt6370_get_charging_status(chg_data, &chg_stat);
+		if (!pwr_rdy) {
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			return ret;
+		}
+		switch (chg_stat) {
+		case MT6370_CHG_STATUS_READY:
+			/* fallthrough */
+		case MT6370_CHG_STATUS_PROGRESS:
+			if (chg_en)
+				val->intval = POWER_SUPPLY_STATUS_CHARGING;
+			else
+				val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			break;
+		case MT6370_CHG_STATUS_DONE:
+			val->intval = POWER_SUPPLY_STATUS_FULL;
+			break;
+		case MT6370_CHG_STATUS_FAULT:
+			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+			break;
+		default:
+			ret = -ENODATA;
+			break;
+		}
+		break;
+	case POWER_SUPPLY_PROP_TYPE:
+		val->intval = chg_data->psy_desc.type;
+		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		val->intval = chg_data->psy_usb_type;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		if (chg_data->psy_desc.type == POWER_SUPPLY_TYPE_USB&& chg_data->psy_usb_type != POWER_SUPPLY_USB_TYPE_DCP)
+			val->intval = 500000;
+		else
+			val->intval = 0;
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+			val->intval = 5000000;
+		break;
+	default:
+		ret = -ENODATA;
+	}
+	return ret;
+}
+
+static int mt6370_charger_set_property(struct power_supply *psy,
+				       enum power_supply_property psp,
+				       const union power_supply_propval *val)
+{
+	struct mt6370_pmu_charger_data *chg_data =
+						  power_supply_get_drvdata(psy);
+	int ret;
+
+	dev_dbg(chg_data->dev, "%s: prop = %d\n", __func__, psp);
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		ret = mt6370_charger_set_online(chg_data, val);
+		break;
+	default:
+		ret = -EINVAL;
+	}
+
+	return ret;
+}
+
+static int mt6370_charger_property_is_writeable(struct power_supply *psy,
+						enum power_supply_property psp)
+{
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static enum power_supply_property mt6370_charger_properties[] = {
+	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_TYPE,
+	POWER_SUPPLY_PROP_USB_TYPE,
+	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+};
+
+static const struct power_supply_desc mt6370_charger_desc = {
+	.type			= POWER_SUPPLY_TYPE_USB,
+	.properties		= mt6370_charger_properties,
+	.num_properties		= ARRAY_SIZE(mt6370_charger_properties),
+	.get_property		= mt6370_charger_get_property,
+	.set_property		= mt6370_charger_set_property,
+	.property_is_writeable	= mt6370_charger_property_is_writeable,
+	.usb_types		= mt6370_charger_usb_types,
+	.num_usb_types		= ARRAY_SIZE(mt6370_charger_usb_types),
+};
+
+static char *mt6370_charger_supplied_to[] = {
+	"battery",
+	"mtk-master-charger"
+};
+
+static int mt6370_boost_enable(struct regulator_dev *rdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+
+	return mt6370_enable_otg(chg_data->chg_dev, true);
+}
+
+static int mt6370_boost_disable(struct regulator_dev *rdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+
+	return mt6370_enable_otg(chg_data->chg_dev, false);
+}
+
+static int mt6370_boost_is_enabled(struct regulator_dev *rdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+	const struct regulator_desc *desc = rdev->desc;
+	int ret = 0;
+
+	ret = mt6370_pmu_reg_read(chg_data->chip, desc->enable_reg);
+	if (ret < 0)
+		return ret;
+	return ret & desc->enable_mask ? true : false;
+}
+
+static int mt6370_boost_set_voltage_sel(struct regulator_dev *rdev,
+					unsigned int sel)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+	const struct regulator_desc *desc = rdev->desc;
+	int shift = ffs(desc->vsel_mask) - 1;
+
+	return mt6370_pmu_reg_update_bits(chg_data->chip, desc->vsel_reg,
+					  desc->vsel_mask, sel << shift);
+}
+
+static int mt6370_boost_get_voltage_sel(struct regulator_dev *rdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+	const struct regulator_desc *desc = rdev->desc;
+	int shift = ffs(desc->vsel_mask) - 1, ret;
+
+	ret = mt6370_pmu_reg_read(chg_data->chip, desc->vsel_reg);
+	if (ret < 0)
+		return ret;
+	return (ret & desc->vsel_mask) >> shift;
+}
+
+static int mt6370_boost_set_current_limit(struct regulator_dev *rdev,
+					  int min_uA, int max_uA)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+	const struct regulator_desc *desc = rdev->desc;
+	int i, shift = ffs(desc->csel_mask) - 1;
+
+	for (i = 0; i < ARRAY_SIZE(mt6370_otg_oc_threshold); i++) {
+		if (min_uA <= mt6370_otg_oc_threshold[i])
+			break;
+	}
+	if (i == ARRAY_SIZE(mt6370_otg_oc_threshold) ||
+		mt6370_otg_oc_threshold[i] > max_uA) {
+		dev_notice(chg_data->dev,
+			"%s: out of current range\n", __func__);
+		return -EINVAL;
+	}
+	dev_info(chg_data->dev, "%s: select otg_oc = %d\n",
+		 __func__, mt6370_otg_oc_threshold[i]);
+	return mt6370_pmu_reg_update_bits(chg_data->chip,
+					  desc->csel_reg,
+					  desc->csel_mask,
+					  i << shift);
+}
+
+static int mt6370_boost_get_current_limit(struct regulator_dev *rdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = rdev_get_drvdata(rdev);
+	const struct regulator_desc *desc = rdev->desc;
+	int shift = ffs(desc->csel_mask) - 1, ret;
+
+	ret = mt6370_pmu_reg_read(chg_data->chip, desc->csel_reg);
+	if (ret < 0)
+		return ret;
+	ret = (ret & desc->csel_mask) >> shift;
+	if (ret >= ARRAY_SIZE(mt6370_otg_oc_threshold))
+		return -EINVAL;
+	return mt6370_otg_oc_threshold[ret];
+}
+
+static const struct regulator_ops mt6370_chg_otg_ops = {
+	.list_voltage = regulator_list_voltage_linear,
+	.enable = mt6370_boost_enable,
+	.disable = mt6370_boost_disable,
+	.is_enabled = mt6370_boost_is_enabled,
+	.set_voltage_sel = mt6370_boost_set_voltage_sel,
+	.get_voltage_sel = mt6370_boost_get_voltage_sel,
+	.set_current_limit = mt6370_boost_set_current_limit,
+	.get_current_limit = mt6370_boost_get_current_limit,
+};
+
+static const struct regulator_desc mt6370_otg_rdesc = {
+	.of_match = "usb-otg-vbus",
+	.name = "usb-otg-vbus",
+	.ops = &mt6370_chg_otg_ops,
+	.owner = THIS_MODULE,
+	.type = REGULATOR_VOLTAGE,
+	.min_uV = 4425000,
+	.uV_step = 25000, /* 25mV per step */
+	.n_voltages = 57, /* 4425mV to 5825mV */
+	.vsel_reg = MT6370_PMU_REG_CHGCTRL5,
+	.vsel_mask = MT6370_MASK_BOOST_VOREG,
+	.enable_reg = MT6370_PMU_REG_CHGCTRL1,
+	.enable_mask = MT6370_MASK_OPA_MODE,
+	.csel_reg = MT6370_PMU_REG_CHGCTRL10,
+	.csel_mask = MT6370_MASK_BOOST_OC,
+};
+
+
+#ifdef CONFIG_TCPC_CLASS
+static int mt6370_get_charger_type(struct mt6370_pmu_charger_data *chg_data,
+	bool attach)
+{
+	union power_supply_propval prop, prop2, prop3;
+	static struct power_supply *chg_psy;
+	int ret = 0;
+
+	if (chg_psy == NULL) {
+		if (chg_data->chg_desc->bc12_sel == 1)
+			chg_psy = power_supply_get_by_name("mtk_charger_type");
+		else if (chg_data->chg_desc->bc12_sel == 2)
+			chg_psy = power_supply_get_by_name("ext_charger_type");
+	}
+
+	if (IS_ERR_OR_NULL(chg_psy))
+		pr_notice("%s Couldn't get chg_psy\n", __func__);
+	else {
+		prop.intval = attach;
+		if (attach) {
+			ret = power_supply_set_property(chg_psy,
+					POWER_SUPPLY_PROP_ONLINE, &prop);
+			ret = power_supply_get_property(chg_psy,
+					POWER_SUPPLY_PROP_TYPE, &prop2);
+			ret = power_supply_get_property(chg_psy,
+					POWER_SUPPLY_PROP_USB_TYPE, &prop3);
+		} else {
+			prop2.intval = POWER_SUPPLY_TYPE_UNKNOWN;
+			prop3.intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		}
+
+		pr_notice("%s type:%d usb_type:%d\n", __func__,
+					prop2.intval, prop3.intval);
+
+		chg_data->psy_desc.type = prop2.intval;
+		chg_data->psy_usb_type = prop3.intval;
+
+		power_supply_changed(chg_data->psy);
+	}
+	return prop2.intval;
+}
+
+static int typec_attach_thread(void *data)
+{
+	struct mt6370_pmu_charger_data *chg_data = data;
+	int ret = 0;
+	bool attach;
+	union power_supply_propval val;
+
+	pr_info("%s: ++\n", __func__);
+	while (!kthread_should_stop()) {
+		wait_for_completion(&chg_data->chrdet_start);
+		mutex_lock(&chg_data->attach_lock);
+		attach = chg_data->attach;
+		mutex_unlock(&chg_data->attach_lock);
+		val.intval = attach;
+		pr_notice("%s bc12_sel:%d\n", __func__,
+				chg_data->chg_desc->bc12_sel);
+		if (chg_data->chg_desc->bc12_sel == 0)
+			power_supply_set_property(chg_data->chg_psy,
+						POWER_SUPPLY_PROP_ONLINE, &val);
+		else
+			mt6370_get_charger_type(chg_data, attach);
+	}
+	return ret;
+}
+
+static void handle_typec_attach(struct mt6370_pmu_charger_data *chg_data,
+				bool en)
+{
+	mutex_lock(&chg_data->attach_lock);
+	chg_data->attach = en;
+	complete(&chg_data->chrdet_start);
+	mutex_unlock(&chg_data->attach_lock);
+}
+
+static int pd_tcp_notifier_call(struct notifier_block *nb,
+				unsigned long event, void *data)
+{
+	struct tcp_notify *noti = data;
+	struct mt6370_pmu_charger_data *chg_data =
+		(struct mt6370_pmu_charger_data *)container_of(nb,
+		struct mt6370_pmu_charger_data, pd_nb);
+
+	switch (event) {
+	case TCP_NOTIFY_TYPEC_STATE:
+		if (noti->typec_state.old_state == TYPEC_UNATTACHED &&
+		    (noti->typec_state.new_state == TYPEC_ATTACHED_SNK ||
+		    noti->typec_state.new_state == TYPEC_ATTACHED_CUSTOM_SRC ||
+		    noti->typec_state.new_state == TYPEC_ATTACHED_NORP_SRC)) {
+			pr_info("=================%s USB Plug in, pol = %d\n", __func__,
+					noti->typec_state.polarity);
+			handle_typec_attach(chg_data, true);
+		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SNK ||
+		    noti->typec_state.old_state == TYPEC_ATTACHED_CUSTOM_SRC ||
+			noti->typec_state.old_state == TYPEC_ATTACHED_NORP_SRC)
+			&& noti->typec_state.new_state == TYPEC_UNATTACHED) {
+			pr_info("====================%s USB Plug out\n", __func__);
+			if (chg_data->tcpc_kpoc) {
+				pr_info("%s: typec unattached, power off\n",
+					__func__);
+#ifdef FIXME
+				kernel_power_off();
+#endif
+			}
+			handle_typec_attach(chg_data, false);
+		} else if (noti->typec_state.old_state == TYPEC_ATTACHED_SRC &&
+			noti->typec_state.new_state == TYPEC_ATTACHED_SNK) {
+			pr_info("====================%s Source_to_Sink\n", __func__);
+			handle_typec_attach(chg_data, true);
+		}  else if (noti->typec_state.old_state == TYPEC_ATTACHED_SNK &&
+			noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
+			pr_info("====================%s Sink_to_Source\n", __func__);
+			handle_typec_attach(chg_data, false);
+		}
+		break;
+	default:
+		break;
+	};
+	return NOTIFY_OK;
+}
+#endif
+
 static int mt6370_pmu_charger_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	struct mt6370_pmu_charger_data *chg_data;
 	bool use_dt = pdev->dev.of_node;
+	struct power_supply_config charger_cfg = {};
+	struct regulator_config config = { };
 
 	pr_info("%s: (%s)\n", __func__, MT6370_PMU_CHARGER_DRV_VERSION);
-	printk("%s: (%s)\n", __func__, MT6370_PMU_CHARGER_DRV_VERSION);
+        printk("%s: (%s)\n", __func__, MT6370_PMU_CHARGER_DRV_VERSION);
 
 	chg_data = devm_kzalloc(&pdev->dev, sizeof(*chg_data), GFP_KERNEL);
 	if (!chg_data)
@@ -4071,7 +4656,6 @@ static int mt6370_pmu_charger_probe(struct platform_device *pdev)
 	mutex_init(&chg_data->tchg_lock);
 	chg_data->chip = dev_get_drvdata(pdev->dev.parent);
 	chg_data->dev = &pdev->dev;
-	chg_data->chg_type = CHARGER_UNKNOWN;
 	chg_data->aicr_limit = -1;
 	chg_data->adc_hang = false;
 	chg_data->bc12_en = true;
@@ -4079,11 +4663,13 @@ static int mt6370_pmu_charger_probe(struct platform_device *pdev)
 	chg_data->ieoc_wkard = false;
 	chg_data->ieoc = 250000; /* register default value 250mA */
 	chg_data->ichg = 2000000;
-	chg_data->mivr_irq_en = 1;
+	chg_data->ichg_dis_chg = 2000000;
 	atomic_set(&chg_data->bc12_cnt, 0);
 	atomic_set(&chg_data->bc12_wkard, 0);
 #ifdef CONFIG_TCPC_CLASS
 	atomic_set(&chg_data->tcpc_usb_connected, 0);
+	init_completion(&chg_data->chrdet_start);
+	mutex_init(&chg_data->attach_lock);
 #endif
 
 	if (use_dt) {
@@ -4094,15 +4680,22 @@ static int mt6370_pmu_charger_probe(struct platform_device *pdev)
 	}
 	platform_set_drvdata(pdev, chg_data);
 
+#ifdef FIXME
+	ret = get_boot_mode();
+	if (ret == KERNEL_POWER_OFF_CHARGING_BOOT ||
+	    ret == LOW_POWER_OFF_CHARGING_BOOT)
+		chg_data->tcpc_kpoc = true;
+#endif
+
 	/* Init wait queue head */
 	init_waitqueue_head(&chg_data->wait_queue);
 
-#if defined(CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
-	INIT_WORK(&chg_data->chgdet_work, mt6370_chgdet_work_handler);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
-	INIT_DELAYED_WORK(&chg_data->mivr_irqen_work,
-			  mt6370_mivr_irqen_work_handler);
+#ifndef CONFIG_TCPC_CLASS
+	if (chg_data->chg_desc->bc12_sel == 0)
+		INIT_WORK(&chg_data->chgdet_work, mt6370_chgdet_work_handler);
+#endif /* !CONFIG_TCPC_CLASS */
+	INIT_DELAYED_WORK(&chg_data->mivr_dwork,
+			  mt6370_pmu_chg_mivr_dwork_handler);
 
 	/* Do initial setting */
 	ret = mt6370_chg_init_setting(chg_data);
@@ -4144,19 +4737,89 @@ static int mt6370_pmu_charger_probe(struct platform_device *pdev)
 	ret = device_create_file(chg_data->dev, &dev_attr_shipping_mode);
 	if (ret < 0) {
 		dev_notice(&pdev->dev, "create shipping attr fail\n");
-		goto err_register_ls_dev;
+		goto err_devfs;
 	}
 
+	/* power supply register */
+	memcpy(&chg_data->psy_desc,
+		&mt6370_charger_desc, sizeof(chg_data->psy_desc));
+	chg_data->psy_desc.name = dev_name(&pdev->dev);
+
+	charger_cfg.drv_data = chg_data;
+	charger_cfg.of_node = pdev->dev.of_node;
+	charger_cfg.supplied_to = mt6370_charger_supplied_to;
+	charger_cfg.num_supplicants = ARRAY_SIZE(mt6370_charger_supplied_to);
+	chg_data->psy = devm_power_supply_register(&pdev->dev,
+					&chg_data->psy_desc, &charger_cfg);
+	if (IS_ERR(chg_data->psy)) {
+		dev_notice(&pdev->dev, "Fail to register power supply dev\n");
+		ret = PTR_ERR(chg_data->psy);
+		goto err_register_psy;
+	}
+
+	/* otg regulator */
+	config.dev = &pdev->dev;
+	config.driver_data = chg_data;
+	chg_data->otg_rdev = devm_regulator_register(&pdev->dev,
+						&mt6370_otg_rdesc, &config);
+	if (IS_ERR(chg_data->otg_rdev)) {
+		ret = PTR_ERR(chg_data->otg_rdev);
+		goto err_register_otg;
+	}
+
+#ifdef CONFIG_TCPC_CLASS
+	chg_data->chg_psy = devm_power_supply_get_by_phandle(&pdev->dev,
+							     "charger");
+	if (IS_ERR(chg_data->chg_psy)) {
+		dev_notice(&pdev->dev, "Failed to get charger psy\n");
+		ret = PTR_ERR(chg_data->chg_psy);
+		goto err_psy_get_phandle;
+	}
+
+	chg_data->attach_task = kthread_run(typec_attach_thread, chg_data,
+					"attach_thread");
+	if (IS_ERR(chg_data->attach_task)) {
+		ret = PTR_ERR(chg_data->attach_task);
+		goto err_attach_task;
+	}
+
+	chg_data->tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
+	if (!chg_data->tcpc_dev) {
+		pr_notice("%s get tcpc device type_c_port0 fail\n", __func__);
+		ret = -ENODEV;
+		goto err_get_tcpcdev;
+	}
+	chg_data->pd_nb.notifier_call = pd_tcp_notifier_call;
+	ret = register_tcp_dev_notifier(chg_data->tcpc_dev, &chg_data->pd_nb,
+					TCP_NOTIFY_TYPE_ALL);
+	if (ret < 0) {
+		pr_notice("%s: register tcpc notifer fail\n", __func__);
+		ret = -EINVAL;
+		goto err_register_tcp_notifier;
+	}
+#endif
+
 	/* Schedule work for microB's BC1.2 */
-#if defined(CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT)\
-&& !defined(CONFIG_TCPC_CLASS)
-	schedule_work(&chg_data->chgdet_work);
-#endif /* CONFIG_MT6370_PMU_CHARGER_TYPE_DETECT && !CONFIG_TCPC_CLASS */
+#ifndef CONFIG_TCPC_CLASS
+	if (chg_data->chg_desc->bc12_sel == 0)
+		schedule_work(&chg_data->chgdet_work);
+#endif /* !CONFIG_TCPC_CLASS */
 
 	dev_info(&pdev->dev, "%s successfully\n", __func__);
+	return 0;
 
-	return ret;
-
+#ifdef CONFIG_TCPC_CLASS
+err_register_tcp_notifier:
+err_get_tcpcdev:
+	kthread_stop(chg_data->attach_task);
+err_attach_task:
+err_psy_get_phandle:
+#endif
+err_register_otg:
+err_register_psy:
+	device_remove_file(chg_data->dev, &dev_attr_shipping_mode);
+err_devfs:
+	charger_device_unregister(chg_data->ls_dev);
 err_register_ls_dev:
 	charger_device_unregister(chg_data->chg_dev);
 err_register_chg_dev:
@@ -4196,6 +4859,49 @@ static int mt6370_pmu_charger_remove(struct platform_device *pdev)
 
 	return 0;
 }
+static void mt6370_pmu_charger_shutdown(struct platform_device *pdev)
+{
+	struct mt6370_pmu_charger_data *chg_data = platform_get_drvdata(pdev);
+	int ret;
+	printk("================ship mode[%d]=================\r\n",ship_mode_flag);
+	if(ship_mode_flag)
+	{
+		printk("================entry ship mode when shut down start=================\r\n");
+		ret = mt6370_pmu_reg_write(chg_data->chip,
+					   MT6370_PMU_REG_RSTPASCODE1, 0xA9);
+		if (ret < 0) {
+			printk("set passcode1 fail\n");
+		}
+		ret = mt6370_pmu_reg_write(chg_data->chip,
+					   MT6370_PMU_REG_RSTPASCODE2, 0x96);
+		if (ret < 0) {
+			printk("set passcode2 fail\n");
+		}
+		/* reset all chg/fled/ldo/rgb/bl/db reg and logic */
+		ret = mt6370_pmu_reg_write(chg_data->chip,
+					     MT6370_PMU_REG_CORECTRL2, 0x7F);
+		if (ret < 0) {
+			printk("set reset bits fail\n");
+		}
+		/* disable chg auto sensing */
+		mt6370_enable_hidden_mode(chg_data, true);
+		ret = mt6370_pmu_reg_clr_bit(chg_data->chip,
+			MT6370_PMU_REG_CHGHIDDENCTRL15, 0x01);
+		if (ret < 0) {
+			printk("set auto sensing disable\n");
+		}
+		mt6370_enable_hidden_mode(chg_data, false);
+		mdelay(50);
+		/* enter shipping mode */
+		ret = mt6370_pmu_reg_set_bit(chg_data->chip,
+					     MT6370_PMU_REG_CHGCTRL2, 0xc0);
+		if (ret < 0) {
+			printk("enter shipping mode\n");
+		}
+		printk("================entry ship mode when shut down end=================\r\n");
+	}
+
+}
 
 static const struct of_device_id mt_ofid_table[] = {
 	{ .compatible = "mediatek,mt6370_pmu_charger", },
@@ -4218,17 +4924,43 @@ static struct platform_driver mt6370_pmu_charger = {
 	.probe = mt6370_pmu_charger_probe,
 	.remove = mt6370_pmu_charger_remove,
 	.id_table = mt_id_table,
+	.shutdown = mt6370_pmu_charger_shutdown,
 };
-module_platform_driver(mt6370_pmu_charger);
+static int __init mt6370_pmu_charger_init(void)
+{
+	return platform_driver_register(&mt6370_pmu_charger);
+}
+
+static void __exit mt6370_pmu_charger_exit(void)
+{
+	platform_driver_unregister(&mt6370_pmu_charger);
+}
+device_initcall_sync(mt6370_pmu_charger_init);
+module_exit(mt6370_pmu_charger_exit);
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("MediaTek MT6370 PMU Charger");
 MODULE_VERSION(MT6370_PMU_CHARGER_DRV_VERSION);
 
 /*
- * Version Note
+ * Release Note
+ * 1.1.29_MTK
+ * (1) Masks mivr irq for 500ms after mivr irq gets handled
+ *
+ * 1.1.28_MTK
+ * (1) mutex_unlock() once in mt6370_pmu_attachi_irq_handler()
+ * (2) Do not do the workaround for VSYS overshoot if ichg <= 500mA
+ *
+ * 1.1.27_MTK
+ * (1) Only RT5081/MT6370 need BC12 workaround
+ * (2) Fix mt6370_post_aicl_measure() to return measure between start and stop
+ *
+ * 1.1.26_MTK
+ * (1) Add support for MT6372
+ * (2) Add workaround for VSYS overshoot
+ *
  * 1.1.25_MTK
- * (1) Mask mivr irq until mivr task has run an iteration
+ * (1) Keep mivr via chg_ops
  *
  * 1.1.24_MTK
  * (1) Add debug information for ADC

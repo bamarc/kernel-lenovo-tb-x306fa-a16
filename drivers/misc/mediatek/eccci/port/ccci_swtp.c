@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 #include <linux/kernel.h>
 #include <linux/gpio.h>
@@ -20,9 +12,9 @@
 #include <linux/of_address.h>
 #include <linux/of_gpio.h>
 
-#include <mt-plat/mtk_boot_common.h>
 #include "ccci_debug.h"
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_modem.h"
 #include "ccci_swtp.h"
 #include "ccci_fsm.h"
@@ -195,7 +187,6 @@ int swtp_md_tx_power_req_hdlr(int md_id, int data)
 int swtp_init(int md_id)
 {
 	int i, ret = 0;
-	struct device_node *node = NULL;
 #ifdef CONFIG_MTK_EIC
 	u32 ints[2] = { 0, 0 };
 	u32 ints1[2] = { 0, 0 };
@@ -203,7 +194,13 @@ int swtp_init(int md_id)
 	u32 ints[1] = { 0 };
 	u32 ints1[4] = { 0, 0, 0, 0 };
 #endif
+	struct device_node *node = NULL;
 
+	if (md_id < 0 || md_id >= SWTP_MAX_SUPPORT_MD) {
+		CCCI_LEGACY_ERR_LOG(-1, SYS,
+			"invalid md_id = %d\n", md_id);
+		return -1;
+	}
 	swtp_data[md_id].md_id = md_id;
 	spin_lock_init(&swtp_data[md_id].spinlock);
 	for (i = 0; i < 2; i++) {
@@ -215,9 +212,11 @@ int swtp_init(int md_id)
 				ints, ARRAY_SIZE(ints));
 		ret |= of_property_read_u32_array(node, "interrupts",
 				ints1, ARRAY_SIZE(ints1));
-		if (ret)
+		if (ret) {
 			CCCI_LEGACY_ERR_LOG(md_id, SYS,
-				"%s get property fail\n", __func__);
+				"%s get property fail.\n", __func__);
+			goto prop_fail;
+		}
 
 #ifdef CONFIG_MTK_EIC /* for chips before mt6739 */
 			swtp_data[md_id].gpiopin[i] = ints[0];
@@ -252,6 +251,8 @@ int swtp_init(int md_id)
 		ret = -1;
 		}
 	}
+
+prop_fail:
 	register_ccci_sys_call_back(md_id, MD_SW_MD1_TX_POWER_REQ,
 		swtp_md_tx_power_req_hdlr);
 	return ret;

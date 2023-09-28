@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/slab.h>
@@ -332,17 +324,6 @@ check_exclusive_core_flag:
 		}
 	}
 
-	/* Set frequency limit */
-	/* For non share buck */
-#if 0
-	if (opp[PPM_CLUSTER_LL] >= 0 && ACT_CORE(LL) > 0)
-		req->limit[PPM_CLUSTER_LL].max_cpufreq_idx =
-			freq_idx_mapping_tbl[opp[PPM_CLUSTER_LL]];
-	if (opp[PPM_CLUSTER_L] >= 0 && ACT_CORE(L) > 0)
-		req->limit[PPM_CLUSTER_L].max_cpufreq_idx =
-			freq_idx_mapping_tbl[opp[PPM_CLUSTER_L]];
-#endif
-
 	/* Set all frequency limit of the cluster */
 	/* Set OPP of Cluser n to opp[n] */
 	for_each_ppm_clusters(i) {
@@ -455,7 +436,8 @@ static unsigned int get_limit_opp_and_budget(void)
 		cobra_lookup_data.limit[PPM_CLUSTER_LL].opp = i;
 
 		idx = cobra_lookup_data.limit[PPM_CLUSTER_LL].core - 1;
-		power = cobra_tbl.ptbl[idx][i].power_idx;
+		if (idx > 0)
+			power = cobra_tbl.ptbl[idx][i].power_idx;
 
 		if (power <= cobra_lookup_data.budget)
 			return power;

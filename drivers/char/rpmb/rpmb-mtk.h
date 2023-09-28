@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #ifndef _EMMC_RPMB_H
@@ -17,7 +9,9 @@
 #include <linux/mmc/ioctl.h>
 #include <linux/mmc/card.h>
 
+#if defined(CONFIG_MMC_MTK_PRO)
 extern struct msdc_host *mtk_msdc_host[];
+#endif
 
 /************************************************************************
  *
@@ -46,7 +40,6 @@ extern struct msdc_host *mtk_msdc_host[];
 #define RPMB_IOCTL_SOTER_READ_DATA    6
 #define RPMB_IOCTL_SOTER_GET_CNT      7
 #define RPMB_IOCTL_SOTER_GET_WR_SIZE      8
-#define RPMB_IOCTL_SOTER_SET_KEY      9
 
 struct rpmb_infor {
 	unsigned int size;

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #ifdef CONFIG_USB_MTK_OTG
@@ -25,13 +17,11 @@
 #include "usb20.h"
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
-#include <linux/of_gpio.h>
-#include <linux/workqueue.h>
-#include <linux/mutex.h>
-
 #ifdef CONFIG_MTK_USB_TYPEC
 #ifdef CONFIG_TCPC_CLASS
 #include "tcpm.h"
+#include <linux/workqueue.h>
+#include <linux/mutex.h>
 static struct notifier_block otg_nb;
 static struct tcpc_device *otg_tcpc_dev;
 static struct delayed_work register_otg_work;
@@ -75,18 +65,12 @@ static void do_register_otg_work(struct work_struct *data)
 static void mt_usb_host_connect(int delay);
 static void mt_usb_host_disconnect(int delay);
 
-#ifdef CONFIG_MTK_CHARGER
-#if CONFIG_MTK_GAUGE_VERSION == 30
-#include <mt-plat/charger_class.h>
-static struct charger_device *primary_charger;
-#endif
-#endif
 #include <mt-plat/mtk_boot_common.h>
 
 struct device_node		*usb_node;
 static int iddig_eint_num;
 static ktime_t ktime_start, ktime_end;
-static struct delayed_work register_iddig_work;
+static struct regulator *reg_vbus;
 
 static struct musb_fifo_cfg fifo_cfg_host[] = {
 { .hw_ep_num = 1, .style = MUSB_FIFO_TX,
@@ -143,19 +127,14 @@ bool usb20_check_vbus_on(void)
 
 static void _set_vbus(int is_on)
 {
-#ifdef CONFIG_MTK_CHARGER
-#if CONFIG_MTK_GAUGE_VERSION == 30
-	if (!primary_charger) {
-		DBG(0, "vbus_init<%d>\n", vbus_on);
-
-		primary_charger = get_charger_by_name("primary_chg");
-		if (!primary_charger) {
-			DBG(0, "get primary charger device failed\n");
+	if (!reg_vbus) {
+		DBG(0, "vbus_init\n");
+		reg_vbus = regulator_get(mtk_musb->controller, "usb-otg-vbus");
+		if (IS_ERR_OR_NULL(reg_vbus)) {
+			DBG(0, "failed to get vbus\n");
 			return;
+		}
 	}
-	}
-#endif
-#endif
 
 	DBG(0, "op<%d>, status<%d>\n", is_on, vbus_on);
 	if (is_on && !vbus_on) {
@@ -163,28 +142,22 @@ static void _set_vbus(int is_on)
 		 * host mode correct used by PMIC
 		 */
 		vbus_on = true;
-#ifdef CONFIG_MTK_CHARGER
-#if CONFIG_MTK_GAUGE_VERSION == 30
-		charger_dev_enable_otg(primary_charger, true);
-		charger_dev_set_boost_current_limit(primary_charger, 1000000);
-#else
-		set_chr_enable_otg(0x1);
-		set_chr_boost_current_limit(1500);
-#endif
-#endif
+
+		if (regulator_set_voltage(reg_vbus, 5000000, 5000000))
+			DBG(0, "vbus regulator set voltage failed\n");
+
+		if (regulator_set_current_limit(reg_vbus, 1000000, 1500000))
+			DBG(0, "vbus regulator set current limit failed\n");
+
+		if (regulator_enable(reg_vbus))
+			DBG(0, "vbus regulator enable failed\n");
+
 	} else if (!is_on && vbus_on) {
 		/* disable VBUS 1st then update flag
 		 * to make host mode correct used by PMIC
 		 */
 		vbus_on = false;
-
-#ifdef CONFIG_MTK_CHARGER
-#if CONFIG_MTK_GAUGE_VERSION == 30
-		charger_dev_enable_otg(primary_charger, false);
-#else
-		set_chr_enable_otg(0x0);
-#endif
-#endif
+		regulator_disable(reg_vbus);
 	}
 }
 
@@ -206,9 +179,8 @@ void mt_usb_set_vbus(struct musb *musb, int is_on)
 
 int mt_usb_get_vbus_status(struct musb *musb)
 {
-#if 1
 	return true;
-#else
+#ifdef NEVER
 	int	ret = 0;
 
 	if ((musb_readb(musb->mregs, MUSB_DEVCTL) &
@@ -347,7 +319,7 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 		if (noti->typec_state.old_state == TYPEC_UNATTACHED &&
 			noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
 			DBG(0, "OTG Plug in\n");
-                        if(mtk_musb->otg_enable){
+			if(mtk_musb->otg_enable){
 			    mt_usb_host_connect(0);
                         }
 		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SRC ||
@@ -357,9 +329,9 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 			noti->typec_state.new_state == TYPEC_UNATTACHED) {
 			if (is_host_active(mtk_musb)) {
 				DBG(0, "OTG Plug out\n");
-                                if(mtk_musb->otg_enable){
+				if(mtk_musb->otg_enable){
 				    mt_usb_host_disconnect(0);
-                                 }
+                                }
 			} else {
 				DBG(0, "USB Plug out\n");
 				mt_usb_dev_disconnect();
@@ -372,8 +344,8 @@ static int otg_tcp_notifier_call(struct notifier_block *nb,
 				noti->typec_state.new_state ==
 					TYPEC_ATTACHED_NORP_SRC) &&
 				in_uart_mode) {
-			pr_info("%s USB cable plugged-in in UART mode. "
-					"Switch to USB mode.\n", __func__);
+			pr_info("%s USB cable plugged-in in UART mode.
+					Switch to USB mode.\n", __func__);
 			usb_phy_switch_to_usb();
 #endif
 		}
@@ -450,14 +422,14 @@ void switch_int_to_device(struct musb *musb)
 {
 	irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_HIGH);
 	enable_irq(iddig_eint_num);
-	DBG(0, "switch_int_to_device is done\n");
+	DBG(0, "%s is done\n", __func__);
 }
 
 void switch_int_to_host(struct musb *musb)
 {
 	irq_set_irq_type(iddig_eint_num, IRQF_TRIGGER_LOW);
 	enable_irq(iddig_eint_num);
-	DBG(0, "switch_int_to_host is done\n");
+	DBG(0, "%s is done\n", __func__);
 }
 
 static void do_host_plug_test_work(struct work_struct *data)
@@ -465,12 +437,12 @@ static void do_host_plug_test_work(struct work_struct *data)
 	static ktime_t ktime_begin, ktime_end;
 	static s64 diff_time;
 	static int host_on;
-	static struct wakeup_source host_test_wakelock;
+	static struct wakeup_source *host_test_wakelock;
 	static int wake_lock_inited;
 
 	if (!wake_lock_inited) {
 		DBG(0, "wake_lock_init\n");
-		wakeup_source_init(&host_test_wakelock,
+		host_test_wakelock = wakeup_source_register(NULL,
 					"host.test.lock");
 		wake_lock_inited = 1;
 	}
@@ -478,7 +450,7 @@ static void do_host_plug_test_work(struct work_struct *data)
 	host_plug_test_triggered = 1;
 	/* sync global status */
 	mb();
-	__pm_stay_awake(&host_test_wakelock);
+	__pm_stay_awake(host_test_wakelock);
 	DBG(0, "BEGIN");
 	ktime_begin = ktime_get();
 
@@ -522,7 +494,7 @@ static void do_host_plug_test_work(struct work_struct *data)
 	/* wait host_work done */
 	msleep(1000);
 	host_plug_test_triggered = 0;
-	__pm_relax(&host_test_wakelock);
+	__pm_relax(host_test_wakelock);
 	DBG(0, "END\n");
 }
 
@@ -599,14 +571,14 @@ static void do_host_work(struct work_struct *data)
 #endif
 		/* setup fifo for host mode */
 		ep_config_from_table_for_host(mtk_musb);
-		__pm_stay_awake(&mtk_musb->usb_lock);
+		__pm_stay_awake(mtk_musb->usb_lock);
 		mt_usb_set_vbus(mtk_musb, 1);
 
 		/* this make PHY operation workable */
 		musb_platform_enable(mtk_musb);
 
 		/* for no VBUS sensing IP*/
-		#if 1
+
 		/* wait VBUS ready */
 		msleep(100);
 		/* clear session*/
@@ -621,7 +593,6 @@ static void do_host_work(struct work_struct *data)
 		musb_writeb(mtk_musb->mregs,
 				MUSB_DEVCTL, (devctl | MUSB_DEVCTL_SESSION));
 		set_usb_phy_mode(PHY_HOST_ACTIVE);
-		#endif
 
 		musb_start(mtk_musb);
 		if (!typec_control && !host_plug_test_triggered)
@@ -645,14 +616,12 @@ static void do_host_work(struct work_struct *data)
 		DBG(1, "devctl is %x\n",
 				musb_readb(mtk_musb->mregs, MUSB_DEVCTL));
 		musb_writeb(mtk_musb->mregs, MUSB_DEVCTL, 0);
-		if (mtk_musb->usb_lock.active)
-			__pm_relax(&mtk_musb->usb_lock);
+		if (mtk_musb->usb_lock->active)
+			__pm_relax(mtk_musb->usb_lock);
 		mt_usb_set_vbus(mtk_musb, 0);
 
 		/* for no VBUS sensing IP */
-		#if 1
 		set_usb_phy_mode(PHY_IDLE_MODE);
-		#endif
 
 		musb_stop(mtk_musb);
 
@@ -696,13 +665,10 @@ static irqreturn_t mt_usb_ext_iddig_int(int irq, void *dev_id)
 	iddig_req_host = !iddig_req_host;
 	DBG(0, "id pin assert, %s\n", iddig_req_host ?
 			"connect" : "disconnect");
-
-	if (iddig_req_host){
+	if (iddig_req_host)
 		mt_usb_host_connect(0);
-        }
-	else{
+	else
 		mt_usb_host_disconnect(0);
-        }
 	disable_irq_nosync(iddig_eint_num);
 	return IRQ_HANDLED;
 }
@@ -747,36 +713,19 @@ static struct platform_driver otg_iddig_driver = {
 };
 
 
-static void iddig_int_init_work(struct work_struct *data)
+static int iddig_int_init(void)
 {
 	int	ret = 0;
 
 	ret = platform_driver_register(&otg_iddig_driver);
 	if (ret)
 		DBG(0, "ret:%d\n", ret);
+
+	return 0;
 }
 
 void mt_usb_otg_init(struct musb *musb)
 {
-	/* BYPASS OTG function in special mode */
-	if (get_boot_mode() == META_BOOT
-#ifdef CONFIG_MTK_KERNEL_POWER_OFF_CHARGING
-#ifndef FACTORY_VERSION
-			|| get_boot_mode() == KERNEL_POWER_OFF_CHARGING_BOOT
-			|| get_boot_mode() == LOW_POWER_OFF_CHARGING_BOOT
-#endif
-#endif
-	   ) {
-#ifdef CONFIG_MTK_USB_TYPEC
-		DBG(0, "with TYPEC in special mode %d, keep going\n",
-			get_boot_mode());
-#else
-		DBG(0, "w/o TYPEC in special mode %d, skip\n",
-			get_boot_mode());
-		return;
-#endif
-	}
-
 	/* test */
 	INIT_DELAYED_WORK(&host_plug_test_work, do_host_plug_test_work);
 	ktime_start = ktime_get();
@@ -792,9 +741,7 @@ void mt_usb_otg_init(struct musb *musb)
 #endif
 #else
 	DBG(0, "host controlled by IDDIG\n");
-	INIT_DELAYED_WORK(&register_iddig_work, iddig_int_init_work);
-	queue_delayed_work(mtk_musb->st_wq, &register_iddig_work,
-					   msecs_to_jiffies(1000));
+	iddig_int_init();
 	vbus_control = 1;
 #endif
 
@@ -881,9 +828,7 @@ static int set_option(const char *val, const struct kernel_param *kp)
 	switch (local_option) {
 	case 0:
 		DBG(0, "case %d\n", local_option);
-		INIT_DELAYED_WORK(&register_iddig_work, iddig_int_init_work);
-		queue_delayed_work(mtk_musb->st_wq,
-				&register_iddig_work, 0);
+		iddig_int_init();
 		break;
 	case 1:
 		DBG(0, "case %d\n", local_option);

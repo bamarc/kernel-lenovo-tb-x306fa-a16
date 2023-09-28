@@ -1,18 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (c) 2016 MediaTek Inc.
- * Author: Daniel Hsiao <daniel.hsiao@mediatek.com>
- *              Jungchang Tsao <jungchang.tsao@mediatek.com>
- *              Tiffany Lin <tiffany.lin@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or
- * modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef _VENC_DRV_IF_H_
@@ -69,8 +57,8 @@ enum venc_start_opt {
 struct venc_done_result {
 	__u32 bs_size;
 	__u32 is_key_frm;
-	__u64 bs_va;
-	__u64 frm_va;
+	unsigned long bs_va;
+	unsigned long frm_va;
 };
 
 /*
@@ -137,7 +125,9 @@ int venc_if_encode(struct mtk_vcodec_ctx *ctx,
 				   struct venc_done_result *result);
 
 
-void venc_encode_prepare(void *ctx_prepare, unsigned long *flags);
-void venc_encode_unprepare(void *ctx_unprepare, unsigned long *flags);
+void venc_encode_prepare(void *ctx_prepare,
+		unsigned int core_id, unsigned long *flags);
+void venc_encode_unprepare(void *ctx_unprepare,
+		unsigned int core_id, unsigned long *flags);
 
 #endif /* _VENC_DRV_IF_H_ */

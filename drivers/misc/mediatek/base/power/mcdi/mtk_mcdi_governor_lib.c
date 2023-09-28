@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 #include <linux/kernel.h>
 #include <linux/delay.h>
@@ -20,8 +12,8 @@
 #include <mtk_mcdi_plat.h>
 #include <mtk_mcdi_reg.h>
 
-#include <mt-plat/mtk_secure_api.h>
-#include <trace/events/mtk_idle_event.h>
+/* #include <mt-plat/mtk_secure_api.h> */
+/* #include <trace/events/mtk_idle_event.h> */
 
 #ifdef MCDI_CPC_MODE
 
@@ -147,7 +139,7 @@ static bool mcdi_cpu_cluster_on_off_stat_check(int cpu)
 	if (on_off_stat == check_mask)
 		ret = true;
 
-	trace_mcdi_cpu_cluster_stat_rcuidle(cpu, on_off_stat, check_mask);
+	/* trace_mcdi_cpu_cluster_stat_rcuidle(cpu, on_off_stat, check_mask); */
 
 	return ret;
 }
@@ -272,7 +264,7 @@ static void dump_multi_core_state_ftrace(int cpu)
 
 	on_off_stat = mcdi_get_raw_pwr_sta();
 
-	trace_mcdi_multi_core_rcuidle(cpu, on_off_stat, check_mask);
+	/* trace_mcdi_multi_core_rcuidle(cpu, on_off_stat, check_mask); */
 }
 
 void release_last_core_prot(void)

@@ -1,21 +1,19 @@
 config MTK_TINYSYS_SSPM_SUPPORT
-	bool "Specifiy Interface Support SSPM"
-	default n
+	tristate "Specify Interface Support SSPM"
 	help
-	  SSPM is a MediaTek in-house hardware for power management under secure world.
+	  SSPM is a MediaTek in-house hardware for power management under
+	  secure world.
 	  Set Y to enable this feature.
-	  If unsure,
-	  Set N to stay with legancy feature.
+	  If unsure, set N to stay with legancy feature.
 
 config MTK_TINYSYS_SSPM_PLT_SUPPORT
-	bool "Specifiy Interface of SSPM on Platform"
-	default n
+	tristate "Specify Interface of SSPM on Platform"
 	help
-	  SSPM is a MediaTek in-house hardware for power management based on platform.
+	  SSPM is a MediaTek in-house hardware for power management based
+	  on platform.
 	  Set Y to enable this feature for specific platform.
-	  If unsure,
+	  If unsure, set N to stay with legancy feature.
 
 config MTK_MET_MEM_ALLOC
 	bool "Using dynamic allocate memory for MET"
-	default n
 

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #include "cmdq_device.h"
@@ -21,27 +13,24 @@
 #ifdef CONFIG_MTK_CMDQ_TAB
 /* CCF */
 #ifdef CMDQ_OF_SUPPORT
-#include <linux/clk-provider.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #endif
 #endif
 
 /* device tree */
-#include <linux/dma-mapping.h>
-#include <linux/io.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/of_irq.h>
-#if !defined(EARLY_PORTING_MIGRATION) && defined(CONFIG_MTK_CMDQ_TAB)
-#include <mt-plat/mt_lpae.h>
-#endif
+#include <linux/of_address.h>
+#include <linux/io.h>
+#include <linux/dma-mapping.h>
+/* #include <mt-plat/mtk_lpae.h> */
+
 
 struct CmdqDeviceStruct {
 	struct device *pDev;
-#ifdef CMDQ_USE_CCF
 	struct clk *clk_gce;
-#endif			/* defined(CMDQ_USE_CCF) */
-	long regBaseVA; /* considering 64 bit kernel, use long */
+	long regBaseVA;		/* considering 64 bit kernel, use long */
 	long regBasePA;
 	uint32_t irqId;
 	uint32_t irqSecId;
@@ -107,8 +96,8 @@ void cmdq_dev_init_module_base_VA(void)
 	gMMSYS_CONFIG_Base_VA = 0;
 
 #ifdef CMDQ_OF_SUPPORT
-	gMMSYS_CONFIG_Base_VA =
-		cmdq_dev_alloc_module_base_VA_by_name("mediatek,mmsys_config");
+	gMMSYS_CONFIG_Base_VA = cmdq_dev_alloc_module_base_VA_by_name(
+		"mediatek,mmsys_config");
 
 	if (gMMSYS_CONFIG_Base_VA == 0)
 		gMMSYS_CONFIG_Base_VA = cmdq_dev_alloc_module_base_VA_by_name(
@@ -124,7 +113,7 @@ void cmdq_dev_deinit_module_base_VA(void)
 	cmdq_dev_free_module_base_VA(
 		cmdq_dev_get_module_base_VA_MMSYS_CONFIG());
 #else
-/* do nothing, registers' IOMAP will be destroyed by platform */
+	/* do nothing, registers' IOMAP will be destroyed by platform */
 #endif
 
 	cmdq_mdp_get_func()->deinitModuleBaseVA();
@@ -164,33 +153,6 @@ long cmdq_dev_get_gce_node_PA(struct device_node *node, int index)
 	return regBasePA;
 }
 
-#ifndef CMDQ_USE_CCF
-#define IMP_ENABLE_HW_CLOCK(FN_NAME, HW_NAME)                                  \
-	uint32_t cmdq_dev_enable_clock_##FN_NAME(bool enable)                  \
-	{                                                                      \
-		return cmdq_dev_enable_mtk_clock(                              \
-			enable, MT_CG_DISP0_##HW_NAME, "CMDQ_MDP_" #HW_NAME);  \
-	}
-
-uint32_t cmdq_dev_enable_mtk_clock(bool enable,
-	enum cg_clk_id gateId, char *name)
-{
-	if (enable)
-		enable_clock(gateId, name);
-	else
-		disable_clock(gateId, name);
-	return 0;
-}
-
-bool cmdq_dev_mtk_clock_is_enable(struct cgCLKID gateId)
-{
-	return clock_is_on(gateId);
-}
-
-IMP_ENABLE_HW_CLOCK(SMI_COMMON, SMI_COMMON);
-
-#else
-
 struct CmdqModuleClock {
 	struct clk *clk_SMI_COMMON;
 	struct clk *clk_SMI_LARB0;
@@ -198,16 +160,16 @@ struct CmdqModuleClock {
 };
 static struct CmdqModuleClock gCmdqModuleClock;
 
-#define IMP_ENABLE_HW_CLOCK(FN_NAME, HW_NAME)                                  \
-	uint32_t cmdq_dev_enable_clock_##FN_NAME(bool enable)                  \
-	{                                                                      \
-		return cmdq_dev_enable_device_clock(                           \
-			enable, gCmdqModuleClock.clk_##HW_NAME,                \
-			#HW_NAME "-clk");                                      \
-	}
+#define IMP_ENABLE_HW_CLOCK(FN_NAME, HW_NAME)	\
+uint32_t cmdq_dev_enable_clock_##FN_NAME(bool enable)	\
+{		\
+	return cmdq_dev_enable_device_clock(enable, \
+		gCmdqModuleClock.clk_##HW_NAME, #HW_NAME "-clk");	\
+}
 
-void cmdq_dev_get_module_clock_by_dev(struct device *dev, const char *clkName,
-				      struct clk **clk_module)
+void cmdq_dev_get_module_clock_by_dev(struct device *dev,
+	const char *clkName,
+	struct clk **clk_module)
 {
 	*clk_module = devm_clk_get(dev, clkName);
 	if (IS_ERR(*clk_module)) {
@@ -219,8 +181,9 @@ void cmdq_dev_get_module_clock_by_dev(struct device *dev, const char *clkName,
 	}
 }
 
-void cmdq_dev_get_module_clock_by_name(const char *name, const char *clkName,
-				       struct clk **clk_module)
+void cmdq_dev_get_module_clock_by_name(const char *name,
+	const char *clkName,
+	struct clk **clk_module)
 {
 	struct device_node *node = NULL;
 
@@ -236,8 +199,8 @@ void cmdq_dev_get_module_clock_by_name(const char *name, const char *clkName,
 	}
 }
 
-uint32_t cmdq_dev_enable_device_clock(bool enable, struct clk *clk_module,
-				      const char *clkName)
+uint32_t cmdq_dev_enable_device_clock(bool enable,
+	struct clk *clk_module, const char *clkName)
 {
 	int result = 0;
 
@@ -246,8 +209,8 @@ uint32_t cmdq_dev_enable_device_clock(bool enable, struct clk *clk_module,
 
 	if (enable) {
 		result = clk_prepare_enable(clk_module);
-		CMDQ_MSG("enable clock with module: %s, result: %d\n", clkName,
-			 result);
+		CMDQ_MSG("enable clock with module: %s, result: %d\n",
+			clkName, result);
 	} else {
 		clk_disable_unprepare(clk_module);
 		CMDQ_MSG("disable clock with module: %s\n", clkName);
@@ -276,35 +239,29 @@ uint32_t cmdq_dev_enable_clock_SMI_COMMON(bool enable)
 {
 	if (enable) {
 		cmdq_dev_enable_device_clock(enable,
-					     gCmdqModuleClock.clk_MTCMOS_DIS,
-					     "MTCMOS_DIS-clk");
+			gCmdqModuleClock.clk_MTCMOS_DIS,
+			"MTCMOS_DIS-clk");
 		cmdq_dev_enable_device_clock(enable,
-					     gCmdqModuleClock.clk_SMI_COMMON,
-					     "SMI_COMMON-clk");
+			gCmdqModuleClock.clk_SMI_COMMON,
+			"SMI_COMMON-clk");
 	} else {
 		cmdq_dev_enable_device_clock(enable,
-					     gCmdqModuleClock.clk_SMI_COMMON,
-					     "SMI_COMMON-clk");
+			gCmdqModuleClock.clk_SMI_COMMON,
+			"SMI_COMMON-clk");
 		cmdq_dev_enable_device_clock(enable,
-					     gCmdqModuleClock.clk_MTCMOS_DIS,
-					     "MTCMOS_DIS-clk");
+			gCmdqModuleClock.clk_MTCMOS_DIS,
+			"MTCMOS_DIS-clk");
 	}
 	return 0;
 }
-#endif /* !defined(CMDQ_USE_CCF) */
 
 IMP_ENABLE_HW_CLOCK(SMI_LARB0, SMI_LARB0);
-/*
- * #ifdef CMDQ_USE_LEGACY
- * IMP_ENABLE_HW_CLOCK(MUTEX_32K, MUTEX_32K);
- * #endif
- */
 #undef IMP_ENABLE_HW_CLOCK
 
 /* Common Clock Framework */
 void cmdq_dev_init_module_clk(void)
 {
-#if defined(CMDQ_OF_SUPPORT) && defined(CMDQ_USE_CCF)
+#if defined(CMDQ_OF_SUPPORT)
 	cmdq_dev_get_module_clock_by_name("mediatek,smi_common", "smi-common",
 					  &gCmdqModuleClock.clk_SMI_COMMON);
 	cmdq_dev_get_module_clock_by_name("mediatek,smi_common", "smi-larb0",
@@ -320,24 +277,16 @@ void cmdq_dev_init_module_clk(void)
 
 void cmdq_dev_enable_gce_clock(bool enable)
 {
-#ifndef CMDQ_USE_CCF
-	cmdq_dev_enable_mtk_clock(enable, MT_CG_INFRA_GCE, "mtk_cmdq");
-#else
 	cmdq_dev_enable_device_clock(enable, gCmdqDev.clk_gce, "gce-clk");
-#endif
 }
 
 bool cmdq_dev_gce_clock_is_enable(void)
 {
-#ifndef CMDQ_USE_CCF
-	return cmdq_dev_mtk_clock_is_enable(MT_CG_INFRA_GCE);
-#else
 	return cmdq_dev_device_clock_is_enable(gCmdqDev.clk_gce);
-#endif
 }
 
-void cmdq_dev_get_module_PA(const char *name, int index, long *startPA,
-			    long *endPA)
+void cmdq_dev_get_module_PA(const char *name, int index,
+	long *startPA, long *endPA)
 {
 	int status;
 	struct device_node *node = NULL;
@@ -354,8 +303,8 @@ void cmdq_dev_get_module_PA(const char *name, int index, long *startPA,
 
 		*startPA = res.start;
 		*endPA = res.end;
-		CMDQ_MSG("DEV: PA(%s): start = 0x%lx, end = 0x%lx\n", name,
-			 *startPA, *endPA);
+		CMDQ_MSG("DEV: PA(%s): start = 0x%lx, end = 0x%lx\n",
+			name, *startPA, *endPA);
 	} while (0);
 }
 
@@ -370,19 +319,20 @@ void cmdq_dev_init_MDP_PA(struct device_node *node)
 	long module_pa_start = 0;
 	long module_pa_end = 0;
 
-	cmdq_dev_get_module_PA("mediatek,mm_mutex", 0, &module_pa_start,
-			       &module_pa_end);
+	cmdq_dev_get_module_PA("mediatek,mm_mutex", 0,
+					    &module_pa_start,
+					    &module_pa_end);
 
 	if (module_pa_start == 0)
 		cmdq_mdp_get_func()->mdpGetModulePa(&module_pa_start,
-						    &module_pa_end);
+			&module_pa_end);
 
 	if (module_pa_start == 0) {
 		CMDQ_ERR("DEV: init mm_mutex PA fail!!\n");
 		do {
-			status = of_property_read_u32_array(
-				node, "disp_mutex_reg", gceDispMutex,
-				ARRAY_SIZE(gceDispMutex));
+			status = of_property_read_u32_array(node,
+					"disp_mutex_reg",
+					gceDispMutex, ARRAY_SIZE(gceDispMutex));
 			if (status < 0)
 				break;
 
@@ -393,17 +343,17 @@ void cmdq_dev_init_MDP_PA(struct device_node *node)
 		pMDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX] = module_pa_start;
 	}
 	CMDQ_MSG("MM_MUTEX PA: start = 0x%x\n",
-		 pMDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX]);
+		pMDPBaseAddress[CMDQ_MDP_PA_BASE_MM_MUTEX]);
 #endif
 }
 
 #ifdef CMDQ_OF_SUPPORT
 void cmdq_dev_get_subsys_by_name(struct device_node *node,
-	enum CMDQ_SUBSYS_ENUM subsys, const char *grp_name,
-	const char *dts_name)
+	enum CMDQ_SUBSYS_ENUM subsys,
+	const char *grp_name, const char *dts_name)
 {
 	int status;
-	uint32_t gceSubsys[3] = {0, 0, 0};
+	uint32_t gceSubsys[3] = { 0, 0, 0 };
 	struct SubsysStruct *gceSubsysStruct = NULL;
 
 	do {
@@ -413,21 +363,22 @@ void cmdq_dev_get_subsys_by_name(struct device_node *node,
 		gceSubsysStruct = cmdq_core_get_whole_DTS_Data()->subsys;
 
 		status = of_property_read_u32_array(node, dts_name, gceSubsys,
-						    ARRAY_SIZE(gceSubsys));
+			ARRAY_SIZE(gceSubsys));
 		if (status < 0) {
 			gceSubsysStruct[subsys].subsysID = -1;
 			break;
 		}
 
-		gceSubsysStruct[subsys].msb = gceSubsys[0];
+		gceSubsysStruct[subsys].msb = gceSubsys[0] & gceSubsys[2];
 		gceSubsysStruct[subsys].subsysID = gceSubsys[1];
 		gceSubsysStruct[subsys].mask = gceSubsys[2];
 		strncpy(gceSubsysStruct[subsys].grpName, grp_name,
-			CMDQ_SUBSYS_GRPNAME_MAX - 1);
+			CMDQ_SUBSYS_GRPNAME_MAX-1);
 	} while (0);
 }
 
-void cmdq_dev_test_subsys_correctness_impl(enum CMDQ_SUBSYS_ENUM subsys)
+void cmdq_dev_test_subsys_correctness_impl(
+	enum CMDQ_SUBSYS_ENUM subsys)
 {
 	struct SubsysStruct *gceSubsysStruct = NULL;
 
@@ -437,10 +388,10 @@ void cmdq_dev_test_subsys_correctness_impl(enum CMDQ_SUBSYS_ENUM subsys)
 		if (gceSubsysStruct[subsys].subsysID != -1) {
 			/* print subsys information from device tree */
 			CMDQ_LOG("(%s), msb: 0x%08x, %d, 0x%08x\n",
-				 gceSubsysStruct[subsys].grpName,
-				 gceSubsysStruct[subsys].msb,
-				 gceSubsysStruct[subsys].subsysID,
-				 gceSubsysStruct[subsys].mask);
+				gceSubsysStruct[subsys].grpName,
+				gceSubsysStruct[subsys].msb,
+				gceSubsysStruct[subsys].subsysID,
+				gceSubsysStruct[subsys].mask);
 		}
 	}
 }
@@ -450,10 +401,10 @@ void cmdq_dev_init_subsys(struct device_node *node)
 {
 #ifdef CMDQ_OF_SUPPORT
 #undef DECLARE_CMDQ_SUBSYS
-#define DECLARE_CMDQ_SUBSYS(name, val, grp, dts_name)                          \
-	{                                                                      \
-		cmdq_dev_get_subsys_by_name(node, val, #grp, #dts_name);       \
-	}
+#define DECLARE_CMDQ_SUBSYS(name, val, grp, dts_name) \
+{	\
+	cmdq_dev_get_subsys_by_name(node, val, #grp, #dts_name);	\
+}
 #include "cmdq_subsys_common.h"
 #undef DECLARE_CMDQ_SUBSYS
 #endif
@@ -461,8 +412,7 @@ void cmdq_dev_init_subsys(struct device_node *node)
 
 #ifdef CMDQ_OF_SUPPORT
 void cmdq_dev_get_event_value_by_name(struct device_node *node,
-				      enum CMDQ_EVENT_ENUM event,
-				      const char *dts_name)
+	enum CMDQ_EVENT_ENUM event, const char *dts_name)
 {
 	int status;
 	uint32_t event_value;
@@ -480,7 +430,7 @@ void cmdq_dev_get_event_value_by_name(struct device_node *node,
 }
 
 void cmdq_dev_test_event_correctness_impl(enum CMDQ_EVENT_ENUM event,
-					  const char *event_name)
+	const char *event_name)
 {
 	int32_t eventValue = cmdq_core_get_event_value(event);
 
@@ -491,16 +441,31 @@ void cmdq_dev_test_event_correctness_impl(enum CMDQ_EVENT_ENUM event,
 }
 #endif
 
+struct cmdq_event_table *cmdq_event_get_table(void)
+{
+	return cmdq_events;
+}
+
+u32 cmdq_event_get_table_size(void)
+{
+	return ARRAY_SIZE(cmdq_events);
+}
+
 void cmdq_dev_init_event_table(struct device_node *node)
 {
 #ifdef CMDQ_OF_SUPPORT
-#undef DECLARE_CMDQ_EVENT
-#define DECLARE_CMDQ_EVENT(name, val, dts_name)                                \
-	{                                                                      \
-		cmdq_dev_get_event_value_by_name(node, val, #dts_name);        \
+	struct cmdq_event_table *events = cmdq_event_get_table();
+	u32 table_size = cmdq_event_get_table_size();
+	u32 i = 0;
+
+	for (i = 0; i < table_size; i++) {
+		if (events[i].event == (u32)CMDQ_MAX_HW_EVENT_COUNT)
+			break;
+		cmdq_dev_get_event_value_by_name(node, events[i].event,
+			events[i].dts_name);
 	}
-#include "cmdq_event_common.h"
-#undef DECLARE_CMDQ_EVENT
+
+
 #endif
 }
 
@@ -508,18 +473,18 @@ void cmdq_dev_test_dts_correctness(void)
 {
 #ifdef CMDQ_OF_SUPPORT
 #undef DECLARE_CMDQ_EVENT
-#define DECLARE_CMDQ_EVENT(name, val, dts_name)                                \
-	{                                                                      \
-		cmdq_dev_test_event_correctness_impl(val, #name);              \
-	}
+#define DECLARE_CMDQ_EVENT(name, val, dts_name) \
+{	\
+		cmdq_dev_test_event_correctness_impl(val, #name);	\
+}
 #include "cmdq_event_common.h"
 #undef DECLARE_CMDQ_EVENT
 
 #undef DECLARE_CMDQ_SUBSYS
-#define DECLARE_CMDQ_SUBSYS(name, val, grp, dts_name)                          \
-	{                                                                      \
-		cmdq_dev_test_subsys_correctness_impl(val);                    \
-	}
+#define DECLARE_CMDQ_SUBSYS(name, val, grp, dts_name) \
+{	\
+		cmdq_dev_test_subsys_correctness_impl(val);	\
+}
 #include "cmdq_subsys_common.h"
 #undef DECLARE_CMDQ_SUBSYS
 
@@ -532,13 +497,13 @@ void cmdq_dev_get_dts_setting(struct cmdq_dts_setting *dts_setting)
 	int status;
 
 	do {
-		status = of_property_read_u32(
-			gCmdqDev.pDev->of_node, "max_prefetch_cnt",
+		status = of_property_read_u32(gCmdqDev.pDev->of_node,
+			"max_prefetch_cnt",
 			&dts_setting->prefetch_thread_count);
 		if (status < 0)
 			break;
-		status = of_property_read_u32_array(
-			gCmdqDev.pDev->of_node, "prefetch_size",
+		status = of_property_read_u32_array(gCmdqDev.pDev->of_node,
+			"prefetch_size",
 			dts_setting->prefetch_size,
 			dts_setting->prefetch_thread_count);
 		if (status < 0)
@@ -553,7 +518,7 @@ void cmdq_dev_init_resource(CMDQ_DEV_INIT_RESOURCE_CB init_cb)
 
 	do {
 		status = of_property_read_u32(gCmdqDev.pDev->of_node,
-					      "sram_share_cnt", &count);
+			"sram_share_cnt", &count);
 		if (status < 0)
 			break;
 
@@ -593,7 +558,7 @@ void cmdq_dev_init_device_tree(struct device_node *node)
 	/* init MDP PA address */
 	cmdq_dev_init_MDP_PA(node);
 	status = of_property_read_u32(node, "apxgpt2_count",
-				      &apxgpt2_count_value);
+		&apxgpt2_count_value);
 	if (status >= 0)
 		gAPXGPT2Count = apxgpt2_count_value;
 
@@ -601,9 +566,10 @@ void cmdq_dev_init_device_tree(struct device_node *node)
 	 * usually DUMMY_3 because DUMMY_0/1 is CLKMGR SW.
 	 */
 	status = of_property_read_u32(node, "mmsys_dummy_reg_offset",
-				      &mmsys_dummy_reg_offset_value);
-	if (status < 0) {
-/* in legency chip (before mt6757) dummy register offset fixed */
+		&mmsys_dummy_reg_offset_value);
+	if (status < 0)	{
+		/* in legency chip (before mt6757) */
+		/* dummy register offset fixed */
 #ifdef CMDQ_USE_LEGACY
 		mmsys_dummy_reg_offset_value = 0x890;
 #else
@@ -629,39 +595,28 @@ void cmdq_dev_init(struct platform_device *pDevice)
 		gCmdqDev.regBasePA = cmdq_dev_get_gce_node_PA(node, 0);
 		gCmdqDev.irqId = irq_of_parse_and_map(node, 0);
 		gCmdqDev.irqSecId = irq_of_parse_and_map(node, 1);
-#ifdef CMDQ_USE_CCF
 		gCmdqDev.clk_gce = devm_clk_get(&pDevice->dev, "GCE");
 		if (IS_ERR(gCmdqDev.clk_gce))
-			gCmdqDev.clk_gce =
-				devm_clk_get(&pDevice->dev, "MT_CG_INFRA_GCE");
-#endif /* defined(CMDQ_USE_CCF) */
+			gCmdqDev.clk_gce = devm_clk_get(&pDevice->dev,
+				"MT_CG_INFRA_GCE");
 #endif
 
-		CMDQ_LOG(
-			"[CMDQ] platform_dev: dev: %p, PA: %lx, VA: %lx, irqId: %d,  irqSecId:%d\n",
-			gCmdqDev.pDev, gCmdqDev.regBasePA, gCmdqDev.regBaseVA,
-			gCmdqDev.irqId, gCmdqDev.irqSecId);
+		CMDQ_LOG("[CMDQ] platform_dev: dev: %p, PA: %lx, VA: %lx\n",
+			gCmdqDev.pDev, gCmdqDev.regBasePA,
+			gCmdqDev.regBaseVA);
+		CMDQ_LOG("[CMDQ] irqId: %d,  irqSecId:%d\n",
+			gCmdqDev.irqId,
+			gCmdqDev.irqSecId);
+
 	} while (0);
 
-#if defined(EARLY_PORTING_MIGRATION) || defined(CONFIG_MACH_MT6757)
-	if (1) {
-		/* Not special 4GB case, use dma_mask to restrict dma memory to
-		 * low 4GB address
-		 */
-		gCmdqDev.dma_mask_result =
-			dma_set_coherent_mask(&pDevice->dev, DMA_BIT_MASK(32));
-		CMDQ_LOG("set dma mask result: %d\n", gCmdqDev.dma_mask_result);
-	}
-#else
 	if (!enable_4G()) {
-		/* Not special 4GB case, use dma_mask to restrict dma memory to
-		 * low 4GB address
-		 */
-		gCmdqDev.dma_mask_result =
-			dma_set_coherent_mask(&pDevice->dev, DMA_BIT_MASK(32));
+		/* Not special 4GB case, use dma_mask to */
+		/* restrict dma memory to low 4GB address */
+		gCmdqDev.dma_mask_result = dma_set_coherent_mask(
+			&pDevice->dev, DMA_BIT_MASK(32));
 		CMDQ_LOG("set dma mask result: %d\n", gCmdqDev.dma_mask_result);
 	}
-#endif
 
 	/* init module VA */
 	cmdq_dev_init_module_base_VA();
@@ -683,7 +638,7 @@ void cmdq_dev_deinit(void)
 		cmdq_dev_free_module_base_VA(cmdq_dev_get_module_base_VA_GCE());
 		gCmdqDev.regBaseVA = 0;
 #else
-/* do nothing */
+		/* do nothing */
 #endif
 	} while (0);
 }

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef DFT_TAG
@@ -116,16 +108,17 @@ static int btif_tx_thr_set(struct _MTK_BTIF_INFO_STR_ *p_btif,
 			   unsigned int thr_count);
 #endif
 
-static int btif_dump_array(char *string, char *p_buf, int len)
+static int btif_dump_array(const char *string, const char *p_buf, int len)
 {
 	unsigned int idx = 0;
 	unsigned char str[30];
-	unsigned char *p_str;
+	unsigned char *p_str = NULL;
 
 	pr_debug("========dump %s start <length:%d>========\n", string, len);
 	p_str = &str[0];
 	for (idx = 0; idx < len; idx++, p_buf++) {
-		sprintf(p_str, "%02x ", *p_buf);
+		if (sprintf(p_str, "%02x ", *p_buf) < 0)
+			return -1;
 		p_str += 3;
 		if (7 == (idx % 8)) {
 			*p_str++ = '\n';
@@ -210,6 +203,11 @@ static void _btif_set_default_setting(void)
 	struct device_node *node = NULL;
 	unsigned int irq_info[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
 	unsigned int phy_base;
+
+	if (!g_btif[0].private_data) {
+		BTIF_INFO_FUNC("g_btif[0].private_data is NULL");
+		return;
+	}
 
 	node = ((struct device *)(g_btif[0].private_data))->of_node;
 	if (node) {
@@ -763,14 +761,6 @@ int hal_btif_irq_handler(struct _MTK_BTIF_INFO_STR_ *p_btif,
 	unsigned int iir = 0;
 	unsigned int rx_len = 0;
 	unsigned long base = p_btif->base;
-
-#if 0
-/*check parameter valid or not*/
-	if ((p_buf == NULL) || (max_len == 0)) {
-		i_ret = ERR_INVALID_PAR;
-		return i_ret;
-	}
-#endif
 	unsigned long irq_flag = 0;
 
 	spin_lock_irqsave(&(g_clk_cg_spinlock), irq_flag);
@@ -785,18 +775,6 @@ int hal_btif_irq_handler(struct _MTK_BTIF_INFO_STR_ *p_btif,
 #endif
 /*read interrupt identifier register*/
 	iir = BTIF_READ32(BTIF_IIR(base));
-
-/*is rx interrupt exist?*/
-#if 0
-	while ((iir & BTIF_IIR_RX) && (rx_len < max_len)) {
-		rx_len +=
-		    btif_rx_irq_handler(p_btif, (p_buf + rx_len),
-					(max_len - rx_len));
-
-/*update IIR*/
-		iir = BTIF_READ32(BTIF_IIR(base));
-	}
-#endif
 
 	while (iir & (BTIF_IIR_RX | BTIF_IIR_RX_TIMEOUT)) {
 		rx_len += btif_rx_irq_handler(p_btif, p_buf, max_len);
@@ -1180,9 +1158,6 @@ int hal_btif_dump_reg(struct _MTK_BTIF_INFO_STR_ *p_btif,
 			      __FILE__);
 		return i_ret;
 	}
-#endif
-#ifdef CONFIG_MTK_GIC_V3_EXT
-	mt_irq_dump_status(p_btif->p_irq->irq_id);
 #endif
 	lsr = BTIF_READ32(BTIF_LSR(base));
 	dma_en = BTIF_READ32(BTIF_DMA_EN(base));

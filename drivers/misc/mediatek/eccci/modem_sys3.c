@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <linux/list.h>
@@ -20,7 +12,7 @@
 #include <linux/slab.h>
 #include <linux/skbuff.h>
 #include <linux/wait.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h> /* local_clock() */
 #include <linux/kthread.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
@@ -34,15 +26,16 @@
 #include <linux/of_fdt.h>
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
-
-#include <mach/mtk_pbm.h>
-
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_core.h"
 #include "ccci_modem.h"
 #include "ccci_bm.h"
 #include "ccci_platform.h"
+
+#ifdef MODEM_SYS1_CONFIG_FILE
 #if (MD_GENERATION <= 6292)
+#include <mach/mtk_pbm.h>
 #include "ccif_c2k_platform.h"
 #include "ccci_hif.h"
 #include "hif/ccci_hif_ccif.h"
@@ -69,7 +62,7 @@ static irqreturn_t md_cd_wdt_isr(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static void md_ccif_exception(struct ccci_modem *md, HIF_EX_STAGE stage)
+static void md_ccif_exception(struct ccci_modem *md, enum HIF_EX_STAGE stage)
 {
 	CCCI_NORMAL_LOG(md->index, TAG, "MD exception HIF %d\n", stage);
 	switch (stage) {
@@ -82,7 +75,7 @@ static void md_ccif_exception(struct ccci_modem *md, HIF_EX_STAGE stage)
 	case HIF_EX_INIT_DONE:
 		break;
 	case HIF_EX_CLEARQ_DONE:
-		ccci_hif_dump_status(md->hif_flag, DUMP_FLAG_CCIF, 0);
+		ccci_hif_dump_status(md->hif_flag, DUMP_FLAG_CCIF, NULL, 0);
 		md_ccif_reset_queue(CCIF_HIF_ID, 0);
 		md_ccif_send(CCIF_HIF_ID, H2D_EXCEPTION_CLEARQ_ACK);
 		break;
@@ -163,7 +156,7 @@ static int md_ccif_op_start(struct ccci_modem *md)
 #endif
 
 	/*enable ccif clk*/
-	ccci_set_clk_cg(md, 1);
+	md->hw_info->plat_ptr->set_clk_cg(md, 1);
 	/* 0. init security, as security depends on dummy_char,
 	 * which is ready very late.
 	 */
@@ -243,7 +236,7 @@ static int md_ccif_op_stop(struct ccci_modem *md, unsigned int stop_type)
 		"ccif modem is power off done, %d\n", ret);
 
 	/*disable ccif clk*/
-	ccci_set_clk_cg(md, 0);
+	md->hw_info->plat_ptr->set_clk_cg(md, 0);
 
 #ifdef FEATURE_BSI_BPI_SRAM_CFG
 	ccci_set_bsi_bpi_SRAM_cfg(md, 0, stop_type);
@@ -309,13 +302,13 @@ static void dump_runtime_data(struct ccci_modem *md,
 
 static void md_ccif_smem_sub_region_init(struct ccci_modem *md)
 {
-	volatile int __iomem *addr;
+	int __iomem *addr;
 	int i;
 	struct ccci_smem_region *dbm =
 		ccci_md_get_smem_by_user_id(md->index, SMEM_USER_RAW_DBM);
 
 	/*Region 0, dbm */
-	addr = (volatile int __iomem *)(dbm->base_ap_view_vir);
+	addr = (int __iomem *)dbm->base_ap_view_vir;
 	addr[0] = 0x44444444;	/*Guard pattern 1 header */
 	addr[1] = 0x44444444;	/*Guard pattern 2 header */
 #ifdef DISABLE_PBM_FEATURE
@@ -410,7 +403,8 @@ static int md_ccif_op_send_runtime_data(struct ccci_modem *md,
 	return ret;
 }
 
-static int md_ccif_op_force_assert(struct ccci_modem *md, MD_COMM_TYPE type)
+static int md_ccif_op_force_assert(struct ccci_modem *md,
+	enum MD_COMM_TYPE type)
 {
 	CCCI_NORMAL_LOG(md->index, TAG, "force assert MD using %d\n", type);
 	if (type == CCIF_INTERRUPT)
@@ -423,11 +417,11 @@ static inline void clear_md1_md3_smem(struct ccci_modem *md)
 {
 	struct ccci_smem_region *region;
 
-	CCCI_NORMAL_LOG(md->index, TAG, "clear_md1_md3_smem start\n");
+	CCCI_NORMAL_LOG(md->index, TAG, "%s start\n", __func__);
 	region = ccci_md_get_smem_by_user_id(md->index, SMEM_USER_RAW_MD2MD);
 
 	if (!region) {
-		CCCI_NORMAL_LOG(md->index, TAG, "clear_md1_md3_smem error\n");
+		CCCI_NORMAL_LOG(md->index, TAG, "%s error\n", __func__);
 		return;
 	}
 	memset_io(region->base_ap_view_vir, 0, region->size);
@@ -440,7 +434,7 @@ static int md_ccif_op_reset_pccif(struct ccci_modem *md)
 	return 0;
 }
 
-static int md_ccif_dump_info(struct ccci_modem *md, MODEM_DUMP_FLAG flag,
+static int md_ccif_dump_info(struct ccci_modem *md, enum MODEM_DUMP_FLAG flag,
 	void *buff, int length)
 {
 	/*normal EE */
@@ -450,12 +444,12 @@ static int md_ccif_dump_info(struct ccci_modem *md, MODEM_DUMP_FLAG flag,
 	if (flag & DUMP_FLAG_CCIF_REG)
 		dump_c2k_register(md, 2);
 	/*runtime data, boot, long time no response EE */
-	ccci_hif_dump_status(md->hif_flag, flag, length);
+	ccci_hif_dump_status(md->hif_flag, flag, NULL, length);
 
 	return 0;
 }
 
-static int md_ccif_ee_callback(struct ccci_modem *md, MODEM_EE_FLAG flag)
+static int md_ccif_ee_callback(struct ccci_modem *md, enum MODEM_EE_FLAG flag)
 {
 	if (flag & EE_FLAG_ENABLE_WDT)
 		enable_irq(md->md_wdt_irq_id);
@@ -510,14 +504,14 @@ static int md_ccif_probe(struct platform_device *dev)
 	md_hw = kzalloc(sizeof(struct md_hw_info), GFP_KERNEL);
 	if (md_hw == NULL) {
 		CCCI_ERROR_LOG(-1, TAG,
-			"md_ccif_probe:alloc md hw mem fail\n");
+			"%s:alloc md hw mem fail\n", __func__);
 		return -1;
 	}
 
 	ret = md_ccif_get_modem_hw_info(dev, &dev_cfg, md_hw);
 	if (ret != 0) {
 		CCCI_ERROR_LOG(-1, TAG,
-			"md_ccif_probe:get hw info fail(%d)\n", ret);
+			"%s:get hw info fail(%d)\n", __func__, ret);
 		kfree(md_hw);
 		md_hw = NULL;
 		return -1;
@@ -535,7 +529,7 @@ static int md_ccif_probe(struct platform_device *dev)
 	md = ccci_md_alloc(sizeof(struct md_sys3_info));
 	if (md == NULL) {
 		CCCI_ERROR_LOG(-1, TAG,
-			"md_ccif_probe:alloc modem ctrl mem fail\n");
+			"%s:alloc modem ctrl mem fail\n", __func__);
 		kfree(md_hw);
 		md_hw = NULL;
 		return -1;
@@ -549,13 +543,19 @@ static int md_ccif_probe(struct platform_device *dev)
 	CCCI_INIT_LOG(md_id, TAG, "modem ccif module probe...\n");
 	snprintf(md->trm_wakelock_name, sizeof(md->trm_wakelock_name),
 		"md%d_ccif_trm", md->index + 1);
-	wakeup_source_init(&md->trm_wake_lock, md->trm_wakelock_name);
+	md->trm_wake_lock = wakeup_source_register(NULL, md->trm_wakelock_name);
+	if (!md->trm_wake_lock) {
+		CCCI_ERROR_LOG(md_id, TAG,
+			"%s %d: init wakeup source fail",
+			__func__, __LINE__);
+		return -1;
+	}
 
 
 	/*init modem structure */
 	md->ops = &md_ccif_ops;
 	CCCI_INIT_LOG(md_id, TAG,
-		"md_ccif_probe:md_ccif=%p,md_ctrl=%p\n",
+		"%s:md_ccif=%p,md_ctrl=%p\n", __func__,
 		md, md->private_data);
 
 	/*register modem */
@@ -689,4 +689,5 @@ module_init(md_ccif_init);
 MODULE_AUTHOR("Yanbin Ren <Yanbin.Ren@mediatek.com>");
 MODULE_DESCRIPTION("CCIF modem driver v0.1");
 MODULE_LICENSE("GPL");
+#endif
 #endif

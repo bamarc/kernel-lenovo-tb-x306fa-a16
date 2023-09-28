@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include <linux/list.h>
@@ -22,17 +14,31 @@
 #include <linux/atomic.h>
 
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_platform.h"
 #include "ccci_core.h"
 #include "ccci_bm.h"
 #include "modem_sys.h"
 #include "ccci_hif.h"
+#include "ccci_platform.h"
+#include "md_sys1_platform.h"
 
-#include <mt-plat/mtk_meminfo.h>
-#include <mt-plat/mtk_ccci_common.h>
+#ifdef CONFIG_OF
+#include <linux/of.h>
+#include <linux/of_fdt.h>
+#include <linux/of_irq.h>
+#include <linux/of_address.h>
+#endif
+
+
+
+#include <memory-amms.h>
+#include "mt-plat/mtk_ccci_common.h"
 #include <mt-plat/mtk_boot_common.h>
+
 #if defined(ENABLE_32K_CLK_LESS)
-#include <mt-plat/mtk_rtc.h>
+//#include <mt-plat/mtk_rtc.h>
+#include "ccci_rtc.h"
 #endif
 
 #define TAG "md"
@@ -61,16 +67,23 @@ struct ccci_smem_region md1_6293_noncacheable_fat[] = {
 {SMEM_USER_RAW_USB,		104*1024,	4*1024,		0, },
 {SMEM_USER_RAW_AUDIO,		108*1024,	52*1024,
 	SMF_NCLR_FIRST, },
-{SMEM_USER_CCISM_MCU,		160*1024,	(720+1)*1024,	0, },
-{SMEM_USER_CCISM_MCU_EXP,	881*1024,	(120+1)*1024,	0, },
+{SMEM_USER_CCISM_MCU,		160*1024, (720+1)*1024, SMF_NCLR_FIRST, },
+{SMEM_USER_CCISM_MCU_EXP,	881*1024, (120+1)*1024, SMF_NCLR_FIRST, },
 {SMEM_USER_RAW_DFD,		1*1024*1024,	448*1024,	0, },
-{SMEM_USER_RAW_UDC_DATA,	1*1024*1024,	0*1024*1024,	0, },
+{SMEM_USER_RAW_UDC_DATA, (1*1024+448)*1024, 0*1024*1024,	0, },
+{SMEM_USER_RAW_AMMS_POS,	(1*1024 + 448)*1024,	0,
+				SMF_NCLR_FIRST, },
+{SMEM_USER_RAW_ALIGN_PADDING,	(1*1024 + 448)*1024,	0,
+				SMF_NCLR_FIRST, },
+
 /* for SIB */
 {SMEM_USER_RAW_LWA,		(1*1024+448)*1024,	0*1024*1024,	0, },
 {SMEM_USER_RAW_PHY_CAP,	(1*1024+448)*1024, 0*1024*1024, SMF_NCLR_FIRST, },
 {SMEM_USER_MAX, }, /* tail guard */
 };
 #define CCB_CACHE_MIN_SIZE    (2 * 1024 * 1024)
+static const char *s_smem_user_names[SMEM_USER_MAX];
+
 struct ccci_smem_region md1_6293_cacheable[] = {
 /*
  * all CCB user should be put together, and the total size is set
@@ -118,12 +131,6 @@ struct ccci_smem_region md1_6292_cacheable[] = {
  * will be re-calculated during port initialization. and please be
  * aware of that CCB user's size will be aligned to 4KB.
  */
- #if 0
-{SMEM_USER_CCB_DHL,		0*1024*1024,	16*1024*1024,	0, },
-{SMEM_USER_CCB_MD_MONITOR,	0*1024*1024,	16*1024*1024,	0, },
-{SMEM_USER_CCB_META,		0*1024*1024,	16*1024*1024,	0, },
-{SMEM_USER_RAW_DHL,		16*1024*1024,	16*1024*1024,	0, },
-#endif
 {SMEM_USER_RAW_LWA,		32*1024*1024,	0*1024*1024,	0, },
 {SMEM_USER_MAX, },
 };
@@ -171,6 +178,48 @@ struct ccci_smem_region md3_6291_noncacheable_fat[] = {
 {SMEM_USER_MAX, },
 };
 
+static void init_smem_user_name(void)
+{
+	s_smem_user_names[SMEM_USER_RAW_DBM] = "RAW_DBM";
+	s_smem_user_names[SMEM_USER_CCB_DHL] = "CCB_DHL";
+	s_smem_user_names[SMEM_USER_CCB_MD_MONITOR] = "CCB_MD_MONITOR";
+	s_smem_user_names[SMEM_USER_CCB_META] = "CCB_META";
+	s_smem_user_names[SMEM_USER_RAW_CCB_CTRL] = "RAW_CCB_CTRL";
+	s_smem_user_names[SMEM_USER_RAW_DHL] = "RAW_DHL";
+	s_smem_user_names[SMEM_USER_RAW_MDM] = "RAW_MDM";
+	s_smem_user_names[SMEM_USER_RAW_NETD] = "RAW_NETD";
+	s_smem_user_names[SMEM_USER_RAW_USB] = "RAW_USB";
+	s_smem_user_names[SMEM_USER_RAW_AUDIO] = "RAW_AUDIO";
+	s_smem_user_names[SMEM_USER_RAW_DFD] = "RAW_DFD";
+	s_smem_user_names[SMEM_USER_RAW_LWA] = "RAW_LWA";
+	s_smem_user_names[SMEM_USER_RAW_MDCCCI_DBG] = "RAW_MDCCCI_DBG";
+	s_smem_user_names[SMEM_USER_RAW_MDSS_DBG] = "RAW_MDSS_DBG";
+	s_smem_user_names[SMEM_USER_RAW_RUNTIME_DATA] = "RAW_RUNTIME_DATA";
+	s_smem_user_names[SMEM_USER_RAW_FORCE_ASSERT] = "RAW_FORCE_ASSERT";
+	s_smem_user_names[SMEM_USER_CCISM_SCP] = "CCISM_SCP";
+	s_smem_user_names[SMEM_USER_RAW_MD2MD] = "RAW_MD2MD";
+	s_smem_user_names[SMEM_USER_RAW_RESERVED] = "RAW_RESERVED";
+	s_smem_user_names[SMEM_USER_CCISM_MCU] = "CCISM_MCU";
+	s_smem_user_names[SMEM_USER_CCISM_MCU_EXP] = "CCISM_MCU_EXP";
+	s_smem_user_names[SMEM_USER_SMART_LOGGING] = "SMART_LOGGING";
+	s_smem_user_names[SMEM_USER_RAW_MD_CONSYS] = "RAW_MD_CONSYS";
+	s_smem_user_names[SMEM_USER_RAW_PHY_CAP] = "RAW_PHY_CAP";
+	s_smem_user_names[SMEM_USER_RAW_USIP] = "RAW_USIP";
+	s_smem_user_names[SMEM_USER_RAW_UDC_DATA] = "RAW_UDC_DATA";
+	s_smem_user_names[SMEM_USER_RAW_UDC_DESCTAB] = "RAW_UDC_DESCTAB";
+	s_smem_user_names[SMEM_USER_RAW_AMMS_POS] = "RAW_AMMS_POS";
+	s_smem_user_names[SMEM_USER_RAW_ALIGN_PADDING] = "RAW_ALIGN_PADDING";
+}
+
+
+static const char *get_smem_user_name(int user_id)
+{
+	if (user_id < 0 || user_id >= SMEM_USER_MAX)
+		return "";
+
+	return s_smem_user_names[user_id];
+}
+
 static struct ccci_smem_region *get_smem_by_user_id(
 	struct ccci_smem_region *regions, enum SMEM_USER_ID user_id)
 {
@@ -197,6 +246,7 @@ static void init_smem_regions(struct ccci_smem_region *regions,
 	phys_addr_t base_md_view_phy)
 {
 	int i;
+	int calc_offset = 0;
 
 	for (i = 0; ; i++) {
 		if (!regions || regions[i].id == SMEM_USER_MAX)
@@ -212,10 +262,33 @@ static void init_smem_regions(struct ccci_smem_region *regions,
 			base_ap_view_vir + regions[i].offset;
 		regions[i].base_md_view_phy =
 			base_md_view_phy + regions[i].offset;
+
+
+		if (calc_offset != regions[i].offset) {
+			if ((i > 0) &&
+				(regions[i-1].offset == regions[i].offset))
+				CCCI_BOOTUP_LOG(-1, TAG,
+					"[%s] (%s) and (%s) is overlap.\n",
+					__func__,
+					get_smem_user_name(regions[i-1].id),
+					get_smem_user_name(regions[i].id));
+			else
+				CCCI_BOOTUP_LOG(-1, TAG,
+					"[%s] <%d>(%s) padding size: %x\n",
+					__func__, regions[i].id,
+					get_smem_user_name(regions[i].id),
+					regions[i].offset - calc_offset);
+
+			calc_offset = regions[i].offset + regions[i].size;
+
+		} else
+			calc_offset += regions[i].size;
+
 		CCCI_BOOTUP_LOG(-1, TAG,
-			"init_smem_regions: reg[%d](%lx %p %lx)\n",
-			i, (unsigned long)regions[i].base_ap_view_phy,
-			regions[i].base_ap_view_vir,
+			"%s: reg[%d](%s)<%d>(%lx %llx %lx)\n", __func__,
+			i, get_smem_user_name(regions[i].id), regions[i].id,
+			(unsigned long)regions[i].base_ap_view_phy,
+			(u64)regions[i].base_ap_view_vir,
 			(unsigned long)regions[i].base_md_view_phy);
 	}
 }
@@ -270,7 +343,7 @@ struct ccci_modem *ccci_md_alloc(int private_size)
 	md->per_md_data.is_in_ee_dump = 0;
 	md->is_force_asserted = 0;
 	md->per_md_data.md_dbg_dump_flag = MD_DBG_DUMP_AP_REG;
-	md->needforcestop = 0;
+
  out:
 	return md;
 }
@@ -293,17 +366,30 @@ static inline int log2_remain(unsigned int value)
 	return y;
 }
 
+phys_addr_t __attribute__((weak)) amms_cma_allocate(unsigned long size)
+{
+	return 0;
+}
+
+int __attribute__((weak)) amms_cma_free(phys_addr_t addr, unsigned long size)
+{
+	return 0;
+}
+
 void ccci_md_smem_layout_config(struct ccci_modem *md)
 {
 	struct ccci_mem_layout *mm_str = &md->mem_layout;
 	unsigned int md_resv_mem_offset = 0, ccb_offset = 0;
 	unsigned int md_resv_mem_size = 0, ccb_size = 0;
-	int dfd_size;
 	unsigned int offset_adjust_flag = 0;
-	unsigned int udc_noncache_size = 0, udc_cache_size = 0;
 	unsigned int i;
+	phys_addr_t md_resv_smem_addr = 0, smem_amms_pos_addr = 0,
+		smem_align_padding_addr = 0;
+	unsigned int udc_noncache_size = 0, udc_cache_size = 0;
+	int size;
 
 	/* non-cacheable start */
+	get_md_resv_mem_info(md->index, NULL, NULL, &md_resv_smem_addr, NULL);
 	for (i = 0; i < (sizeof(md1_6293_noncacheable_fat)/
 		sizeof(struct ccci_smem_region)); i++) {
 		/* update offset */
@@ -320,14 +406,44 @@ void ccci_md_smem_layout_config(struct ccci_modem *md)
 			md1_6293_noncacheable_fat[i].size);
 			break;
 		case SMEM_USER_RAW_DFD:
-			dfd_size = get_md_smem_dfd_size(MD_SYS1);
-			if (dfd_size >= 0 && dfd_size !=
+			size = get_md_smem_dfd_size(MD_SYS1);
+			if (size >= 0 && size !=
 			md1_6293_noncacheable_fat[i].size) {
-				md1_6293_noncacheable_fat[i].size = dfd_size;
+				md1_6293_noncacheable_fat[i].size = size;
 				offset_adjust_flag = 1;
 			}
 			CCCI_BOOTUP_LOG(md->index, TAG,
 			"dfd size:%d\n",
+			md1_6293_noncacheable_fat[i].size);
+			break;
+		case SMEM_USER_RAW_AMMS_POS:
+			size = get_smem_amms_pos_size(MD_SYS1);
+			if (size >= 0 && size !=
+			md1_6293_noncacheable_fat[i].size) {
+				md1_6293_noncacheable_fat[i].size = size;
+				offset_adjust_flag = 1;
+				/* free AMMS POS smem*/
+				smem_amms_pos_addr = md_resv_smem_addr
+					+ md1_6293_noncacheable_fat[i].offset;
+				amms_cma_free(smem_amms_pos_addr, size);
+			}
+			CCCI_BOOTUP_LOG(md->index, TAG,
+			"smem amms pos size:%d\n",
+			md1_6293_noncacheable_fat[i].size);
+			break;
+		case SMEM_USER_RAW_ALIGN_PADDING:
+			size = get_smem_align_padding_size(MD_SYS1);
+			if (size >= 0 && size !=
+			md1_6293_noncacheable_fat[i].size) {
+				md1_6293_noncacheable_fat[i].size = size;
+				offset_adjust_flag = 1;
+				/* free POS padding smem*/
+				smem_align_padding_addr = md_resv_smem_addr
+					+ md1_6293_noncacheable_fat[i].offset;
+				amms_cma_free(smem_align_padding_addr, size);
+			}
+			CCCI_BOOTUP_LOG(md->index, TAG,
+			"smem align padding size:%d\n",
 			md1_6293_noncacheable_fat[i].size);
 			break;
 		case SMEM_USER_RAW_UDC_DATA:
@@ -418,22 +534,6 @@ void ccci_md_smem_layout_config(struct ccci_modem *md)
 					md1_6293_cacheable[i - 1].offset +
 					md1_6293_cacheable[i - 1].size;
 			break;
-		case SMEM_USER_RAW_UDC_DESCTAB:
-			get_md_cache_region_info(md1_6293_cacheable[i].id,
-				&md_resv_mem_offset,
-				&md_resv_mem_size);
-			md1_6293_cacheable[i].size = md_resv_mem_size;
-
-			if (md_resv_mem_offset || md_resv_mem_size)
-				md1_6293_cacheable[i].offset =
-					md_resv_mem_offset; /* LK config */
-			else if (i == 0)
-				md1_6293_cacheable[i].offset = 0;
-			else
-				md1_6293_cacheable[i].offset =
-					md1_6293_cacheable[i - 1].offset +
-					md1_6293_cacheable[i - 1].size;
-			break;
 		default:
 			md1_6293_cacheable[i].size = 0;
 			md1_6293_cacheable[i].offset = 0;
@@ -449,16 +549,12 @@ void ccci_md_config(struct ccci_modem *md)
 {
 	phys_addr_t md_resv_mem_addr = 0,
 		md_resv_smem_addr = 0, md1_md3_smem_phy = 0;
+
 	unsigned int md_resv_mem_size = 0,
 		md_resv_smem_size = 0, md1_md3_smem_size = 0;
-#if (MD_GENERATION == 6293)
-	unsigned int md_bank4_cacheable_total_size = 0;
-	unsigned int udc_noncache_size = 0, udc_cache_size = 0;
-	int offset_adjust_flag = 0;
-	struct ccci_smem_region *smem_region = NULL;
-	int smem_dfd_size = -1;
-	unsigned int i;
-#endif
+	int amms_pos_size = 0;
+	phys_addr_t bank4_phy_addr;
+
 	/* setup config */
 	md->per_md_data.config.load_type = get_md_img_type(md->index);
 	if (get_modem_is_enabled(md->index))
@@ -500,9 +596,25 @@ void ccci_md_config(struct ccci_modem *md)
 			= md1_md3_smem_phy;
 	md->mem_layout.md_bank4_noncacheable_total.size
 			= md_resv_smem_size + md1_md3_smem_size;
+	/* re-alloc smem for amms */
+	amms_pos_size = get_smem_amms_pos_size(MD_SYS1);
+	if (amms_pos_size > 0) {
+		bank4_phy_addr = amms_cma_allocate(md_resv_smem_size);
+		CCCI_BOOTUP_LOG(-1, TAG,
+			"AMMS get phy non-cache mem addr 0x%llx with size:0x%x\r\n",
+			(unsigned long long)bank4_phy_addr,
+			md_resv_smem_size);
+		if (bank4_phy_addr != md_resv_smem_addr) {
+			CCCI_ERROR_LOG(-1, TAG,
+				"AMMS ret memory[0x%llx] miss sync with LK alloc[0x%llx]",
+				(unsigned long long)bank4_phy_addr,
+				(unsigned long long)md_resv_smem_addr);
+			return;
+		}
+	}
 	md->mem_layout.md_bank4_noncacheable_total.base_ap_view_vir =
 		ccci_map_phy_addr(
-			md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
+		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
 			md->mem_layout.md_bank4_noncacheable_total.size);
 	md->mem_layout.md_bank4_noncacheable_total.base_md_view_phy =
 		0x40000000 +
@@ -510,54 +622,90 @@ void ccci_md_config(struct ccci_modem *md)
 		round_down(
 		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
 		0x02000000);
-#if (MD_GENERATION >= 6295)
-	ccci_md_smem_layout_config(md);
-#else
-	/* cacheable region */
-#if (MD_GENERATION >= 6292)
-	get_md_resv_ccb_info(md->index,
+	if (md->hw_info->plat_val->md_gen >= 6295)
+		ccci_md_smem_layout_config(md);
+	else {
+		/* cacheable region */
+		get_md_resv_ccb_info(md->index,
 		&md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
-		&md->mem_layout.md_bank4_cacheable_total.size);
-	if (md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy &&
-		md->mem_layout.md_bank4_cacheable_total.size)
-		md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir =
-			ccci_map_phy_addr(
-			md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
-			md->mem_layout.md_bank4_cacheable_total.size);
-	else
-		CCCI_ERROR_LOG(md->index, TAG,
-			"get ccb info base:%lx size:%x\n",
-			(unsigned long)md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
-			md->mem_layout.md_bank4_cacheable_total.size);
-#if (MD_GENERATION >= 6293)
-	if (md->index == MD_SYS1) {
-		md->mem_layout.md_bank4_cacheable_total.base_md_view_phy = 0x40000000
-			+ (224 * 1024 * 1024)
-			+ md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy -
-			round_down(md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy, 0x00100000);
+			&md->mem_layout.md_bank4_cacheable_total.size);
+		if (md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy
+			&& md->mem_layout.md_bank4_cacheable_total.size)
+			md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir
+				= ccci_map_phy_addr(
+			md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy
+			, md->mem_layout.md_bank4_cacheable_total.size);
+		else
+			CCCI_ERROR_LOG(md->index, TAG,
+				"get ccb info base:%lx size:%x\n",
+			(unsigned long)
+			md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy
+			, md->mem_layout.md_bank4_cacheable_total.size);
+		if (md->index == MD_SYS1) {
+			/* sync with lk:md1_bank4_cache_offset */
+			md->mem_layout.md_bank4_cacheable_total.base_md_view_phy
+				= 0x40000000 + get_md_smem_cachable_offset(MD_SYS1) +
+			md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy
+				- round_down(
+			md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy
+				, 0x00100000);
+		}
 	}
-#else
-	if (md->index == MD_SYS1) {
-		md->mem_layout.md_bank4_cacheable_total.base_md_view_phy = 0x40000000
-			+ get_md_smem_cachable_offset(MD_SYS1)
-			+ md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy -
-			round_down(md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy, 0x00100000);
-	}
-#endif
-#endif
-#endif
+
 	CCCI_BOOTUP_LOG(md->index, TAG,
-		"smem info: (%lx %lx %p %d) (%lx %lx %p %d)\n",
-		(unsigned long)md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
-		(unsigned long)md->mem_layout.md_bank4_noncacheable_total.base_md_view_phy,
+		"smem info: (%lx %lx %llx %d) (%lx %lx %llx %d)\n",
+		(unsigned long)
+		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
+		(unsigned long)
+		md->mem_layout.md_bank4_noncacheable_total.base_md_view_phy,
+		(u64)
 		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_vir,
 		md->mem_layout.md_bank4_noncacheable_total.size,
-		(unsigned long)md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
-		(unsigned long)md->mem_layout.md_bank4_cacheable_total.base_md_view_phy,
-		md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir,
+		(unsigned long)
+		md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
+		(unsigned long)
+		md->mem_layout.md_bank4_cacheable_total.base_md_view_phy,
+		(u64)md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir,
 		md->mem_layout.md_bank4_cacheable_total.size);
 
-#if (MD_GENERATION == 6293)
+	if (md->hw_info->plat_val->md_gen == 6293)
+		ccci_md_config_layout_6293(md);
+
+	CCCI_BOOTUP_LOG(-1, TAG,
+		"[%s] init bank4 noncacheable:\n", __func__);
+	init_smem_regions(md->mem_layout.md_bank4_noncacheable,
+		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
+		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_vir,
+		md->mem_layout.md_bank4_noncacheable_total.base_md_view_phy);
+
+	CCCI_BOOTUP_LOG(-1, TAG,
+		"[%s] init bank4 cacheable:\n", __func__);
+	init_smem_regions(md->mem_layout.md_bank4_cacheable,
+		md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
+		md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir,
+		md->mem_layout.md_bank4_cacheable_total.base_md_view_phy);
+
+	/* updae image info */
+	md->per_md_data.img_info[IMG_MD].type = IMG_MD;
+	md->per_md_data.img_info[IMG_MD].address =
+		md->mem_layout.md_bank0.base_ap_view_phy;
+	md->per_md_data.img_info[IMG_DSP].type = IMG_DSP;
+	md->per_md_data.img_info[IMG_ARMV7].type = IMG_ARMV7;
+}
+
+void ccci_md_config_layout_6293(struct ccci_modem *md)
+{
+	int dfd_size;
+	phys_addr_t smem_amms_pos_addr = 0;
+	unsigned int offset_adjust_flag = 0;
+	unsigned int udc_noncache_size = 0;
+	unsigned int udc_cache_size = 0;
+	int size;
+	unsigned int md_bank4_cacheable_total_size = 0;
+	phys_addr_t smem_align_padding_addr = 0;
+	phys_addr_t md_resv_smem_addr = 0;
+	unsigned int i;
+
 	/* Get udc cache&noncache size */
 	get_md_resv_udc_info(md->index,
 			&udc_noncache_size, &udc_cache_size);
@@ -569,32 +717,15 @@ void ccci_md_config(struct ccci_modem *md)
 			= md1_6293_noncacheable_fat;
 		md->mem_layout.md_bank4_cacheable
 			= md1_6293_cacheable;
-
-		/* Runtime adjust md_phy_capture size */
-		smem_dfd_size = get_md_smem_dfd_size(MD_SYS1);
+		/* Runtime adjust md_phy_capture and udc noncache size */
 		for (i = 0; i < (sizeof(md1_6293_noncacheable_fat)/
 			sizeof(struct ccci_smem_region)); i++) {
-
 			if (offset_adjust_flag == 1)
 				md1_6293_noncacheable_fat[i].offset =
 				md1_6293_noncacheable_fat[i-1].offset
 				+ md1_6293_noncacheable_fat[i-1].size;
-
-			smem_region = &md1_6293_noncacheable_fat[i];
-			if (smem_region->id == SMEM_USER_RAW_DFD &&
-				smem_dfd_size > -1 &&
-				smem_dfd_size != smem_region->size) {
-				offset_adjust_flag = 1;
-				smem_region->size = smem_dfd_size;
-
-				CCCI_BOOTUP_LOG(md->index, TAG,
-					"smem_region->size = %d;\n",
-					smem_region->size);
-			}
-
 			if (md1_6293_noncacheable_fat[i].id ==
 				SMEM_USER_RAW_PHY_CAP) {
-				offset_adjust_flag = 1;
 				md1_6293_noncacheable_fat[i].size =
 					get_md_resv_phy_cap_size(MD_SYS1);
 				CCCI_BOOTUP_LOG(md->index, TAG,
@@ -607,6 +738,57 @@ void ccci_md_config(struct ccci_modem *md)
 					udc_noncache_size;
 				offset_adjust_flag = 1;
 			}
+			if (md1_6293_noncacheable_fat[i].id ==
+				SMEM_USER_RAW_DFD) {
+				dfd_size = get_md_smem_dfd_size(MD_SYS1);
+				if (dfd_size >= 0 && dfd_size !=
+					md1_6293_noncacheable_fat[i].size) {
+					md1_6293_noncacheable_fat[i].size =
+					dfd_size;
+					offset_adjust_flag = 1;
+				}
+				CCCI_BOOTUP_LOG(md->index, TAG,
+				"dfd size:%d\n",
+				md1_6293_noncacheable_fat[i].size);
+			}
+			if (md1_6293_noncacheable_fat[i].id ==
+				SMEM_USER_RAW_AMMS_POS) {
+				size = get_smem_amms_pos_size(MD_SYS1);
+				if (size >= 0 && size !=
+				md1_6293_noncacheable_fat[i].size) {
+					md1_6293_noncacheable_fat[i].size =
+					size;
+					offset_adjust_flag = 1;
+					/* free AMMS POS smem*/
+					smem_amms_pos_addr = md_resv_smem_addr
+					+ md1_6293_noncacheable_fat[i].offset;
+					amms_cma_free(smem_amms_pos_addr, size);
+				}
+				CCCI_BOOTUP_LOG(md->index, TAG,
+				"smem amms pos size:%d\n",
+				md1_6293_noncacheable_fat[i].size);
+			}
+			if (md1_6293_noncacheable_fat[i].id ==
+				SMEM_USER_RAW_ALIGN_PADDING) {
+				size = get_smem_align_padding_size(MD_SYS1);
+				if (size >= 0 && size !=
+				md1_6293_noncacheable_fat[i].size) {
+					md1_6293_noncacheable_fat[i].size =
+					size;
+					offset_adjust_flag = 1;
+					/* free POS padding smem*/
+					smem_align_padding_addr =
+					md_resv_smem_addr
+					+ md1_6293_noncacheable_fat[i].offset;
+					amms_cma_free(
+					smem_align_padding_addr,
+					size);
+				}
+				CCCI_BOOTUP_LOG(md->index, TAG,
+				"smem align padding size:%d\n",
+				md1_6293_noncacheable_fat[i].size);
+			}
+
 		}
 		if (md_bank4_cacheable_total_size
 			>= CCB_CACHE_MIN_SIZE) {
@@ -631,16 +813,17 @@ void ccci_md_config(struct ccci_modem *md)
 						"UDC offset:%d\n",
 						md1_6293_cacheable[i].offset);
 						md1_6293_cacheable[i].size
-							= udc_cache_size;
+						= udc_cache_size;
 						continue;
 					}
 					md1_6293_cacheable[i].size =
 					md_bank4_cacheable_total_size -
-					udc_cache_size - CCB_CACHE_MIN_SIZE;
+					udc_cache_size -
+					CCB_CACHE_MIN_SIZE;
 
-					CCCI_BOOTUP_LOG(md->index, TAG,
-						"RAW size:%d\n",
-						md1_6293_cacheable[i].size);
+				CCCI_BOOTUP_LOG(md->index, TAG,
+					"RAW size:%d\n",
+					md1_6293_cacheable[i].size);
 				}
 			}
 		} else if (udc_cache_size) {
@@ -648,7 +831,8 @@ void ccci_md_config(struct ccci_modem *md)
 				sizeof(struct ccci_smem_region)); i++) {
 				if (md1_6293_cacheable[i].id ==
 					SMEM_USER_RAW_UDC_DESCTAB) {
-					md1_6293_cacheable[i].offset = 0;
+					md1_6293_cacheable[i].offset
+						= 0;
 					CCCI_BOOTUP_LOG(md->index, TAG,
 					"UDC offset:%d\n",
 					md1_6293_cacheable[i].offset);
@@ -661,43 +845,75 @@ void ccci_md_config(struct ccci_modem *md)
 			}
 		} else
 			md->mem_layout.md_bank4_cacheable = NULL;
-	} else {
-		WARN_ON(1);
-	}
-#elif (MD_GENERATION == 6292)
-	if (md->index == MD_SYS1) {
-		md->mem_layout.md_bank4_noncacheable
-			= md1_6292_noncacheable_fat;
-		md->mem_layout.md_bank4_cacheable
-			= md1_6292_cacheable;
-	} else if (md->index == MD_SYS3) {
-		md->mem_layout.md_bank4_noncacheable
-			= md3_6292_noncacheable_fat;
-	}
-#elif (MD_GENERATION == 6291)
-	if (md->index == MD_SYS1)
-		md->mem_layout.md_bank4_noncacheable
-			= md1_6291_noncacheable_fat;
-	else if (md->index == MD_SYS3)
-		md->mem_layout.md_bank4_noncacheable
-			= md3_6291_noncacheable_fat;
-#endif
+		} else
+			WARN_ON(1);
+}
 
-	init_smem_regions(md->mem_layout.md_bank4_noncacheable,
-		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_phy,
-		md->mem_layout.md_bank4_noncacheable_total.base_ap_view_vir,
-		md->mem_layout.md_bank4_noncacheable_total.base_md_view_phy);
-	init_smem_regions(md->mem_layout.md_bank4_cacheable,
-		md->mem_layout.md_bank4_cacheable_total.base_ap_view_phy,
-		md->mem_layout.md_bank4_cacheable_total.base_ap_view_vir,
-		md->mem_layout.md_bank4_cacheable_total.base_md_view_phy);
+int boot_md_show(int md_id, char *buf, int size)
+{
+	int curr = 0;
 
-	/* updae image info */
-	md->per_md_data.img_info[IMG_MD].type = IMG_MD;
-	md->per_md_data.img_info[IMG_MD].address =
-		md->mem_layout.md_bank0.base_ap_view_phy;
-	md->per_md_data.img_info[IMG_DSP].type = IMG_DSP;
-	md->per_md_data.img_info[IMG_ARMV7].type = IMG_ARMV7;
+	if (get_modem_is_enabled(md_id))
+		curr += snprintf(&buf[curr], size, "md%d:%d",
+			md_id + 1, ccci_fsm_get_md_state(md_id));
+	return curr;
+}
+
+int boot_md_store(int md_id)
+{
+	return -EACCES;
+}
+
+static void ccci_md_obj_release(struct kobject *kobj)
+{
+	CCCI_ERROR_LOG(-1, CORE, "md kobject release\n");
+}
+
+static ssize_t ccci_md_attr_show(struct kobject *kobj, struct attribute *attr,
+	char *buf)
+{
+	ssize_t len = 0;
+	struct ccci_md_attribute *a = container_of(attr,
+		struct ccci_md_attribute, attr);
+
+	if (a->show)
+		len = a->show(a->modem, buf);
+
+	return len;
+}
+
+static ssize_t ccci_md_attr_store(struct kobject *kobj, struct attribute *attr,
+	const char *buf, size_t count)
+{
+	ssize_t len = 0;
+	struct ccci_md_attribute *a = container_of(attr,
+		struct ccci_md_attribute, attr);
+
+	if (a->store)
+		len = a->store(a->modem, buf, count);
+
+	return len;
+}
+
+static const struct sysfs_ops ccci_md_sysfs_ops = {
+	.show = ccci_md_attr_show,
+	.store = ccci_md_attr_store
+};
+
+static struct attribute *ccci_md_default_attrs[] = {
+	NULL
+};
+
+static struct kobj_type ccci_md_ktype = {
+	.release = ccci_md_obj_release,
+	.sysfs_ops = &ccci_md_sysfs_ops,
+	.default_attrs = ccci_md_default_attrs
+};
+
+void ccci_sysfs_add_md(int md_id, void *kobj)
+{
+	ccci_sysfs_add_modem(md_id, (void *)kobj, (void *)&ccci_md_ktype,
+		boot_md_show, boot_md_store);
 }
 
 int ccci_md_register(struct ccci_modem *md)
@@ -706,6 +922,8 @@ int ccci_md_register(struct ccci_modem *md)
 
 	/* init per-modem sub-system */
 	CCCI_INIT_LOG(md->index, TAG, "register modem\n");
+	init_smem_user_name();
+
 	/* init modem */
 	ret = md->ops->init(md);
 	if (ret < 0)
@@ -714,7 +932,7 @@ int ccci_md_register(struct ccci_modem *md)
 
 	modem_sys[md->index] = md;
 	ccci_sysfs_add_md(md->index, (void *)&md->kobj);
-	ccci_platform_init(md);
+	ccci_platform_common_init(md);
 	ccci_fsm_init(md->index);
 	ccci_port_init(md->index);
 	return 0;
@@ -739,7 +957,7 @@ int ccci_md_set_boot_data(unsigned char md_id, unsigned int data[], int len)
 
 struct ccci_mem_layout *ccci_md_get_mem(int md_id)
 {
-	if (md_id >= MAX_MD_NUM)
+	if (md_id >= MAX_MD_NUM || md_id < 0)
 		return NULL;
 	return &modem_sys[md_id]->mem_layout;
 }
@@ -749,7 +967,7 @@ struct ccci_smem_region *ccci_md_get_smem_by_user_id(int md_id,
 {
 	struct ccci_smem_region *curr = NULL;
 
-	if (md_id >= MAX_MD_NUM)
+	if (md_id >= MAX_MD_NUM || md_id < 0)
 		return NULL;
 
 	if (modem_sys[md_id] == NULL) {
@@ -767,12 +985,17 @@ struct ccci_smem_region *ccci_md_get_smem_by_user_id(int md_id,
 		modem_sys[md_id]->mem_layout.md_bank4_cacheable, user_id);
 	return curr;
 }
+EXPORT_SYMBOL(ccci_md_get_smem_by_user_id);
 
 void ccci_md_clear_smem(int md_id, int first_boot)
 {
 	struct ccci_smem_region *region;
 	unsigned int size;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(md_id, TAG, "invalid md_id %d!!\n", md_id);
+		return;
+	}
 	/* MD will clear share memory itself after the first boot */
 	clear_smem_region(modem_sys[md_id]->mem_layout.md_bank4_noncacheable,
 		first_boot);
@@ -821,7 +1044,11 @@ int __weak md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
 
 int ccci_md_pre_start(unsigned char md_id)
 {
-	return md_cd_vcore_config(md_id, 1);
+	struct ccci_modem *md = ccci_md_get_modem_by_id(md_id);
+
+	if (md->hw_info->plat_ptr->vcore_config)
+		return md->hw_info->plat_ptr->vcore_config(md_id, 1);
+	return -1;
 }
 int ccci_md_start(unsigned char md_id)
 {
@@ -831,7 +1058,11 @@ int ccci_md_start(unsigned char md_id)
 }
 int ccci_md_post_start(unsigned char md_id)
 {
-	return md_cd_vcore_config(md_id, 0);
+	struct ccci_modem *md = ccci_md_get_modem_by_id(md_id);
+
+	if (md->hw_info->plat_ptr->vcore_config)
+		return md->hw_info->plat_ptr->vcore_config(md_id, 0);
+	return -1;
 }
 int ccci_md_soft_stop(unsigned char md_id, unsigned int sim_mode)
 {
@@ -866,7 +1097,7 @@ int ccci_md_reset_pccif(unsigned char md_id)
 	return -1;
 }
 
-void ccci_md_dump_info(unsigned char md_id, MODEM_DUMP_FLAG flag,
+void ccci_md_dump_info(unsigned char md_id, enum MODEM_DUMP_FLAG flag,
 	void *buff, int length)
 {
 	struct ccci_modem *md = ccci_md_get_modem_by_id(md_id);
@@ -876,6 +1107,7 @@ void ccci_md_dump_info(unsigned char md_id, MODEM_DUMP_FLAG flag,
 	else
 		CCCI_ERROR_LOG(md_id, TAG, "invalid md_id %d!!\n", md_id);
 }
+EXPORT_SYMBOL(ccci_md_dump_info);
 
 void ccci_md_exception_handshake(unsigned char md_id, int timeout)
 {
@@ -891,7 +1123,7 @@ int ccci_md_send_ccb_tx_notify(unsigned char md_id, int core_id)
 	return md->ops->send_ccb_tx_notify(md, core_id);
 }
 
-int ccci_md_force_assert(unsigned char md_id, MD_FORCE_ASSERT_TYPE type,
+int ccci_md_force_assert(unsigned char md_id, enum MD_FORCE_ASSERT_TYPE type,
 	char *param, int len)
 {
 	int ret = 0;
@@ -925,6 +1157,7 @@ int ccci_md_force_assert(unsigned char md_id, MD_FORCE_ASSERT_TYPE type,
 	md->is_force_asserted = 1;
 	return ret;
 }
+EXPORT_SYMBOL(ccci_md_force_assert);
 
 static void append_runtime_feature(char **p_rt_data,
 	struct ccci_runtime_feature *rt_feature, void *data)
@@ -942,230 +1175,207 @@ static void append_runtime_feature(char **p_rt_data,
 	}
 }
 
+
+struct ccci_tag_bootmode {
+	u32 size;
+	u32 tag;
+	u32 bootmode;
+	u32 boottype;
+};
+
+static unsigned int get_boot_mode_from_dts(void)
+{
+	struct device_node *np_chosen = NULL;
+	struct ccci_tag_bootmode *tag = NULL;
+	u32 bootmode = NORMAL_BOOT_ID;
+
+	np_chosen = of_find_node_by_path("/chosen");
+	if (!np_chosen) {
+		CCCI_ERROR_LOG(-1, TAG, "warning: not find node: '/chosen'\n");
+
+		np_chosen = of_find_node_by_path("/chosen@0");
+		if (!np_chosen) {
+			CCCI_ERROR_LOG(-1, TAG,
+				"[%s] error: not find node: '/chosen@0'\n",
+				__func__);
+			return NORMAL_BOOT_ID;
+		}
+	}
+
+	tag = (struct ccci_tag_bootmode *)
+			of_get_property(np_chosen, "atag,boot", NULL);
+	if (!tag) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"[%s] error: not find tag: 'atag,boot';\n", __func__);
+		return NORMAL_BOOT_ID;
+	}
+
+	if (tag->bootmode == META_BOOT || tag->bootmode == ADVMETA_BOOT)
+		bootmode = META_BOOT_ID;
+
+	else if (tag->bootmode == FACTORY_BOOT ||
+			tag->bootmode == ATE_FACTORY_BOOT)
+		bootmode = FACTORY_BOOT_ID;
+
+	CCCI_NORMAL_LOG(-1, TAG,
+		"[%s] bootmode: 0x%x boottype: 0x%x; return: 0x%x\n",
+		__func__, tag->bootmode, tag->boottype, bootmode);
+
+	return bootmode;
+}
+
 static unsigned int get_booting_start_id(struct ccci_modem *md)
 {
-	LOGGING_MODE mdlog_flag = MODE_IDLE;
-	u32 md_wait_time = 0;
-	u32 booting_start_id;
+	enum LOGGING_MODE mdlog_flag = MODE_IDLE;
+	u32 booting_start_id = 0;
 
-	mdlog_flag = md->mdlg_mode & 0x0000ffff;
-	md_wait_time = md->mdlg_mode >> 16;
-	if (md->per_md_data.md_boot_mode != MD_BOOT_MODE_INVALID) {
-		if (md->per_md_data.md_boot_mode == MD_BOOT_MODE_META)
-			booting_start_id = ((char)mdlog_flag << 8
-								| META_BOOT_ID);
-		else if ((get_boot_mode() == FACTORY_BOOT ||
-				get_boot_mode() == ATE_FACTORY_BOOT))
-			booting_start_id = ((char)mdlog_flag << 8
-							| FACTORY_BOOT_ID);
-		else
-			booting_start_id = ((char)mdlog_flag << 8
-							| NORMAL_BOOT_ID);
-	} else {
-		if (is_meta_mode() || is_advanced_meta_mode())
-			booting_start_id = ((char)mdlog_flag << 8
-							| META_BOOT_ID);
-		else if ((get_boot_mode() == FACTORY_BOOT ||
-				get_boot_mode() == ATE_FACTORY_BOOT))
-			booting_start_id = ((char)mdlog_flag << 8
-							| FACTORY_BOOT_ID);
-		else
-			booting_start_id = ((char)mdlog_flag << 8
-							| NORMAL_BOOT_ID);
-	}
-	booting_start_id |= md_wait_time << 16;
+	mdlog_flag = md->mdlg_mode;
+
+	booting_start_id = (((char)mdlog_flag << 8)
+				| get_boot_mode_from_dts());
 
 	CCCI_BOOTUP_LOG(md->index, TAG,
-		"get_booting_start_id 0x%x\n", booting_start_id);
+		"%s 0x%x\n", __func__, booting_start_id);
+
 	return booting_start_id;
 }
 
 static void config_ap_side_feature(struct ccci_modem *md,
-	struct md_query_ap_feature *ap_side_md_feature)
+	struct md_query_ap_feature *md_feature)
 {
-#if (MD_GENERATION >= 6293)
 	unsigned int udc_noncache_size = 0, udc_cache_size = 0;
-#endif
+
 	md->runtime_version = AP_MD_HS_V2;
-	ap_side_md_feature->feature_set[BOOT_INFO].support_mask
+	md_feature->feature_set[BOOT_INFO].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[EXCEPTION_SHARE_MEMORY].support_mask
+	md_feature->feature_set[EXCEPTION_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-#if (MD_GENERATION >= 6293)
-	ap_side_md_feature->feature_set[CCIF_SHARE_MEMORY].support_mask
+	md_feature->feature_set[CCIF_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-#else
-	if (md->index == MD_SYS1)
-		ap_side_md_feature->feature_set[CCIF_SHARE_MEMORY].support_mask
-			= CCCI_FEATURE_NOT_SUPPORT;
-	else
-		ap_side_md_feature->feature_set[CCIF_SHARE_MEMORY].support_mask
-			= CCCI_FEATURE_MUST_SUPPORT;
-#endif
 
 #ifdef FEATURE_SCP_CCCI_SUPPORT
-	ap_side_md_feature->feature_set[CCISM_SHARE_MEMORY].support_mask
+	md_feature->feature_set[CCISM_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 #else
-	ap_side_md_feature->feature_set[CCISM_SHARE_MEMORY].support_mask
+	md_feature->feature_set[CCISM_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 #endif
 
-#if (MD_GENERATION >= 6293)
-	ap_side_md_feature->feature_set[CCISM_SHARE_MEMORY_EXP].support_mask
+	md_feature->feature_set[CCISM_SHARE_MEMORY_EXP].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 	if ((md->index == MD_SYS1) && (get_md_resv_phy_cap_size(MD_SYS1) > 0))
-		ap_side_md_feature->feature_set[MD_PHY_CAPTURE].support_mask
+		md_feature->feature_set[MD_PHY_CAPTURE].support_mask
 			= CCCI_FEATURE_MUST_SUPPORT;
 	else
-		ap_side_md_feature->feature_set[MD_PHY_CAPTURE].support_mask
+		md_feature->feature_set[MD_PHY_CAPTURE].support_mask
 			= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[MD_CONSYS_SHARE_MEMORY].support_mask
+	md_feature->feature_set[MD_CONSYS_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MD1MD3_SHARE_MEMORY].support_mask
+	md_feature->feature_set[MD1MD3_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 
 	get_md_resv_udc_info(md->index, &udc_noncache_size, &udc_cache_size);
 	if (udc_noncache_size > 0 && udc_cache_size > 0)
-		ap_side_md_feature->feature_set[UDC_RAW_SHARE_MEMORY].
-			support_mask = CCCI_FEATURE_MUST_SUPPORT;
+		md_feature->feature_set[UDC_RAW_SHARE_MEMORY].support_mask
+			= CCCI_FEATURE_MUST_SUPPORT;
 	else
-		ap_side_md_feature->feature_set[UDC_RAW_SHARE_MEMORY].
-			support_mask = CCCI_FEATURE_NOT_SUPPORT;
-#else
-	ap_side_md_feature->feature_set[CCISM_SHARE_MEMORY_EXP].
-	support_mask = CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[MD_PHY_CAPTURE].
-	support_mask = CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[MD_CONSYS_SHARE_MEMORY].
-	support_mask = CCCI_FEATURE_NOT_SUPPORT;
-	if (get_modem_is_enabled(MD_SYS3))
-		ap_side_md_feature->feature_set[MD1MD3_SHARE_MEMORY].
-		support_mask = CCCI_FEATURE_MUST_SUPPORT;
+		md_feature->feature_set[UDC_RAW_SHARE_MEMORY].support_mask
+			= CCCI_FEATURE_NOT_SUPPORT;
+	if ((md->index == MD_SYS1) && (get_smem_amms_pos_size(MD_SYS1) > 0))
+		md_feature->feature_set[MD_POS_SHARE_MEMORY].support_mask =
+			CCCI_FEATURE_MUST_SUPPORT;
 	else
-		ap_side_md_feature->feature_set[MD1MD3_SHARE_MEMORY].
-		support_mask = CCCI_FEATURE_NOT_SUPPORT;
+		md_feature->feature_set[MD_POS_SHARE_MEMORY].support_mask =
+			CCCI_FEATURE_NOT_SUPPORT;
 
-#endif
-
-#if (MD_GENERATION >= 6293)
 	/* notice: CCB_SHARE_MEMORY should be set to support
 	 * when at least one CCB region exists
 	 */
-	ap_side_md_feature->feature_set[CCB_SHARE_MEMORY].support_mask
+	md_feature->feature_set[CCB_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[DHL_RAW_SHARE_MEMORY].support_mask
+	md_feature->feature_set[DHL_RAW_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[LWA_SHARE_MEMORY].support_mask
+	md_feature->feature_set[LWA_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[DT_NETD_SHARE_MEMORY].support_mask
+	md_feature->feature_set[DT_NETD_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[DT_USB_SHARE_MEMORY].support_mask
+	md_feature->feature_set[DT_USB_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[AUDIO_RAW_SHARE_MEMORY].support_mask
+	md_feature->feature_set[AUDIO_RAW_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-#elif (MD_GENERATION == 6292)
-	/* notice: CCB_SHARE_MEMORY should be set to support
-	 * when at least one CCB region exists
-	 */
-	ap_side_md_feature->feature_set[CCB_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[DHL_RAW_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[LWA_SHARE_MEMORY].support_mask
+
+	md_feature->feature_set[MISC_INFO_HIF_DMA_REMAP].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[DT_NETD_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[DT_USB_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[AUDIO_RAW_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_MUST_SUPPORT;
-#else
-	ap_side_md_feature->feature_set[CCB_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[DHL_RAW_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[LWA_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[DT_NETD_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[DT_USB_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-	ap_side_md_feature->feature_set[AUDIO_RAW_SHARE_MEMORY].support_mask
-		= CCCI_FEATURE_NOT_SUPPORT;
-#endif
-	ap_side_md_feature->feature_set[MISC_INFO_HIF_DMA_REMAP].support_mask
-		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MULTI_MD_MPU].support_mask
+	md_feature->feature_set[MULTI_MD_MPU].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 
 #ifdef ENABLE_32K_CLK_LESS
-	if (crystal_exist_status()) {
+	if (mtk_crystal_exist_status()) {
 		CCCI_DEBUG_LOG(md->index, TAG,
-			"MISC_32K_LESS no support, crystal_exist_status 1\n");
-		ap_side_md_feature->feature_set[MISC_INFO_RTC_32K_LESS].
-		support_mask = CCCI_FEATURE_NOT_SUPPORT;
+			"MISC_32K_LESS no support, mtk_crystal_exist_status 1\n");
+		md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
+			= CCCI_FEATURE_NOT_SUPPORT;
 	} else {
 		CCCI_DEBUG_LOG(md->index, TAG, "MISC_32K_LESS support\n");
-		ap_side_md_feature->feature_set[MISC_INFO_RTC_32K_LESS].
-		support_mask = CCCI_FEATURE_MUST_SUPPORT;
+		md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
+			= CCCI_FEATURE_MUST_SUPPORT;
 	}
 #else
 	CCCI_DEBUG_LOG(md->index, TAG, "ENABLE_32K_CLK_LESS disabled\n");
-	ap_side_md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
+	md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 #endif
-	ap_side_md_feature->feature_set[MISC_INFO_RANDOM_SEED_NUM].support_mask
+	md_feature->feature_set[MISC_INFO_RANDOM_SEED_NUM].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MISC_INFO_GPS_COCLOCK].support_mask
+	md_feature->feature_set[MISC_INFO_GPS_COCLOCK].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MISC_INFO_SBP_ID].support_mask
+	md_feature->feature_set[MISC_INFO_SBP_ID].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MISC_INFO_CCCI].support_mask
+	md_feature->feature_set[MISC_INFO_CCCI].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MISC_INFO_CLIB_TIME].support_mask
+	md_feature->feature_set[MISC_INFO_CLIB_TIME].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MISC_INFO_C2K].support_mask
+	md_feature->feature_set[MISC_INFO_C2K].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[MD_IMAGE_START_MEMORY].support_mask
+	md_feature->feature_set[MD_IMAGE_START_MEMORY].support_mask
 		= CCCI_FEATURE_OPTIONAL_SUPPORT;
-	ap_side_md_feature->feature_set[EE_AFTER_EPOF].support_mask
+	md_feature->feature_set[EE_AFTER_EPOF].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
-	ap_side_md_feature->feature_set[AP_CCMNI_MTU].support_mask
+	md_feature->feature_set[AP_CCMNI_MTU].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 
 #ifdef ENABLE_FAST_HEADER
-	ap_side_md_feature->feature_set[CCCI_FAST_HEADER].support_mask
+	md_feature->feature_set[CCCI_FAST_HEADER].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 #endif
 
 	/* tire1 features */
 #ifdef FEATURE_TC1_CUSTOMER_VAL
-	ap_side_md_feature->feature_set[MISC_INFO_CUSTOMER_VAL].support_mask
+	md_feature->feature_set[MISC_INFO_CUSTOMER_VAL].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 #else
-	ap_side_md_feature->feature_set[MISC_INFO_CUSTOMER_VAL].support_mask
+	md_feature->feature_set[MISC_INFO_CUSTOMER_VAL].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 #endif
 #ifdef FEATURE_SYNC_C2K_MEID
-	ap_side_md_feature->feature_set[MISC_INFO_C2K_MEID].support_mask
+	md_feature->feature_set[MISC_INFO_C2K_MEID].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 #else
-	ap_side_md_feature->feature_set[MISC_INFO_C2K_MEID].support_mask
+	md_feature->feature_set[MISC_INFO_C2K_MEID].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 #endif
-	ap_side_md_feature->feature_set[SMART_LOGGING_SHARE_MEMORY].support_mask
+	md_feature->feature_set[SMART_LOGGING_SHARE_MEMORY].support_mask
 		= CCCI_FEATURE_NOT_SUPPORT;
 
-#if (MD_GENERATION >= 6295)
-	ap_side_md_feature->feature_set[MD_USIP_SHARE_MEMORY].support_mask =
-		CCCI_FEATURE_OPTIONAL_SUPPORT;
-#else
-	ap_side_md_feature->feature_set[MD_USIP_SHARE_MEMORY].support_mask =
-		CCCI_FEATURE_NOT_SUPPORT;
-#endif
-	ap_side_md_feature
-	->feature_set[MD_MTEE_SHARE_MEMORY_ENABLE].support_mask
+
+	if (md->hw_info->plat_val->md_gen >= 6295)
+		md_feature->feature_set[MD_USIP_SHARE_MEMORY].support_mask =
+			CCCI_FEATURE_OPTIONAL_SUPPORT;
+	else
+		md_feature->feature_set[MD_USIP_SHARE_MEMORY].support_mask =
+			CCCI_FEATURE_NOT_SUPPORT;
+
+	md_feature->feature_set[MD_MTEE_SHARE_MEMORY_ENABLE].support_mask
 		= CCCI_FEATURE_OPTIONAL_SUPPORT;
 }
 
@@ -1633,6 +1843,13 @@ int ccci_md_prepare_runtime_data(unsigned char md_id, unsigned char *data,
 				append_runtime_feature(&rt_data, &rt_feature,
 				&random_seed);
 				break;
+			case MD_POS_SHARE_MEMORY:
+				ccci_smem_region_set_runtime(md_id,
+					SMEM_USER_RAW_AMMS_POS,
+					&rt_feature, &rt_shm);
+				append_runtime_feature(&rt_data, &rt_feature,
+					&rt_shm);
+				break;
 			default:
 				break;
 			};
@@ -1721,5 +1938,160 @@ struct ccci_per_md *ccci_get_per_md_data(unsigned char md_id)
 	else
 		return NULL;
 }
+EXPORT_SYMBOL(ccci_get_per_md_data);
 
+static void receive_wakeup_src_notify(int md_id, char *buf, unsigned int len)
+{
+	int tmp_data = 0;
+
+	if (len == 0) {
+		/* before spm add MD_WAKEUP_SOURCE parameter. */
+		if (md_id == MD_SYS1) {
+			ccci_hif_set_wakeup_src(MD1_NET_HIF, 1);
+			ccci_hif_set_wakeup_src(CCIF_HIF_ID, 1);
+		}
+		if (md_id == MD_SYS3)
+			ccci_hif_set_wakeup_src(CCIF_HIF_ID, 1);
+		return;
+	}
+
+	/* after spm add MD_WAKEUP_SOURCE parameter. */
+	if (len > sizeof(tmp_data))
+		len = sizeof(tmp_data);
+	memcpy((void *)&tmp_data, buf, len);
+	switch (tmp_data) {
+	case WAKE_SRC_HIF_CCIF0:
+		ccci_hif_set_wakeup_src(CCIF_HIF_ID, 1);
+		break;
+	case WAKE_SRC_HIF_CLDMA:
+	case WAKE_SRC_HIF_DPMAIF:
+		ccci_hif_set_wakeup_src(MD1_NET_HIF, 1);
+		break;
+	default:
+		break;
+	};
+}
+
+int exec_ccci_kern_func_by_md_id(int md_id, unsigned int id, char *buf,
+	unsigned int len)
+{
+	int ret = 0;
+	int tmp_data;
+
+	if (!get_modem_is_enabled(md_id)) {
+		CCCI_ERROR_LOG(md_id, CORE,
+			"wrong MD ID from %ps for %d\n",
+			__builtin_return_address(0), id);
+		return -CCCI_ERR_MD_INDEX_NOT_FOUND;
+	}
+
+	CCCI_DEBUG_LOG(md_id, CORE, "%ps execute function %d\n",
+		__builtin_return_address(0), id);
+	switch (id) {
+	case ID_GET_MD_WAKEUP_SRC:
+		receive_wakeup_src_notify(md_id, buf, len);
+		break;
+	case ID_GET_TXPOWER:
+		if (buf[0] == 0)
+			ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+				MD_TX_POWER, 0, 0);
+		else if (buf[0] == 1)
+			ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+				MD_RF_TEMPERATURE, 0, 0);
+		else if (buf[0] == 2)
+			ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+				MD_RF_TEMPERATURE_3G, 0, 0);
+		break;
+	case ID_FORCE_MD_ASSERT:
+		CCCI_NORMAL_LOG(md_id, CORE, "Force MD assert called by %s\n",
+			current->comm);
+		ret = ccci_md_force_assert(md_id,
+			MD_FORCE_ASSERT_BY_USER_TRIGGER,
+			NULL, 0);
+		break;
+	case ID_MD_MPU_ASSERT:
+		if (md_id == MD_SYS1) {
+			if (buf != NULL && strlen(buf)) {
+				CCCI_NORMAL_LOG(md_id, CORE,
+					"Force MD assert(MPU) called by %s\n",
+					current->comm);
+				ret = ccci_md_force_assert(md_id,
+					MD_FORCE_ASSERT_BY_AP_MPU,
+					buf, len);
+			} else {
+				CCCI_NORMAL_LOG(md_id, CORE,
+					"ACK (MPU violation) called by %s\n",
+					current->comm);
+				ret = ccci_port_send_msg_to_md(md_id,
+					CCCI_SYSTEM_TX,
+					MD_AP_MPU_ACK_MD, 0, 0);
+			}
+		} else
+			CCCI_NORMAL_LOG(md_id, CORE,
+				"MD%d MPU API called by %s\n",
+				md_id, current->comm);
+		break;
+	case ID_PAUSE_LTE:
+		/*
+		 * MD booting/flight mode/exception mode: return >0 to DVFS.
+		 * MD ready: return 0 if message delivered,
+		 * return <0 if get error.
+		 * DVFS will call this API with IRQ disabled.
+		 */
+		if (ccci_fsm_get_md_state(md_id) != READY)
+			ret = 1;
+		else {
+			ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+					MD_PAUSE_LTE, *((int *)buf), 1);
+			if (ret == -CCCI_ERR_MD_NOT_READY ||
+				ret == -CCCI_ERR_HIF_NOT_POWER_ON)
+				ret = 1;
+		}
+		break;
+	case ID_GET_MD_STATE:
+		ret = ccci_fsm_get_md_state_for_user(md_id);
+		break;
+		/* used for throttling feature - start */
+	case ID_THROTTLING_CFG:
+		ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+				MD_THROTTLING,
+				*((int *)buf), 1);
+		break;
+		/* used for throttling feature - end */
+	case ID_UPDATE_TX_POWER:
+		{
+			unsigned int msg_id = (md_id == 0) ?
+				MD_SW_MD1_TX_POWER :
+				MD_SW_MD2_TX_POWER;
+			unsigned int mode = *((unsigned int *)buf);
+
+			ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+				msg_id, mode, 0);
+		}
+		break;
+	case ID_DUMP_MD_SLEEP_MODE:
+		ccci_md_dump_info(md_id, DUMP_FLAG_SMEM_MDSLP, NULL, 0);
+		break;
+	case ID_PMIC_INTR:
+		ret = ccci_port_send_msg_to_md(md_id,
+				CCCI_SYSTEM_TX, PMIC_INTR_MODEM_BUCK_OC,
+				*((int *)buf), 1);
+		break;
+	case ID_LWA_CONTROL_MSG:
+		ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+			LWA_CONTROL_MSG, *((int *)buf), 1);
+		break;
+	case MD_DISPLAY_DYNAMIC_MIPI:
+		tmp_data = 0;
+		memcpy((void *)&tmp_data, buf, len);
+		ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
+			id, tmp_data, 0);
+		break;
+	default:
+		ret = -CCCI_ERR_FUNC_ID_ERROR;
+		break;
+	};
+	return ret;
+}
+EXPORT_SYMBOL(exec_ccci_kern_func_by_md_id);
 

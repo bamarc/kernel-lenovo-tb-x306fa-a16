@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -17,9 +9,10 @@
 #include <linux/spinlock.h>
 
 #include <mt-plat/mtk_ccci_common.h> /* exec_ccci_kern_func_by_md_id */
+#if defined(CONFIG_MTK_WATCHDOG) && defined(CONFIG_MTK_WD_KICKER)
 #include <mt-plat/mtk_wd_api.h> /* ap wdt related definitons */
-
-#include <trace/events/mtk_idle_event.h>
+#endif
+//#include <trace/events/mtk_idle_event.h>
 
 #include <mtk_idle.h>
 #include <mtk_idle_internal.h>
@@ -131,7 +124,7 @@ static void mtk_idle_gs_dump(int idle_type)
 /********************************************************************
  * dp/so3/so trigger wfi
  *******************************************************************/
-
+/* FIXME
 static void print_ftrace_tag(int idle_type, int cpu, int enter)
 {
 #if MTK_IDLE_TRACE_TAG_ENABLE
@@ -150,16 +143,18 @@ static void print_ftrace_tag(int idle_type, int cpu, int enter)
 	}
 #endif
 }
-
+*/
 int mtk_idle_trigger_wfi(int idle_type, unsigned int idle_flag, int cpu)
 {
 	int spm_dormant_sta = 0;
 	struct pwr_ctrl *pwrctrl;
+
 	unsigned int cpuidle_mode[NR_IDLE_TYPES] = {
 		[IDLE_TYPE_DP] = MTK_DPIDLE_MODE,
 		[IDLE_TYPE_SO3] = MTK_SODI3_MODE,
 		[IDLE_TYPE_SO] = MTK_SODI_MODE,
 	};
+
 	unsigned int enter_flag[NR_IDLE_TYPES] = {
 		[IDLE_TYPE_DP] = SPM_ARGS_DPIDLE,
 		[IDLE_TYPE_SO3] = SPM_ARGS_SODI,
@@ -177,11 +172,18 @@ int mtk_idle_trigger_wfi(int idle_type, unsigned int idle_flag, int cpu)
 
 	pwrctrl = get_pwrctrl(idle_type);
 
-	print_ftrace_tag(idle_type, cpu, 1);
+	if (!pwrctrl) {
+		pr_info("Error: pwrctrl is NULL!\n");
+		return 0;
+	}
 
+/* FIXME
+	print_ftrace_tag(idle_type, cpu, 1);
+*/
 	if (is_cpu_pdn(pwrctrl->pcm_flags))
 		spm_dormant_sta = mtk_enter_idle_state(cpuidle_mode[idle_type]);
 	else {
+
 		mt_secure_call(MTK_SIP_KERNEL_SPM_ARGS
 					, enter_flag[idle_type], 0, 0, 0);
 		mt_secure_call(MTK_SIP_KERNEL_SPM_LEGACY_SLEEP
@@ -189,9 +191,9 @@ int mtk_idle_trigger_wfi(int idle_type, unsigned int idle_flag, int cpu)
 		mt_secure_call(MTK_SIP_KERNEL_SPM_ARGS
 					, leave_flag[idle_type], 0, 0, 0);
 	}
-
+/* FIXME
 	print_ftrace_tag(idle_type, cpu, 0);
-
+*/
 	if (spm_dormant_sta < 0)
 		pr_info("mtk_enter_idle_state(%d) ret %d\n",
 			cpuidle_mode[idle_type], spm_dormant_sta);
@@ -219,7 +221,6 @@ static void spm_idle_pcm_setup_before_wfi(
 		spm_get_resource_usage_by_user(SPM_RESOURCE_USER_SCP)
 		: spm_get_resource_usage();
 
-
 	mt_secure_call(smc_id[idle_type], pwrctrl->pcm_flags,
 		pwrctrl->pcm_flags1, resource_usage, 0);
 
@@ -227,14 +228,17 @@ static void spm_idle_pcm_setup_before_wfi(
 	 * ap wdt works fine without f26m and no need to enable pcm wdt
 	 *
 	 */
+
 	if (idle_type == IDLE_TYPE_SO3)
 		mt_secure_call(MTK_SIP_KERNEL_SPM_PWR_CTRL_ARGS
 			, SPM_PWR_CTRL_SODI3, PW_WDT_DISABLE, 1, 0);
 
 	/* [sleep dpidle] bypass wake_src and pcm timer value */
+
 	if (op_cond & MTK_IDLE_OPT_SLEEP_DPIDLE)
 		mt_secure_call(MTK_SIP_KERNEL_SPM_SLEEP_DPIDLE_ARGS
 			, pwrctrl->timer_val, pwrctrl->wake_src, 0, 0);
+
 }
 
 static void spm_idle_pcm_setup_after_wfi(
@@ -263,6 +267,11 @@ void mtk_idle_pre_process_by_chip(
 	struct pwr_ctrl *pwrctrl = get_pwrctrl(idle_type);
 	unsigned int pcm_flags;
 	unsigned int pcm_flags1;
+
+	if (!pwrctrl) {
+		pr_info("Error: pwrctrl is NULL!\n");
+		return;
+	}
 
 	/* get pcm_flags and update if needed */
 	pcm_flags = idle_pcm_flags[idle_type];
@@ -294,6 +303,8 @@ void mtk_idle_pre_process_by_chip(
 			aee_sram_printk("FAILED TO GET WD API\n");
 			pr_info("[IDLE] FAILED TO GET WD API\n");
 		}
+#else
+		SMC_CALL(ARGS, SPM_ARGS_PCM_WDT, 1, 30);
 #endif
 	}
 
@@ -341,6 +352,14 @@ void mtk_idle_post_process_by_chip(
 	struct wake_status wakesta;
 	unsigned int wr = WR_NONE;
 
+	if (!pwrctrl) {
+		pr_info("Error: pwrctrl is NULL!\n");
+		return;
+	}
+
+	if (unlikely(idle_type < 0 || idle_type >= NR_IDLE_TYPES))
+		return;
+
 	/* get spm info */
 	__spm_get_wakeup_status(&wakesta);
 
@@ -378,6 +397,8 @@ void mtk_idle_post_process_by_chip(
 			wd_api->wd_spmwdt_mode_config(WD_REQ_DIS
 							, WD_REQ_RST_MODE);
 		}
+#else
+		SMC_CALL(ARGS, SPM_ARGS_PCM_WDT, 0, 0);
 #endif
 
 		/* restore timer_val and wake_src */
@@ -401,8 +422,8 @@ unsigned int get_slp_dp_last_wr(void)
 
 static bool check_print_log_duration(void)
 {
-	static unsigned long int pre_time;
-	unsigned long int cur_time;
+	static unsigned long pre_time;
+	unsigned long cur_time;
 	bool ret = false;
 
 	cur_time = spm_get_current_time_ms();
@@ -478,7 +499,8 @@ static unsigned int mtk_sodi_output_log(
 	}
 
 	if (print_log) {
-		pr_info("Power/swap op_cond = 0x%x\n", op_cond);
+		printk_deferred("[name:spm&]Power/swap op_cond = 0x%x\n"
+			, op_cond);
 		wr = __spm_output_wake_reason(
 			wakesta, false, mtk_idle_name(idle_type));
 		if (idle_flag & MTK_IDLE_LOG_RESOURCE_USAGE)

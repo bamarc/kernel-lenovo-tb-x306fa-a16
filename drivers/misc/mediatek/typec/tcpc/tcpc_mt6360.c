@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -28,6 +20,8 @@
 #include <linux/version.h>
 #include <linux/pm_wakeup.h>
 #include <linux/of_irq.h>
+#include <linux/sched/clock.h>
+#include <uapi/linux/sched/types.h>
 
 #include "inc/pd_dbg_info.h"
 #include "inc/tcpci.h"
@@ -38,19 +32,15 @@
 #include <mt-plat/rt-regmap.h>
 #endif /* CONFIG_RT_REGMAP */
 
-#if 1 /*  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))*/
 #include <linux/sched/rt.h>
-#endif /* #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)) */
 
 #if defined(CONFIG_WATER_DETECTION) || defined(CONFIG_CABLE_TYPE_DETECTION)
-#if CONFIG_MTK_GAUGE_VERSION == 30
-#include <mt-plat/charger_class.h>
-#endif /* CONFIG_MTK_GAUGE_VERSION == 30 */
+#include <charger_class.h>
 #endif /* CONFIG_WATER_DETECTION || CONFIG_CABLE_TYPE_DETECTION */
 
 /* #define DEBUG_GPIO	66 */
 
-#define MT6360_DRV_VERSION	"2.0.2_MTK"
+#define MT6360_DRV_VERSION	"2.0.3_MTK"
 
 #define MT6360_IRQ_WAKE_TIME	(500) /* ms */
 
@@ -73,8 +63,8 @@ struct mt6360_chip {
 	struct kthread_worker irq_worker;
 	struct kthread_work irq_work;
 	struct task_struct *irq_worker_task;
-	struct wakeup_source irq_wake_lock;
-	struct wakeup_source i2c_wake_lock;
+	struct wakeup_source *irq_wake_lock;
+	struct wakeup_source *i2c_wake_lock;
 
 	atomic_t poll_count;
 	struct delayed_work poll_work;
@@ -85,11 +75,12 @@ struct mt6360_chip {
 
 #ifdef CONFIG_MTK_TYPEC_WATER_DETECT_BY_PCB
 	int pcb_gpio;
+	int pcb_gpio_polarity;
 #endif /* CONFIG_MTK_TYPEC_WATER_DETECT_BY_PCB */
 
 #ifdef CONFIG_WATER_DETECTION
 	atomic_t wd_protect_rty;
-	struct wakeup_source wd_wakeup_src;
+	struct wakeup_source *wd_wakeup_src;
 #endif /* CONFIG_WATER_DETECTION */
 
 #ifdef CONFIG_WD_SBU_POLLING
@@ -107,11 +98,18 @@ struct mt6360_chip {
 #endif /* CONFIG_CABLE_TYPE_DETECTION */
 
 #if defined(CONFIG_WATER_DETECTION) || defined(CONFIG_CABLE_TYPE_DETECTION)
-#if CONFIG_MTK_GAUGE_VERSION == 30
 	struct charger_device *chgdev;
-#endif /* CONFIG_MTK_GAUGE_VERSION == 30 */
 #endif /* CONFIG_WATER_DETECTION || CONFIG_CABLE_TYPE_DETECTION */
 };
+
+#ifdef CONFIG_WATER_DETECTION
+struct tag_bootmode {
+	u32 size;
+	u32 tag;
+	u32 bootmode;
+	u32 boottype;
+};
+#endif
 
 static const u8 mt6360_vend_alert_clearall[MT6360_VEND_INT_MAX] = {
 	0x3F, 0xDF, 0xFF, 0xFF, 0xFF,
@@ -319,7 +317,7 @@ static int mt6360_read_device(void *client, u32 reg, int len, void *dst)
 	struct mt6360_chip *chip = i2c_get_clientdata(i2c);
 	int ret, count = MT6360_I2C_RETRY_CNT;
 
-	__pm_stay_awake(&chip->i2c_wake_lock);
+	__pm_stay_awake(chip->i2c_wake_lock);
 	down(&chip->suspend_lock);
 	while (count) {
 		if (len > 1) {
@@ -341,7 +339,7 @@ static int mt6360_read_device(void *client, u32 reg, int len, void *dst)
 	}
 out:
 	up(&chip->suspend_lock);
-	__pm_relax(&chip->i2c_wake_lock);
+	__pm_relax(chip->i2c_wake_lock);
 	return ret;
 }
 
@@ -352,7 +350,7 @@ static int mt6360_write_device(void *client, u32 reg, int len, const void *src)
 	struct mt6360_chip *chip = i2c_get_clientdata(i2c);
 	int ret, count = MT6360_I2C_RETRY_CNT;
 
-	__pm_stay_awake(&chip->i2c_wake_lock);
+	__pm_stay_awake(chip->i2c_wake_lock);
 	down(&chip->suspend_lock);
 	while (count) {
 		if (len > 1) {
@@ -374,7 +372,7 @@ static int mt6360_write_device(void *client, u32 reg, int len, const void *src)
 	}
 out:
 	up(&chip->suspend_lock);
-	__pm_relax(&chip->i2c_wake_lock);
+	__pm_relax(chip->i2c_wake_lock);
 	return ret;
 }
 
@@ -389,7 +387,7 @@ static int mt6360_reg_read(struct i2c_client *i2c, u8 reg, u8 *data)
 	ret = mt6360_read_device(chip->client, reg, 1, data);
 #endif /* CONFIG_RT_REGMAP */
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s fail(%d)\n", __func__, ret);
+		dev_err(chip->dev, "%s fail(%d)\n", __func__, ret);
 		return ret;
 	}
 	return 0;
@@ -406,7 +404,7 @@ static int mt6360_reg_write(struct i2c_client *i2c, u8 reg, const u8 data)
 	ret = mt6360_write_device(chip->client, reg, 1, &data);
 #endif /* CONFIG_RT_REGMAP */
 	if (ret < 0)
-		dev_notice(chip->dev, "%s fail(%d)\n", __func__, ret);
+		dev_err(chip->dev, "%s fail(%d)\n", __func__, ret);
 	return 0;
 }
 
@@ -421,7 +419,7 @@ static int mt6360_block_read(struct i2c_client *i2c, u8 reg, int len, void *dst)
 	ret = mt6360_read_device(chip->client, reg, len, dst);
 #endif /* CONFIG_RT_REGMAP */
 	if (ret < 0)
-		dev_notice(chip->dev, "%s fail(%d)\n", __func__, ret);
+		dev_err(chip->dev, "%s fail(%d)\n", __func__, ret);
 	return 0;
 }
 
@@ -437,7 +435,7 @@ static int mt6360_block_write(struct i2c_client *i2c, u8 reg, int len,
 	ret = mt6360_write_device(chip->client, reg, len, src);
 #endif /* CONFIG_RT_REGMAP */
 	if (ret < 0)
-		dev_notice(chip->dev, "%s fail(%d)\n", __func__, ret);
+		dev_err(chip->dev, "%s fail(%d)\n", __func__, ret);
 	return 0;
 }
 
@@ -581,7 +579,9 @@ static int mt6360_regmap_init(struct mt6360_chip *chip)
 	props->rt_regmap_mode = RT_MULTI_BYTE | RT_CACHE_DISABLE |
 				RT_IO_PASS_THROUGH | RT_DBG_GENERAL;
 
-	snprintf(name, sizeof(name), "mt6360-%02x", chip->client->addr);
+	len = snprintf(name, sizeof(name), "mt6360-%02x", chip->client->addr);
+	if (len < 0 || len > 32)
+		return -EINVAL;
 	len = strlen(name);
 	props->name = kzalloc(len + 1, GFP_KERNEL);
 	props->aliases = kzalloc(len + 1, GFP_KERNEL);
@@ -593,7 +593,7 @@ static int mt6360_regmap_init(struct mt6360_chip *chip)
 	chip->m_dev = rt_regmap_device_register(props, &mt6360_regmap_fops,
 						chip->dev, chip->client, chip);
 	if (!chip->m_dev) {
-		dev_notice(chip->dev, "%s register fail\n", __func__);
+		dev_err(chip->dev, "%s register fail\n", __func__);
 		return -EINVAL;
 	}
 	return 0;
@@ -768,17 +768,13 @@ static irqreturn_t mt6360_intr_handler(int irq, void *data)
 {
 	struct mt6360_chip *chip = data;
 
-	__pm_wakeup_event(&chip->irq_wake_lock, MT6360_IRQ_WAKE_TIME);
+	__pm_wakeup_event(chip->irq_wake_lock, MT6360_IRQ_WAKE_TIME);
 
 #ifdef DEBUG_GPIO
 	gpio_set_value(DEBUG_GPIO, 0);
 #endif
 
-#if 1 /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)) */
 	kthread_queue_work(&chip->irq_worker, &chip->irq_work);
-#else
-	queue_kthread_work(&chip->irq_worker, &chip->irq_work);
-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0) */
 	return IRQ_HANDLED;
 }
 
@@ -822,15 +818,14 @@ static int mt6360_enable_usbid_polling(struct mt6360_chip *chip, bool en)
 	if (en) {
 		ret = charger_dev_set_usbid_src_ton(chip->chgdev, 100000);
 		if (ret < 0) {
-			dev_notice(chip->dev, "%s usbid src on 100ms fail\n",
+			dev_err(chip->dev, "%s usbid src on 100ms fail\n",
 					__func__);
 			return ret;
 		}
 
 		ret = charger_dev_set_usbid_rup(chip->chgdev, 75000);
 		if (ret < 0) {
-			dev_notice(chip->dev, "%s usbid rup75k fail\n",
-				__func__);
+			dev_err(chip->dev, "%s usbid rup75k fail\n", __func__);
 			return ret;
 		}
 	}
@@ -969,8 +964,8 @@ static int mt6360_pmu_tcpc_irq_register(struct tcpc_device *tcpc)
 						irq_desc->name,
 						chip);
 		if (ret < 0)
-			dev_notice(chip->dev, "%s request %s irq fail\n",
-				__func__, irq_desc->name);
+			dev_err(chip->dev, "%s request %s irq fail\n", __func__,
+				irq_desc->name);
 	}
 	return ret;
 }
@@ -992,7 +987,9 @@ static int mt6360_init_alert(struct tcpc_device *tcpc)
 	name = devm_kzalloc(chip->dev, len + 5, GFP_KERNEL);
 	if (!name)
 		return -ENOMEM;
-	snprintf(name, PAGE_SIZE, "%s-IRQ", chip->tcpc_desc->name);
+	ret = snprintf(name, PAGE_SIZE, "%s-IRQ", chip->tcpc_desc->name);
+	if (ret < 0)
+		return -EINVAL;
 	dev_info(chip->dev, "%s name = %s, gpio = %d\n", __func__,
 		 chip->tcpc_desc->name, chip->irq_gpio);
 	ret = devm_gpio_request(chip->dev, chip->irq_gpio, name);
@@ -1001,52 +998,43 @@ static int mt6360_init_alert(struct tcpc_device *tcpc)
 	gpio_direction_output(DEBUG_GPIO, 1);
 #endif /* DEBUG_GPIO */
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s fail to request GPIO%d(%d)\n",
-			__func__, chip->irq_gpio, ret);
+		dev_err(chip->dev, "%s fail to request GPIO%d(%d)\n", __func__,
+			chip->irq_gpio, ret);
 		goto init_alert_err;
 	}
 
 	ret = gpio_direction_input(chip->irq_gpio);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s fail to set GPIO%d as input pin(%d)\n",
+		dev_err(chip->dev, "%s fail to set GPIO%d as input pin(%d)\n",
 			__func__, chip->irq_gpio, ret);
 		goto init_alert_err;
 	}
 
 	chip->irq = gpio_to_irq(chip->irq_gpio);
 	if (chip->irq <= 0) {
-		dev_notice(chip->dev, "%s gpio to irq fail, chip->irq(%d)\n",
+		dev_err(chip->dev, "%s gpio to irq fail, chip->irq(%d)\n",
 			__func__, chip->irq);
 		goto init_alert_err;
 	}
 	dev_info(chip->dev, "%s IRQ number = %d\n", __func__, chip->irq);
 
-#if 1 /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)) */
 	kthread_init_worker(&chip->irq_worker);
-#else
-	init_kthread_worker(&chip->irq_worker);
-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0) */
 
 	chip->irq_worker_task = kthread_run(kthread_worker_fn,
-					    &chip->irq_worker,
+					    &chip->irq_worker, "%s",
 					    chip->tcpc_desc->name);
 	if (IS_ERR(chip->irq_worker_task)) {
-		dev_notice(chip->dev, "%s could not create tcpc task\n",
-			__func__);
+		dev_err(chip->dev, "%s could not create tcpc task\n", __func__);
 		goto init_alert_err;
 	}
 
 	sched_setscheduler(chip->irq_worker_task, SCHED_FIFO, &param);
-#if 1 /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)) */
 	kthread_init_work(&chip->irq_work, mt6360_irq_work_handler);
-#else
-	init_kthread_work(&chip->irq_work, mt6360_irq_work_handler);
-#endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0) */
 
 	ret = request_irq(chip->irq, mt6360_intr_handler, IRQF_TRIGGER_FALLING |
-			  IRQF_NO_THREAD | IRQF_NO_SUSPEND, name, chip);
+			  IRQF_NO_THREAD, name, chip);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s fail to request irq%d, gpio%d (%d)\n",
+		dev_err(chip->dev, "%s fail to request irq%d, gpio%d (%d)\n",
 			__func__, chip->irq, chip->irq_gpio, ret);
 		goto init_alert_err;
 	}
@@ -1292,7 +1280,7 @@ static int mt6360_set_cc(struct tcpc_device *tcpc, int pull)
 {
 	int ret;
 	u8 data;
-	int rp_lvl = TYPEC_CC_PULL_GET_RP_LVL(pull);
+	int rp_lvl = TYPEC_CC_PULL_GET_RP_LVL(pull), pull1, pull2;
 #ifdef CONFIG_WD_SBU_POLLING
 	struct mt6360_chip *chip = tcpc_get_dev_data(tcpc);
 #endif /* CONFIG_WD_SBU_POLLING */
@@ -1330,7 +1318,18 @@ static int mt6360_set_cc(struct tcpc_device *tcpc, int pull)
 		cancel_delayed_work(&chip->usbid_poll_work);
 		mt6360_enable_usbid_polling(chip, false);
 #endif /* CONFIG_WD_POLLING_ONLY */
-		data = TCPC_V10_REG_ROLE_CTRL_RES_SET(0, rp_lvl, pull, pull);
+
+		pull1 = pull2 = pull;
+
+		if ((pull == TYPEC_CC_RP_DFT || pull == TYPEC_CC_RP_1_5 ||
+			pull == TYPEC_CC_RP_3_0) &&
+			tcpc->typec_is_attached_src) {
+			if (tcpc->typec_polarity)
+				pull1 = TYPEC_CC_RD;
+			else
+				pull2 = TYPEC_CC_RD;
+		}
+		data = TCPC_V10_REG_ROLE_CTRL_RES_SET(0, rp_lvl, pull1, pull2);
 		ret = mt6360_i2c_write8(tcpc, TCPC_V10_REG_ROLE_CTRL, data);
 		mt6360_enable_auto_rpconnect(tcpc, false);
 		mt6360_enable_oneshot_rpconnect(tcpc, true);
@@ -1663,7 +1662,8 @@ static struct irq_mapping_tbl mt6360_vend_irq_mapping_tbl[] = {
 
 static int mt6360_alert_vendor_defined_handler(struct tcpc_device *tcpc)
 {
-	int ret, i, irqnum, irqbit;
+	int ret, i, irqbit;
+	unsigned int irqnum;
 	u8 alert[MT6360_VEND_INT_MAX];
 	u8 mask[MT6360_VEND_INT_MAX];
 
@@ -1681,6 +1681,7 @@ static int mt6360_alert_vendor_defined_handler(struct tcpc_device *tcpc)
 		if (!alert[i])
 			continue;
 		MT6360_INFO("Vend INT%d:0x%02X\n", i + 1, alert[i]);
+		MT6360_INFO("Mask INT%d:0x%02X\n", i + 1, mask[i]);
 		alert[i] &= mask[i];
 	}
 
@@ -1707,7 +1708,8 @@ static inline int mt6360_init_water_detection(struct tcpc_device *tcpc)
 	 * 0xc1[1:0] -> Rust exiting counts during rust protection flow
 	 * (when RUST_PROTECT_EN is "1"), set as 4
 	 */
-	mt6360_i2c_write8(tcpc, MT6360_REG_WD_DET_CTRL2, 0x02);
+	/* TODO: Modify PINS_SEL to CC1/CC2/DP/DM if USB setting is ready */
+	mt6360_i2c_write8(tcpc, MT6360_REG_WD_DET_CTRL2, 0x82);
 
 	/* DPDM Pull up capability, 220u */
 	mt6360_i2c_write8(tcpc, MT6360_REG_WD_DET_CTRL3, 0xFF);
@@ -1734,7 +1736,7 @@ static inline int mt6360_get_usbid_adc(struct tcpc_device *tcpc, int *usbid)
 	ret = charger_dev_get_adc(chip->chgdev, ADC_CHANNEL_USBID,
 				  usbid, usbid);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s fail(%d)\n", __func__, ret);
+		dev_err(chip->dev, "%s fail(%d)\n", __func__, ret);
 		return ret;
 	}
 	/* To mV */
@@ -1754,13 +1756,13 @@ static inline bool mt6360_is_audio_device(struct tcpc_device *tcpc, int usbid)
 	/* Pull high with 1K resistor */
 	ret = charger_dev_set_usbid_rup(chip->chgdev, 1000);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s usbid rup1k fail\n", __func__);
+		dev_err(chip->dev, "%s usbid rup1k fail\n", __func__);
 		goto not_auddev;
 	}
 
 	ret = mt6360_get_usbid_adc(tcpc, &usbid);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s get usbid adc fail\n", __func__);
+		dev_err(chip->dev, "%s get usbid adc fail\n", __func__);
 		goto not_auddev;
 	}
 
@@ -1783,7 +1785,7 @@ static int mt6360_is_water_detected(struct tcpc_device *tcpc)
 	enum tcpc_cable_type cable_type;
 #endif /* CONFIG_CABLE_TYPE_DETECTION */
 
-	__pm_stay_awake(&chip->wd_wakeup_src);
+	__pm_stay_awake(chip->wd_wakeup_src);
 
 #ifdef CONFIG_WD_SBU_POLLING
 	ret = mt6360_enable_usbid_polling(chip, false);
@@ -1791,7 +1793,7 @@ static int mt6360_is_water_detected(struct tcpc_device *tcpc)
 	ret = charger_dev_enable_usbid(chip->chgdev, false);
 #endif /* CONFIG_WD_SBU_POLLING */
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s pull low usbid fail\n", __func__);
+		dev_err(chip->dev, "%s pull low usbid fail\n", __func__);
 		goto err;
 	}
 
@@ -1800,7 +1802,7 @@ static int mt6360_is_water_detected(struct tcpc_device *tcpc)
 		dev_info(chip->dev, "%s disable usbid float fail\n", __func__);
 	ret = mt6360_get_usbid_adc(tcpc, &usbid);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s get usbid adc fail\n", __func__);
+		dev_err(chip->dev, "%s get usbid adc fail\n", __func__);
 		goto err;
 	}
 	ret = charger_dev_enable_usbid_floating(chip->chgdev, true);
@@ -1834,26 +1836,25 @@ static int mt6360_is_water_detected(struct tcpc_device *tcpc)
 	/* Pull high usb idpin */
 	ret = charger_dev_set_usbid_src_ton(chip->chgdev, 0);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s usbid always src on fail\n",
-			__func__);
+		dev_err(chip->dev, "%s usbid always src on fail\n", __func__);
 		goto err;
 	}
 
 	ret = charger_dev_set_usbid_rup(chip->chgdev, 500000);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s usbid rup500k fail\n", __func__);
+		dev_err(chip->dev, "%s usbid rup500k fail\n", __func__);
 		goto err;
 	}
 
 	ret = charger_dev_enable_usbid(chip->chgdev, true);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s usbid pulled high fail\n", __func__);
+		dev_err(chip->dev, "%s usbid pulled high fail\n", __func__);
 		goto err;
 	}
 
 	ret = mt6360_get_usbid_adc(tcpc, &usbid);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s get usbid adc fail\n", __func__);
+		dev_err(chip->dev, "%s get usbid adc fail\n", __func__);
 		goto err;
 	}
 	ub = tcpc->usbid_calib * 110 / 100;
@@ -1907,7 +1908,7 @@ out:
 err:
 	charger_dev_enable_usbid_floating(chip->chgdev, true);
 	charger_dev_enable_usbid(chip->chgdev, false);
-	__pm_relax(&chip->wd_wakeup_src);
+	__pm_relax(chip->wd_wakeup_src);
 	return ret;
 }
 
@@ -1953,6 +1954,15 @@ static int mt6360_water_calibration(struct tcpc_device *tcpc)
 static int mt6360_tcpc_init(struct tcpc_device *tcpc, bool sw_reset)
 {
 	int ret;
+#if defined(CONFIG_WATER_DETECTION) || defined(CONFIG_CABLE_TYPE_DETECTION)
+	struct mt6360_chip *chip = tcpc_get_dev_data(tcpc);
+
+	chip->chgdev = get_charger_by_name("primary_chg");
+	if (!chip->chgdev) {
+		dev_info(chip->dev, "%s get charger device fail\n", __func__);
+		return -EINVAL;
+	}
+#endif /* CONFIG_WATER_DETECTION || CONFIG_CABLE_TYPE_DETECTION */
 
 	MT6360_INFO("\n");
 
@@ -2005,8 +2015,7 @@ static int mt6360_tcpc_init(struct tcpc_device *tcpc, bool sw_reset)
 	mt6360_init_water_detection(tcpc);
 #endif /* CONFIG_WATER_DETECTION */
 
-	if (sw_reset)
-		mt6360_init_alert_mask(tcpc);
+	mt6360_init_alert_mask(tcpc);
 
 	if (tcpc->tcpc_flags & TCPC_FLAGS_WATCHDOG_EN) {
 		mt6360_i2c_write8(tcpc, MT6360_REG_WATCHDOG_CTRL,
@@ -2194,7 +2203,8 @@ static int mt6360_init_ctd(struct mt6360_chip *chip)
 	int ret = 0;
 
 #ifdef CONFIG_CABLE_TYPE_DETECTION
-	u8 ctd_evt, status;
+	u8 ctd_evt;
+	u8 status;
 
 	chip->tcpc->typec_cable_type = TCPC_CABLE_TYPE_NONE;
 	chip->handle_init_ctd = true;
@@ -2222,21 +2232,12 @@ static int mt6360_parse_dt(struct mt6360_chip *chip, struct device *dev,
 	struct resource *res;
 	int res_cnt, ret;
 
-	if (!np)
-		return -EINVAL;
-
 	pr_info("%s\n", __func__);
-
-	np = of_find_node_by_name(NULL, "type_c_port0");
-	if (!np) {
-		dev_notice(dev, "%s find node fail\n", __func__);
-		return -ENODEV;
-	}
 
 #if (!defined(CONFIG_MTK_GPIO) || defined(CONFIG_MTK_GPIOLIB_STAND))
 	ret = of_get_named_gpio(np, "mt6360pd,intr_gpio", 0);
 	if (ret < 0) {
-		dev_notice(dev, "%s no intr_gpio info(gpiolib)\n", __func__);
+		dev_err(dev, "%s no intr_gpio info(gpiolib)\n", __func__);
 		return ret;
 	}
 	chip->irq_gpio = ret;
@@ -2244,7 +2245,7 @@ static int mt6360_parse_dt(struct mt6360_chip *chip, struct device *dev,
 	ret = of_property_read_u32(np, "mt6360pd,intr_gpio_num",
 				   &chip->irq_gpio);
 	if (ret < 0) {
-		dev_notice(dev, "%s no intr_gpio info\n", __func__);
+		dev_err(dev, "%s no intr_gpio info\n", __func__);
 		return ret;
 	}
 #endif /* !CONFIG_MTK_GPIO || CONFIG_MTK_GPIOLIB_STAND */
@@ -2257,11 +2258,25 @@ static int mt6360_parse_dt(struct mt6360_chip *chip, struct device *dev,
 		return ret;
 	}
 	chip->pcb_gpio = ret;
+
+	ret = of_property_read_u32(np, "mt6360pd,pcb_gpio_polarity",
+				    &chip->pcb_gpio_polarity);
+	if (ret < 0) {
+		dev_info(dev, "%s no pcb_gpio_polarity info\n", __func__);
+		return ret;
+	}
 #else
 	ret = of_property_read_u32(np, "mt6360pd,pcb_gpio_num",
 				   &chip->pcb_gpio);
 	if (ret < 0) {
 		dev_info(dev, "%s no pcb_gpio info\n", __func__);
+		return ret;
+	}
+
+	ret = of_property_read_u32(np, "mt6360pd,pcb_gpio_polarity",
+				    &chip->pcb_gpio_polarity);
+	if (ret < 0) {
+		dev_info(dev, "%s no pcb_gpio_polarity info\n", __func__);
 		return ret;
 	}
 #endif /* !CONFIG_MTK_GPIO || CONFIG_MTK_GPIOLIB_STAND */
@@ -2334,15 +2349,13 @@ static void check_printk_performance(void)
 static int mt6360_tcpcdev_init(struct mt6360_chip *chip, struct device *dev)
 {
 	struct tcpc_desc *desc;
-	struct device_node *np;
+	struct device_node *np = dev->of_node;
+#ifdef CONFIG_WATER_DETECTION
+	struct device_node *boot_node = NULL;
+	struct tag_bootmode *tag = NULL;
+#endif
 	u32 val, len;
 	const char *name = "default";
-
-	np = of_find_node_by_name(NULL, "type_c_port0");
-	if (!np) {
-		dev_notice(dev, "%s find type_c_port0 fail\n", __func__);
-		return -ENODEV;
-	}
 
 	desc = devm_kzalloc(dev, sizeof(*desc), GFP_KERNEL);
 	if (!desc)
@@ -2403,7 +2416,7 @@ static int mt6360_tcpcdev_init(struct mt6360_chip *chip, struct device *dev)
 
 	chip->tcpc_desc = desc;
 	chip->tcpc = tcpc_device_register(dev, desc, &mt6360_tcpc_ops, chip);
-	if (IS_ERR(chip->tcpc))
+	if (IS_ERR(chip->tcpc) || !chip->tcpc)
 		return -EINVAL;
 
 	/* Init tcpc_flags */
@@ -2424,12 +2437,32 @@ static int mt6360_tcpcdev_init(struct mt6360_chip *chip, struct device *dev)
 	chip->tcpc->tcpc_flags |= TCPC_FLAGS_DISABLE_LEGACY;
 	chip->tcpc->tcpc_flags |= TCPC_FLAGS_WATCHDOG_EN;
 #ifdef CONFIG_MTK_TYPEC_WATER_DETECT_BY_PCB
-	if (gpio_get_value(chip->pcb_gpio) != 0)
+	if (gpio_get_value(chip->pcb_gpio) == chip->pcb_gpio_polarity)
 		chip->tcpc->tcpc_flags |= TCPC_FLAGS_WATER_DETECTION;
 #else
 	chip->tcpc->tcpc_flags |= TCPC_FLAGS_WATER_DETECTION;
 #endif /* CONFIG_MTK_TYPEC_WATER_DETECT_BY_PCB */
 	chip->tcpc->tcpc_flags |= TCPC_FLAGS_CABLE_TYPE_DETECTION;
+
+#ifdef CONFIG_WATER_DETECTION
+	boot_node = of_parse_phandle(np, "bootmode", 0);
+	if (!boot_node) {
+		dev_notice(chip->dev,
+			"%s: failed to get boot mode phandle\n", __func__);
+	} else {
+		tag = (struct tag_bootmode *)of_get_property(
+			boot_node, "atag,boot", NULL);
+		if (!tag)
+			dev_notice(chip->dev,
+				"%s: failed to get atag,boot\n", __func__);
+		else {
+			dev_info(chip->dev,
+				"%s, bootmode:%d\n", __func__, tag->bootmode);
+			chip->tcpc->bootmode = tag->bootmode;
+		}
+	}
+#endif
+
 	return 0;
 }
 
@@ -2441,32 +2474,32 @@ static inline int mt6360_check_revision(struct i2c_client *client)
 	ret = i2c_smbus_read_i2c_block_data(client,
 					    TCPC_V10_REG_VID, 2, (u8 *)&id);
 	if (ret < 0) {
-		dev_notice(&client->dev, "%s read chip ID fail\n", __func__);
+		dev_err(&client->dev, "%s read chip ID fail\n", __func__);
 		return ret;
 	}
 	if (id != MEDIATEK_6360_VID) {
-		dev_notice(&client->dev, "%s check vid fail(0x%04X)\n",
-			__func__, id);
+		dev_err(&client->dev, "%s check vid fail(0x%04X)\n", __func__,
+			id);
 		return -ENODEV;
 	}
 
 	ret = i2c_smbus_read_i2c_block_data(client,
 					    TCPC_V10_REG_PID, 2, (u8 *)&id);
 	if (ret < 0) {
-		dev_notice(&client->dev, "%s read product ID fail\n", __func__);
+		dev_err(&client->dev, "%s read product ID fail\n", __func__);
 		return ret;
 	}
 
 	if (id != MEDIATEK_6360_PID) {
-		dev_notice(&client->dev, "%s check pid fail(0x%04X)\n",
-			__func__, id);
+		dev_err(&client->dev, "%s check pid fail(0x%04X)\n", __func__,
+			id);
 		return -ENODEV;
 	}
 
 	ret = i2c_smbus_read_i2c_block_data(client,
 					    TCPC_V10_REG_DID, 2, (u8 *)&id);
 	if (ret < 0) {
-		dev_notice(&client->dev, "%s read device ID fail\n", __func__);
+		dev_err(&client->dev, "%s read device ID fail\n", __func__);
 		return ret;
 	}
 
@@ -2509,7 +2542,7 @@ static int mt6360_i2c_probe(struct i2c_client *client,
 			return -EINVAL;
 		client->dev.platform_data = pdata;
 	} else {
-		dev_notice(&client->dev, "%s no dts node\n", __func__);
+		dev_err(&client->dev, "%s no dts node\n", __func__);
 		return -ENODEV;
 	}
 	chip->chip_id = chip_id;
@@ -2519,11 +2552,14 @@ static int mt6360_i2c_probe(struct i2c_client *client,
 	sema_init(&chip->suspend_lock, 1);
 	i2c_set_clientdata(client, chip);
 	INIT_DELAYED_WORK(&chip->poll_work, mt6360_poll_work);
-	wakeup_source_init(&chip->irq_wake_lock, "mt6360_irq_wakelock");
-	wakeup_source_init(&chip->i2c_wake_lock, "mt6370_i2c_wakelock");
+	chip->irq_wake_lock =
+		wakeup_source_register(chip->dev, "mt6360_irq_wakelock");
+	chip->i2c_wake_lock =
+		wakeup_source_register(chip->dev, "mt6360_i2c_wakelock");
 
 #ifdef CONFIG_WATER_DETECTION
-	wakeup_source_init(&chip->wd_wakeup_src, "mt6360_wd_wakeup_src");
+	chip->wd_wakeup_src =
+		wakeup_source_register(chip->dev, "mt6360_wd_wakeup_src");
 	atomic_set(&chip->wd_protect_rty, CONFIG_WD_PROTECT_RETRY_COUNT);
 #ifdef CONFIG_WD_POLLING_ONLY
 	INIT_DELAYED_WORK(&chip->usbid_poll_work, mt6360_usbid_poll_work);
@@ -2540,45 +2576,33 @@ static int mt6360_i2c_probe(struct i2c_client *client,
 #ifdef CONFIG_RT_REGMAP
 	ret = mt6360_regmap_init(chip);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s regmap init fail(%d)\n",
-			__func__, ret);
+		dev_err(chip->dev, "%s regmap init fail(%d)\n", __func__, ret);
 		return -EINVAL;
 	}
 #endif /* CONIFG_RT_REGMAP */
 
-#if defined(CONFIG_WATER_DETECTION) || defined(CONFIG_CABLE_TYPE_DETECTION)
-#if CONFIG_MTK_GAUGE_VERSION == 30
-	chip->chgdev = get_charger_by_name("primary_chg");
-	if (!chip->chgdev) {
-		dev_err(chip->dev, "%s get charger device fail\n", __func__);
-		ret = -EINVAL;
-		goto err_tcpc_reg;
-	}
-#endif /* CONFIG_MTK_GAUGE_VERSION == 30 */
-#endif /* CONFIG_WATER_DETECTION || CONFIG_CABLE_TYPE_DETECTION */
-
 	ret = mt6360_tcpcdev_init(chip, &client->dev);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s tcpc dev init fail\n", __func__);
+		dev_err(chip->dev, "%s tcpc dev init fail\n", __func__);
 		goto err_tcpc_reg;
 	}
 
 	/* Must init before sw reset */
 	ret = mt6360_init_ctd(chip);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s init ctd fail\n", __func__);
+		dev_err(chip->dev, "%s init ctd fail\n", __func__);
 		goto err_tcpc_reg;
 	}
 
 	ret = mt6360_software_reset(chip->tcpc);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s sw reset fail\n", __func__);
+		dev_err(chip->dev, "%s sw reset fail\n", __func__);
 		goto err_sw_reset;
 	}
 
 	ret = mt6360_init_alert(chip->tcpc);
 	if (ret < 0) {
-		dev_notice(chip->dev, "%s init alert fail\n", __func__);
+		dev_err(chip->dev, "%s init alert fail\n", __func__);
 		goto err_sw_reset;
 	}
 
@@ -2735,6 +2759,9 @@ MODULE_DESCRIPTION("MT6360 TCPC Driver");
 MODULE_VERSION(MT6360_DRV_VERSION);
 
 /**** Release Note ****
+ * 2.0.3_MTK
+ *	(1) Single Rp as Attatched.SRC for Ellisys TD.4.9.4
+ *
  * 2.0.2_MTK
  *	(1) Add vendor defined irq handler
  *	(2) Remove init_cc_param

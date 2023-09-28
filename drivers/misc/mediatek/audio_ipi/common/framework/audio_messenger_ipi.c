@@ -1,15 +1,7 @@
-/*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// Copyright (c) 2016 MediaTek Inc.
+
 
 #include "audio_messenger_ipi.h"
 
@@ -64,7 +56,7 @@
 #undef ipi_dbg
 #endif
 
-#if 0
+#ifdef DEBUG_IPI
 #define ipi_dbg(x...) pr_info(x)
 #else
 #define ipi_dbg(x...)

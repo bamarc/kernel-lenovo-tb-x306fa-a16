@@ -1,15 +1,6 @@
-
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
 
 /**
@@ -28,30 +19,12 @@
  * EEM controllers
  */
 struct eem_ctrl eem_ctrls[NR_EEM_CTRL] = {
-#if 0
-	[EEM_CTRL_L] = {
-		.name = __stringify(EEM_CTRL_L),
-		.det_id = EEM_DET_L,
-	},
-#endif
 
 	[EEM_CTRL_2L] = {
 		.name = __stringify(EEM_CTRL_2L),
 		.det_id = EEM_DET_2L,
 	},
-#if 0
-	[EEM_CTRL_GPU] = {
-		.name = __stringify(EEM_CTRL_GPU),
-		.det_id = EEM_DET_GPU,
-	},
-#endif
 #if ENABLE_LOO
-#if 0
-	[EEM_CTRL_L_HI] = {
-		.name = __stringify(EEM_CTRL_L_HI),
-		.det_id = EEM_DET_L_HI,
-	},
-#endif
 	[EEM_CTRL_2L_HI] = {
 		.name = __stringify(EEM_CTRL_2L_HI),
 		.det_id = EEM_DET_2L_HI,
@@ -91,46 +64,6 @@ struct eem_det_ops eem_det_base_ops = {
 };
 
 struct eem_det eem_detectors[NR_EEM_DET] = {
-#if 0
-	[EEM_DET_L] = {
-		.name		= __stringify(EEM_DET_L),
-		.ops		= &cpu_det_ops,
-#ifdef EEM_OFFSET_PROC_SHOW
-		.volt_offset	= 0,
-#endif
-		.ctrl_id	= EEM_CTRL_L,
-		.features	= FEA_INIT01 | FEA_INIT02 | FEA_MON,
-#if ENABLE_LOO
-		.max_freq_khz	= 1750000,
-#else
-		.max_freq_khz	= 2301000,
-#endif
-		.VBOOT		= VBOOT_VAL, /* 10uV */
-		.VMAX		= VMAX_VAL,
-		.VMIN		= VMIN_VAL,
-		.eem_v_base = EEM_V_BASE,
-		.eem_step	= EEM_STEP,
-		.pmic_base	= CPU_PMIC_BASE_6357,
-		.pmic_step	= CPU_PMIC_STEP,
-		.DETWINDOW		= DETWINDOW_VAL,
-		.DTHI		= DTHI_VAL,
-		.DTLO		= DTLO_VAL,
-		.DETMAX		= DETMAX_VAL,
-		.AGECONFIG	= AGECONFIG_VAL,
-		.AGEM		= AGEM_VAL,
-#if ENABLE_LOO
-		.DVTFIXED	= DVTFIXED_M_VAL,
-#else
-		.DVTFIXED	= DVTFIXED_VAL,
-#endif
-		.VCO		= VCO_VAL,
-		.DCCONFIG	= DCCONFIG_VAL,
-#if ENABLE_EEMCTL0
-		.EEMCTL0	= EEM_CTL0_L,
-#endif
-		.low_temp_off	= LOW_TEMP_OFF_DEFAULT,
-	},
-#endif
 	[EEM_DET_2L] = {
 		.name		= __stringify(EEM_DET_2L),
 		.ops		= &cpu_det_ops,
@@ -169,71 +102,7 @@ struct eem_det eem_detectors[NR_EEM_DET] = {
 #endif
 		.low_temp_off	= LOW_TEMP_OFF_DEFAULT,
 	},
-#if 0
-	[EEM_DET_GPU] = {
-		.name		= __stringify(EEM_DET_GPU),
-		.ops		= &gpu_det_ops,
-#ifdef EEM_OFFSET_PROC_SHOW
-		.volt_offset = 0,
-#endif
-		.ctrl_id	= EEM_CTRL_GPU,
-		.features	= FEA_INIT01 | FEA_INIT02 | FEA_MON,
-		.max_freq_khz	= 1051000,
-		.VBOOT		= VBOOT_VAL, /* 10uV */
-		.VMAX		= VMAX_VAL,
-		.VMIN		= VMIN_VAL,
-		.eem_v_base	= EEM_V_BASE,
-		.eem_step	= EEM_STEP,
-		.pmic_base	= CPU_PMIC_BASE_6357,
-		.pmic_step	= CPU_PMIC_STEP,
-		.DETWINDOW      = DETWINDOW_VAL,
-		.DTHI		= DTHI_VAL,
-		.DTLO		= DTLO_VAL,
-		.DETMAX		= DETMAX_VAL,
-		.AGECONFIG	= AGECONFIG_VAL,
-		.AGEM		= AGEM_VAL,
-		.DVTFIXED	= DVTFIXED_VAL,
-		.VCO		= VCO_VAL,
-		.DCCONFIG	= DCCONFIG_VAL,
-#if ENABLE_EEMCTL0
-		.EEMCTL0	= EEM_CTL0_GPU,
-#endif
-		.low_temp_off	= LOW_TEMP_OFF_DEFAULT,
-	},
-#endif
 #if ENABLE_LOO
-#if 0
-	[EEM_DET_L_HI] = {
-		.name		= __stringify(EEM_DET_L_HI),
-		.ops		= &cpu_det_ops,
-#ifdef EEM_OFFSET_PROC_SHOW
-		.volt_offset	= 0,
-#endif
-		.ctrl_id	= EEM_CTRL_L_HI,
-		.features	= FEA_INIT02 | FEA_MON,
-		.max_freq_khz	= 2301000,
-		.VBOOT		= VBOOT_VAL, /* 10uV */
-		.VMAX		= VMAX_VAL,
-		.VMIN		= VMIN_VAL,
-		.eem_v_base = EEM_V_BASE,
-		.eem_step	= EEM_STEP,
-		.pmic_base	= CPU_PMIC_BASE_6357,
-		.pmic_step	= CPU_PMIC_STEP,
-		.DETWINDOW		= DETWINDOW_VAL,
-		.DTHI		= DTHI_VAL,
-		.DTLO		= DTLO_VAL,
-		.DETMAX		= DETMAX_VAL,
-		.AGECONFIG	= AGECONFIG_VAL,
-		.AGEM		= AGEM_VAL,
-		.DVTFIXED	= DVTFIXED_VAL,
-		.VCO		= VCO_VAL,
-		.DCCONFIG	= DCCONFIG_VAL,
-#if ENABLE_EEMCTL0
-		.EEMCTL0	= EEM_CTL0_L,
-#endif
-		.low_temp_off	= LOW_TEMP_OFF_DEFAULT,
-		},
-#endif
 	[EEM_DET_2L_HI] = {
 		.name		= __stringify(EEM_DET_2L_HI),
 		.ops		= &cpu_det_ops,

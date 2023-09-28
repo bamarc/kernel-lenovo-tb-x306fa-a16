@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef _H_DDP_INFO
@@ -380,6 +372,10 @@ struct disp_ddp_path_config {
 	int hrt_scale;
 	int sbch_enable;
 	int read_dum_reg[OVL_NUM];
+
+	/*DynFPS*/
+	unsigned int last_dynfps;
+	unsigned int dynfps;
 };
 
 struct rx_data {
@@ -392,7 +388,6 @@ struct rx_data {
 struct ddp_lcm_read_cmd_table {
 	unsigned char cmd[3];
 	struct rx_data data[3];
-	struct rx_data data1[3];
 };
 
 struct ddp_lcm_write_cmd_table {
@@ -425,6 +420,8 @@ enum DDP_IOCTL_NAME {
 	DDP_DSI_MIPI_POWER_ON,
 	DDP_OVL_MVA_REPLACEMENT,
 	DDP_DSI_ENABLE_TE,
+	DDP_DSI_ENTER_IDLE,
+	DDP_DSI_EXIT_IDLE
 };
 
 struct ddp_io_golden_setting_arg {

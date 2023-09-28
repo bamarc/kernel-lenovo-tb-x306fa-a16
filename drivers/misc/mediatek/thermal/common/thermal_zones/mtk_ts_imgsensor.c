@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -340,7 +332,7 @@ static int mtk_imgs_get_temp(struct thermal_zone_device *thermal, int *t)
 		}
 	}
 
-	mtk_imgs_dprintk("mtk_imgs_get_temp ts%d =%d\n", index, curr_temp);
+	mtk_imgs_dprintk("%s ts%d =%d\n", __func__, index, curr_temp);
 
 	g_tsData[index].cTemp = curr_temp;
 	*t = curr_temp;
@@ -363,7 +355,7 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	int table_val = -1, index, i;
 
 	index = mtk_imgs_get_index(thermal);
-	mtk_imgs_dprintk("[mtk_imgs_bind ts%d]\n", index);
+	mtk_imgs_dprintk("[%s ts%d]\n", __func__, index);
 
 	for (i = 0; i < 10; i++) {
 		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
@@ -375,16 +367,16 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	if (table_val == -1)
 		return 0;
 
-	mtk_imgs_dprintk("[mtk_imgs_bind ts %d] %s\n", index, cdev->type);
+	mtk_imgs_dprintk("[%s ts %d] %s\n", __func__, index, cdev->type);
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
 		mtk_imgs_dprintk(
-			"[mtk_imgs_bind ts %d] error binding cooling dev\n",
+			"[%s ts %d] error binding cooling dev\n", __func__,
 			index);
 		return -EINVAL;
 	}
 
-	mtk_imgs_dprintk("[mtk_imgs_bind ts %d] binding OK, %d\n",
+	mtk_imgs_dprintk("[%s ts %d] binding OK, %d\n", __func__,
 						index, table_val);
 
 	return 0;
@@ -396,7 +388,7 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	int table_val = -1, index, i;
 
 	index = mtk_imgs_get_index(thermal);
-	mtk_imgs_dprintk("[mtk_imgs_unbind ts%d]\n", index);
+	mtk_imgs_dprintk("[%s ts%d]\n", __func__, index);
 
 	for (i = 0; i < 10; i++) {
 		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
@@ -408,16 +400,16 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	if (table_val == -1)
 		return 0;
 
-	mtk_imgs_dprintk("[mtk_imgs_unbind ts %d] %s\n", index, cdev->type);
+	mtk_imgs_dprintk("[%s ts %d] %s\n", __func__, index, cdev->type);
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtk_imgs_dprintk(
-			"[mtk_imgs_unbind ts %d] error unbinding cooling dev\n",
+			"[%s ts %d] error unbinding cooling dev\n", __func__,
 									index);
 		return -EINVAL;
 	}
 
-	mtk_imgs_dprintk("[mtk_imgs_unbind ts %d] unbinding OK\n", index);
+	mtk_imgs_dprintk("[%s ts %d] unbinding OK\n", __func__, index);
 	return 0;
 }
 

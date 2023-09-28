@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "Barometer " fmt
@@ -37,27 +29,28 @@ static void startTimer(struct hrtimer *timer, int delay_ms, bool first)
 	if (first) {
 		obj->target_ktime =
 			ktime_add_ns(ktime_get(), (int64_t)delay_ms * 1000000);
-#if 0
-		pr_debug("cur_ns = %lld, first_target_ns = %lld\n",
-			ktime_to_ns(ktime_get()),
-			ktime_to_ns(obj->target_ktime));
-#endif
+
+		/* pr_debug("cur_ns = %lld, first_target_ns = %lld\n",
+		 *	ktime_to_ns(ktime_get()),
+		 * ktime_to_ns(obj->target_ktime));
+		 */
 	} else {
 		do {
 			obj->target_ktime = ktime_add_ns(
 				obj->target_ktime, (int64_t)delay_ms * 1000000);
 		} while (ktime_to_ns(obj->target_ktime) <
 			 ktime_to_ns(ktime_get()));
-#if 0
-		pr_debug("cur_ns = %lld, target_ns = %lld\n",
-		ktime_to_ns(ktime_get()), ktime_to_ns(obj->target_ktime));
-#endif
+
+		/* pr_debug("cur_ns = %lld, target_ns = %lld\n",
+		 *	ktime_to_ns(ktime_get()),
+		 *	ktime_to_ns(obj->target_ktime));
+		 */
 	}
 
 	hrtimer_start(timer, obj->target_ktime, HRTIMER_MODE_ABS);
 }
 
-#if !defined(CONFIG_NANOHUB)
+#if !defined(CONFIG_NANOHUB) || !defined(CONFIG_MTK_BAROHUB)
 static void stopTimer(struct hrtimer *timer)
 {
 	hrtimer_cancel(timer);
@@ -177,7 +170,7 @@ static struct baro_context *baro_context_alloc_object(void)
 	pr_debug("%s end\n", __func__);
 	return obj;
 }
-#if !defined(CONFIG_NANOHUB)
+#if !defined(CONFIG_NANOHUB) || !defined(CONFIG_MTK_BAROHUB)
 static int baro_enable_and_batch(void)
 {
 	struct baro_context *cxt = baro_context_obj;
@@ -258,7 +251,7 @@ static int baro_enable_and_batch(void)
 	return 0;
 }
 #endif
-static ssize_t baro_store_active(struct device *dev,
+static ssize_t baroactive_store(struct device *dev,
 				 struct device_attribute *attr, const char *buf,
 				 size_t count)
 {
@@ -276,7 +269,7 @@ static ssize_t baro_store_active(struct device *dev,
 		err = -1;
 		goto err_out;
 	}
-#if defined(CONFIG_NANOHUB)
+#if defined(CONFIG_NANOHUB) && defined(CONFIG_MTK_BAROHUB)
 	err = cxt->baro_ctl.enable_nodata(cxt->enable);
 	if (err) {
 		pr_err("baro turn on power err = %d\n", err);
@@ -295,7 +288,7 @@ err_out:
 }
 
 /*----------------------------------------------------------------------------*/
-static ssize_t baro_show_active(struct device *dev,
+static ssize_t baroactive_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	struct baro_context *cxt = NULL;
@@ -308,7 +301,7 @@ static ssize_t baro_show_active(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%d\n", div);
 }
 
-static ssize_t baro_store_batch(struct device *dev,
+static ssize_t barobatch_store(struct device *dev,
 				struct device_attribute *attr, const char *buf,
 				size_t count)
 {
@@ -323,7 +316,7 @@ static ssize_t baro_store_batch(struct device *dev,
 	}
 
 	mutex_lock(&baro_context_obj->baro_op_mutex);
-#if defined(CONFIG_NANOHUB)
+#if defined(CONFIG_NANOHUB) && defined(CONFIG_MTK_BAROHUB)
 	if (cxt->baro_ctl.is_support_batch)
 		err = cxt->baro_ctl.batch(0, cxt->delay_ns, cxt->latency_ns);
 	else
@@ -341,13 +334,13 @@ static ssize_t baro_store_batch(struct device *dev,
 		return count;
 }
 
-static ssize_t baro_show_batch(struct device *dev,
+static ssize_t barobatch_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t baro_store_flush(struct device *dev,
+static ssize_t baroflush_store(struct device *dev,
 				struct device_attribute *attr, const char *buf,
 				size_t count)
 {
@@ -376,13 +369,13 @@ static ssize_t baro_store_flush(struct device *dev,
 		return count;
 }
 
-static ssize_t baro_show_flush(struct device *dev,
+static ssize_t baroflush_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t baro_show_devnum(struct device *dev,
+static ssize_t barodevnum_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
@@ -481,6 +474,7 @@ int baro_driver_add(struct baro_init_info *obj)
 	return err;
 }
 EXPORT_SYMBOL_GPL(baro_driver_add);
+
 static int pressure_open(struct inode *inode, struct file *file)
 {
 	nonseekable_open(inode, file);
@@ -525,10 +519,10 @@ static int baro_misc_init(struct baro_context *cxt)
 	return err;
 }
 
-DEVICE_ATTR(baroactive, 0644, baro_show_active, baro_store_active);
-DEVICE_ATTR(barobatch, 0644, baro_show_batch, baro_store_batch);
-DEVICE_ATTR(baroflush, 0644, baro_show_flush, baro_store_flush);
-DEVICE_ATTR(barodevnum, 0644, baro_show_devnum, NULL);
+DEVICE_ATTR_RW(baroactive);
+DEVICE_ATTR_RW(barobatch);
+DEVICE_ATTR_RW(baroflush);
+DEVICE_ATTR_RO(barodevnum);
 
 static struct attribute *baro_attributes[] = {
 	&dev_attr_baroactive.attr,
@@ -674,6 +668,8 @@ static int baro_remove(void)
 	if (err)
 		pr_err("misc_deregister fail: %d\n", err);
 	kfree(baro_context_obj);
+
+	platform_driver_unregister(&barometer_driver);
 
 	return 0;
 }

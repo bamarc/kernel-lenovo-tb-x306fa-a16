@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/spinlock.h>
@@ -47,7 +39,7 @@
 #define GET_END_INDEX(start, nr) (start + nr - 1)
 #define GET_RANGE_SIZE(start, end) (end - start + 1)
 
-/*caculate requeired block number with input mva*/
+/*calculate requeired block number with input mva*/
 #define START_ALIGNED(mva) (mva & (~MVA_BLOCK_ALIGN_MASK))
 #define END_ALIGNED(mva, nr) (GET_END_INDEX(mva, nr) | MVA_BLOCK_ALIGN_MASK)
 #define MVA_GRAPH_BLOCK_NR_ALIGNED(size) \
@@ -134,8 +126,9 @@ void m4u_mvaGraph_init(void *priv_reserve, int domain_idx)
 	spinlock_t *mva_graph_lock;
 
 	int i;
-	unsigned int ccu_fix_block_start = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
-	unsigned int ccu_fix_block_end = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
+	//ccu_fix_blk_s: ccu_fix_block_start
+	unsigned int ccu_fix_blk_s = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
+	unsigned int ccu_fix_blk_e = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
 	unsigned int ccu_nr;
 
 	if (domain_idx == 0)
@@ -160,49 +153,48 @@ void m4u_mvaGraph_init(void *priv_reserve, int domain_idx)
 	mvaInfoGraph[domain_idx][1] = priv_reserve;
 
 	if (domain_idx == 0) {
-	/* free:[1,1023] */
-	mvaGraph[domain_idx][1] = (short)(GET_RANGE_SIZE(1,
-		(ccu_fix_block_start - 1)));
-	mvaGraph[domain_idx][ccu_fix_block_start - 1] =
-		 (short)(GET_RANGE_SIZE(1, (ccu_fix_block_start - 1)));
-	mvaInfoGraph[domain_idx][1] = priv_reserve;
-	mvaInfoGraph[domain_idx][ccu_fix_block_start - 1] = priv_reserve;
-	M4UINFO("hc6 1 domian:%d, mvaGraph[1]: 0x%x, mvaGraph[%u]: 0x%x\n",
-		domain_idx,
-		 mvaGraph[domain_idx][1], (ccu_fix_block_start - 1),
-		 mvaGraph[domain_idx][ccu_fix_block_start - 1]);
+		/* free:[1,1023] */
+		mvaGraph[domain_idx][1] = (short)(GET_RANGE_SIZE(1,
+			(ccu_fix_blk_s - 1)));
+		mvaGraph[domain_idx][ccu_fix_blk_s - 1] =
+			 (short)(GET_RANGE_SIZE(1, (ccu_fix_blk_s - 1)));
+		mvaInfoGraph[domain_idx][1] = priv_reserve;
+		mvaInfoGraph[domain_idx][ccu_fix_blk_s - 1] = priv_reserve;
+		M4UINFO("%d domian:%d, mvaGraph[1]:0x%x,mvaGraph[%u]:0x%x\n",
+			__LINE__, domain_idx,
+			mvaGraph[domain_idx][1], (ccu_fix_blk_s - 1),
+			mvaGraph[domain_idx][ccu_fix_blk_s - 1]);
 
-	/*ccu:[1024,1152] reserved */
-	ccu_nr = MVA_GRAPH_BLOCK_NR_ALIGNED(
-		CCU_FIX_MVA_END - CCU_FIX_MVA_START + 1);
-	for (i = 0; i < ccu_nr; i++)
-		MVA_SET_RESERVED(domain_idx, ccu_fix_block_start + i);
-	mvaGraph[domain_idx][ccu_fix_block_start] =
-		MVA_RESERVED_MASK | ccu_nr;
-	mvaGraph[domain_idx][ccu_fix_block_end] =
-		MVA_RESERVED_MASK | ccu_nr;
-	mvaInfoGraph[domain_idx][ccu_fix_block_start] = priv_reserve;
-	mvaInfoGraph[domain_idx][ccu_fix_block_end] = priv_reserve;
-	M4UINFO("hc6 2 domian:%d, mvaGraph[%u]: 0x%x, mvaGraph[%u]: 0x%x\n",
-		domain_idx,
-			ccu_fix_block_start,
-			mvaGraph[domain_idx][ccu_fix_block_start],
-			ccu_fix_block_end,
-			mvaGraph[domain_idx][ccu_fix_block_end]);
+		/*ccu:[1024,1152] reserved */
+		ccu_nr = MVA_GRAPH_BLOCK_NR_ALIGNED(
+			CCU_FIX_MVA_END - CCU_FIX_MVA_START + 1);
+		for (i = 0; i < ccu_nr; i++)
+			MVA_SET_RESERVED(domain_idx, ccu_fix_blk_s + i);
+		mvaGraph[domain_idx][ccu_fix_blk_s] =
+			MVA_RESERVED_MASK | ccu_nr;
+		mvaGraph[domain_idx][ccu_fix_blk_e] =
+			MVA_RESERVED_MASK | ccu_nr;
+		mvaInfoGraph[domain_idx][ccu_fix_blk_s] = priv_reserve;
+		mvaInfoGraph[domain_idx][ccu_fix_blk_e] = priv_reserve;
+		M4UINFO("%d domian:%d, mvaGraph[%u]:0x%x,mvaGraph[%u]:0x%x\n",
+			__LINE__, domain_idx,
+			ccu_fix_blk_s,
+			mvaGraph[domain_idx][ccu_fix_blk_s],
+			ccu_fix_blk_e,
+			mvaGraph[domain_idx][ccu_fix_blk_e]);
 
-	/*free:[1153,4095]*/
-	mvaGraph[domain_idx][ccu_fix_block_end + 1] =
-		GET_RANGE_SIZE((ccu_fix_block_end + 1), MVA_MAX_BLOCK_NR);
-	mvaGraph[domain_idx][MVA_MAX_BLOCK_NR] =
-		GET_RANGE_SIZE((ccu_fix_block_end + 1), MVA_MAX_BLOCK_NR);
-	mvaInfoGraph[domain_idx][ccu_fix_block_end + 1] = priv_reserve;
-	mvaInfoGraph[domain_idx][MVA_MAX_BLOCK_NR] = priv_reserve;
-	M4UINFO("hc6 3 domian:%d, mvaGraph[%u]: 0x%x, mvaGraph[%u]: 0x%x\n",
-		domain_idx,
-		(ccu_fix_block_end + 1),
-		mvaGraph[domain_idx][ccu_fix_block_end + 1],
-		MVA_MAX_BLOCK_NR,
-		mvaGraph[domain_idx][MVA_MAX_BLOCK_NR]);
+		/*free:[1153,4095]*/
+		mvaGraph[domain_idx][ccu_fix_blk_e + 1] =
+			GET_RANGE_SIZE((ccu_fix_blk_e + 1), MVA_MAX_BLOCK_NR);
+		mvaGraph[domain_idx][MVA_MAX_BLOCK_NR] =
+			GET_RANGE_SIZE((ccu_fix_blk_e + 1), MVA_MAX_BLOCK_NR);
+		mvaInfoGraph[domain_idx][ccu_fix_blk_e + 1] = priv_reserve;
+		mvaInfoGraph[domain_idx][MVA_MAX_BLOCK_NR] = priv_reserve;
+		M4UINFO("domian:%d, mvaGraph[%u]: 0x%x, mvaGraph[%u]: 0x%x\n",
+			domain_idx, (ccu_fix_blk_e + 1),
+			mvaGraph[domain_idx][ccu_fix_blk_e + 1],
+			MVA_MAX_BLOCK_NR,
+			mvaGraph[domain_idx][MVA_MAX_BLOCK_NR]);
 
 	}
 
@@ -211,11 +203,11 @@ void m4u_mvaGraph_init(void *priv_reserve, int domain_idx)
 
 int is_in_ccu_region(unsigned int index, unsigned int nr)
 {
-	unsigned int ccu_fix_block_start = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
-	unsigned int ccu_fix_block_end = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
+	unsigned int ccu_fix_blk_s = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
+	unsigned int ccu_fix_blk_e = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
 
-	if (index >= ccu_fix_block_start &&
-		GET_END_INDEX(index, nr) <= ccu_fix_block_end)
+	if (index >= ccu_fix_blk_s &&
+		GET_END_INDEX(index, nr) <= ccu_fix_blk_e)
 		return 1;
 
 	return 0;
@@ -223,21 +215,21 @@ int is_in_ccu_region(unsigned int index, unsigned int nr)
 
 int is_intersected_with_ccu_region(unsigned int start, unsigned int nr)
 {
-	unsigned int ccu_fix_block_start = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
-	unsigned int ccu_fix_block_end = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
+	unsigned int ccu_fix_blk_s = MVAGRAPH_INDEX(CCU_FIX_MVA_START);
+	unsigned int ccu_fix_blk_e = MVAGRAPH_INDEX(CCU_FIX_MVA_END);
 	int ret = 0;
 
 	M4ULOG_LOW("%s:start = 0x%x, end = 0x%x nr = %x.\n",
 		__func__, start, GET_END_INDEX(start, nr), nr);
 
 	/*case 1: 1 <= start < 0x200 && 0x300<=end<=0xFFF*/
-	if ((start >= 1 && start < ccu_fix_block_start)
-	    && (GET_END_INDEX(start, nr) >= ccu_fix_block_start &&
+	if ((start >= 1 && start < ccu_fix_blk_s)
+	    && (GET_END_INDEX(start, nr) >= ccu_fix_blk_s &&
 	    GET_END_INDEX(start, nr) <= MVA_MAX_BLOCK_NR))
 		ret = 1;
 	/*case 2: 1 <=start < 0x800 && 0x800<=end<=0xFFF*/
-	if ((start >= 1 && start < (ccu_fix_block_end + 1))
-		&& (GET_END_INDEX(start, nr) >= (ccu_fix_block_end + 1)
+	if ((start >= 1 && start < (ccu_fix_blk_e + 1))
+		&& (GET_END_INDEX(start, nr) >= (ccu_fix_blk_e + 1)
 			&& GET_END_INDEX(start, nr) <= MVA_MAX_BLOCK_NR))
 		ret = 1;
 
@@ -496,10 +488,6 @@ static int __check_ccu_mva_region(
 	/*check if input mva region is in ccu region.
 	 *if it's in ccu region, we will check if it's non-ccu port
 	 */
-#if 0
-	M4UINFO("%s: [0x%x - 0x%x]\n",
-		__func__, startIdx, GET_END_INDEX(startIdx, nr));
-#endif
 	is_in = is_in_ccu_region(startIdx, nr);
 	if (is_in && is_ccu_port)
 		return 1;

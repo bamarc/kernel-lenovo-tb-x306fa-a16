@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 /*****************************************************************************
@@ -48,16 +40,17 @@
 #include <linux/stacktrace.h>
 #include "ccmni.h"
 #include "ccci_debug.h"
+#if defined(CCMNI_MET_DEBUG)
 #include <mt-plat/met_drv.h>
-
+#endif
 
 struct ccmni_ctl_block *ccmni_ctl_blk[MAX_MD_NUM];
 
 /* Time in nano seconds. This number must be less than a second. */
 #ifdef ENABLE_WQ_GRO
-long int gro_flush_timer __read_mostly = 1000000L;
+long gro_flush_timer __read_mostly = 1000000L;
 #else
-long int gro_flush_timer;
+long gro_flush_timer;
 #endif
 
 #define APP_VIP_MARK		0x80000000
@@ -370,12 +363,21 @@ static inline int ccmni_forward_rx(struct ccmni_instance *ccmni,
 
 /********************netdev register function********************/
 static u16 ccmni_select_queue(struct net_device *dev, struct sk_buff *skb,
-	void *accel_priv, select_queue_fallback_t fallback)
+		struct net_device *sb_dev, select_queue_fallback_t fallback)
 {
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[ccmni->md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 
+	if (ccmni->md_id < 0 || ccmni->md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", ccmni->md_id);
+		return CCMNI_TXQ_NORMAL;
+	}
+	ctlb = ccmni_ctl_blk[ccmni->md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(ccmni->md_id, "invalid ctlb\n");
+		return CCMNI_TXQ_NORMAL;
+	}
 	if (ctlb->ccci_ops->md_ability & MODEM_CAP_DATA_ACK_DVD) {
 		if (skb->mark == APP_VIP_MARK)
 			return CCMNI_TXQ_FAST;
@@ -392,10 +394,16 @@ static int ccmni_open(struct net_device *dev)
 {
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
-	struct ccmni_ctl_block *ccmni_ctl = ccmni_ctl_blk[ccmni->md_id];
+	struct ccmni_ctl_block *ccmni_ctl = NULL;
 	struct ccmni_instance *ccmni_tmp = NULL;
 	int usage_cnt = 0;
 
+	if (ccmni->md_id < 0 || ccmni->md_id >= MAX_MD_NUM || ccmni->index < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			ccmni->md_id, ccmni->index);
+		return -1;
+	}
+	ccmni_ctl = ccmni_ctl_blk[ccmni->md_id];
 	if (unlikely(ccmni_ctl == NULL)) {
 		CCMNI_PR_DBG(ccmni->md_id,
 			"%s_Open: MD%d ctlb is NULL\n",
@@ -432,10 +440,16 @@ static int ccmni_close(struct net_device *dev)
 {
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
-	struct ccmni_ctl_block *ccmni_ctl = ccmni_ctl_blk[ccmni->md_id];
+	struct ccmni_ctl_block *ccmni_ctl = NULL;
 	struct ccmni_instance *ccmni_tmp = NULL;
 	int usage_cnt = 0;
 
+	if (ccmni->md_id < 0 || ccmni->md_id >= MAX_MD_NUM || ccmni->index < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			ccmni->md_id, ccmni->index);
+		return -1;
+	}
+	ccmni_ctl = ccmni_ctl_blk[ccmni->md_id];
 	if (unlikely(ccmni_ctl == NULL)) {
 		CCMNI_PR_DBG(ccmni->md_id, "%s_Close: MD%d ctlb is NULL\n",
 			dev->name, ccmni->md_id);
@@ -467,7 +481,7 @@ static int ccmni_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	int skb_len = skb->len;
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[ccmni->md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	unsigned int is_ack = 0;
 	int mac_len = 0;
 	struct md_tag_packet *tag = NULL;
@@ -481,6 +495,15 @@ static int ccmni_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	unsigned int tag_id = 0;
 #endif
 
+	if (ccmni->md_id < 0 || ccmni->md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", ccmni->md_id);
+		return NETDEV_TX_BUSY;
+	}
+	ctlb = ccmni_ctl_blk[ccmni->md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(ccmni->md_id, "invalid ctlb\n");
+		return NETDEV_TX_BUSY;
+	}
 	if (ccmni_forward_rx(ccmni, skb) == NETDEV_TX_OK)
 		return NETDEV_TX_OK;
 
@@ -657,6 +680,11 @@ static int ccmni_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	unsigned int i;
 	unsigned int cmp_len;
 
+	if (ccmni->md_id < 0 || ccmni->md_id >= MAX_MD_NUM || ccmni->index < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			ccmni->md_id, ccmni->index);
+		return -EINVAL;
+	}
 	switch (cmd) {
 	case SIOCSTXQSTATE:
 		/* ifru_ivalue[3~0]:start/stop; ifru_ivalue[7~4]:reserve; */
@@ -932,8 +960,13 @@ static int ccmni_napi_poll(struct napi_struct *napi, int budget)
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(napi->dev);
 	int md_id = ccmni->md_id;
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM)
+		return -EINVAL;
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL)
+		return -EINVAL;
 	del_timer(ccmni->timer);
 
 	if (ctlb->ccci_ops->napi_poll)
@@ -944,12 +977,14 @@ static int ccmni_napi_poll(struct napi_struct *napi, int budget)
 #endif
 }
 
-static void ccmni_napi_poll_timeout(unsigned long data)
+//static void ccmni_napi_poll_timeout(unsigned long data)
+static void ccmni_napi_poll_timeout(struct timer_list *t)
 {
-	struct ccmni_instance *ccmni = (struct ccmni_instance *)data;
+	//struct ccmni_instance *ccmni = (struct ccmni_instance *)data;
+	//struct ccmni_instance *ccmni = from_timer(ccmni, t, timer);
 
-	CCMNI_DBG_MSG(ccmni->md_id,
-		"CCMNI%d lost NAPI polling\n", ccmni->index);
+	//CCMNI_DBG_MSG(ccmni->md_id,
+	//	"CCMNI%d lost NAPI polling\n", ccmni->index);
 }
 
 
@@ -957,9 +992,18 @@ static void ccmni_napi_poll_timeout(unsigned long data)
 static inline int ccmni_inst_init(int md_id, struct ccmni_instance *ccmni,
 	struct net_device *dev)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	int ret = 0;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", md_id);
+		return -EINVAL;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(md_id, "invalid ctlb\n");
+		return -EINVAL;
+	}
 	ret = ctlb->ccci_ops->get_ccmni_ch(md_id, ccmni->index, &ccmni->ch);
 	if (ret) {
 		CCMNI_PR_DBG(md_id,
@@ -978,9 +1022,10 @@ static inline int ccmni_inst_init(int md_id, struct ccmni_instance *ccmni,
 
 	/* register napi device */
 	if (dev && (ctlb->ccci_ops->md_ability & MODEM_CAP_NAPI)) {
-		init_timer(ccmni->timer);
-		ccmni->timer->function = ccmni_napi_poll_timeout;
-		ccmni->timer->data = (unsigned long)ccmni;
+		//init_timer(ccmni->timer);
+		//ccmni->timer->function = ccmni_napi_poll_timeout;
+		//ccmni->timer->data = (unsigned long)ccmni;
+		timer_setup(ccmni->timer, ccmni_napi_poll_timeout, 0);
 		netif_napi_add(dev, ccmni->napi, ccmni_napi_poll,
 			ctlb->ccci_ops->napi_poll_weigh);
 	}
@@ -998,8 +1043,13 @@ static inline int ccmni_inst_init(int md_id, struct ccmni_instance *ccmni,
 
 static inline void ccmni_dev_init(int md_id, struct net_device *dev)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM)
+		return;
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL)
+		return;
 	dev->header_ops = NULL;
 	dev->mtu = CCMNI_MTU;
 	dev->tx_queue_len = CCMNI_TX_QUEUE;
@@ -1035,7 +1085,7 @@ static inline void ccmni_dev_init(int md_id, struct net_device *dev)
 #endif
 	}
 	dev->addr_len = ETH_ALEN; /* ethernet header size */
-	dev->destructor = free_netdev;
+	dev->priv_destructor = free_netdev;
 	dev->netdev_ops = &ccmni_netdev_ops;
 	random_ether_addr((u8 *) dev->dev_addr);
 }
@@ -1049,6 +1099,10 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 	struct ccmni_instance *ccmni_irat_src = NULL;
 	struct net_device *dev = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", md_id);
+		return -EINVAL;
+	}
 	if (unlikely(ccci_info->md_ability & MODEM_CAP_CCMNI_DISABLE)) {
 		CCMNI_PR_DBG(md_id, "no need init ccmni: md_ability=0x%08X\n",
 			ccci_info->md_ability);
@@ -1070,55 +1124,61 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 
 #if defined(CCMNI_MET_DEBUG)
 	if (met_tag_init() != 0)
-		CCMNI_INF_MSG(md_id, "ccmni_init:met tag init fail\n");
+		CCMNI_INF_MSG(md_id, "%s:met tag init fail\n", __func__);
 #endif
 
 	ccmni_ctl_blk[md_id] = ctlb;
 
 	memcpy(ctlb->ccci_ops, ccci_info, sizeof(struct ccmni_ccci_ops));
+	ctlb->ccci_ops->name[15] = '\0';
 
-		for (i = 0; i < ctlb->ccci_ops->ccmni_num; i++) {
-			/* allocate netdev */
-			if (ctlb->ccci_ops->md_ability & MODEM_CAP_CCMNI_MQ)
-				/* alloc multiple tx queue, 2 txq and 1 rxq */
-				dev =
-				alloc_etherdev_mqs(
-						sizeof(struct ccmni_instance),
-						2,
-						1);
-			else
-				dev =
-				alloc_etherdev(sizeof(struct ccmni_instance));
-			if (unlikely(dev == NULL)) {
+	for (i = 0; i < ctlb->ccci_ops->ccmni_num; i++) {
+		/* allocate netdev */
+		if (ctlb->ccci_ops->md_ability & MODEM_CAP_CCMNI_MQ)
+			/* alloc multiple tx queue, 2 txq and 1 rxq */
+			dev =
+			alloc_etherdev_mqs(
+					sizeof(struct ccmni_instance),
+					2,
+					1);
+		else
+			dev =
+			alloc_etherdev(sizeof(struct ccmni_instance));
+		if (unlikely(dev == NULL)) {
 			CCMNI_PR_DBG(md_id, "alloc netdev fail\n");
-				ret = -ENOMEM;
+			ret = -ENOMEM;
+			goto alloc_netdev_fail;
+		}
+
+		/* init net device */
+		ccmni_dev_init(md_id, dev);
+		/* used to support auto add ipv6 mroute */
+		dev->type = ARPHRD_PUREIP;
+
+		ret = scnprintf(dev->name, sizeof(dev->name),
+			"%s%d", ctlb->ccci_ops->name, i);
+		if (ret < 0) {
+			CCMNI_INF_MSG(md_id, "%s-%d:scnprintf fail\n",
+				__func__, __LINE__);
 				goto alloc_netdev_fail;
-			}
+		}
 
-			/* init net device */
-			ccmni_dev_init(md_id, dev);
+		/* init private structure of netdev */
+		ccmni = netdev_priv(dev);
+		ccmni->index = i;
+		ret = ccmni_inst_init(md_id, ccmni, dev);
+		if (ret) {
+			CCMNI_PR_DBG(md_id,
+				"initial ccmni instance fail\n");
+			goto alloc_netdev_fail;
+		}
+		ctlb->ccmni_inst[i] = ccmni;
 
-			/* used to support auto add ipv6 mroute */
-			dev->type = ARPHRD_PUREIP;
-
-			sprintf(dev->name, "%s%d", ctlb->ccci_ops->name, i);
-
-			/* init private structure of netdev */
-			ccmni = netdev_priv(dev);
-			ccmni->index = i;
-			ret = ccmni_inst_init(md_id, ccmni, dev);
-			if (ret) {
-				CCMNI_PR_DBG(md_id,
-					"initial ccmni instance fail\n");
-				goto alloc_netdev_fail;
-			}
-			ctlb->ccmni_inst[i] = ccmni;
-
-			/* register net device */
-			ret = register_netdev(dev);
-			if (ret)
-				goto alloc_netdev_fail;
-			}
+		/* register net device */
+		ret = register_netdev(dev);
+		if (ret)
+			goto alloc_netdev_fail;
+	}
 
 
 	if ((ctlb->ccci_ops->md_ability & MODEM_CAP_CCMNI_IRAT) != 0) {
@@ -1188,10 +1248,18 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 		/*init net device */
 		ccmni_dev_init(md_id, dev);
 		/*ccmni-lan packet displays correct in netlog */
+#ifndef CCCI_CCMNI_MODULE
+		/* just for KO: build pass; ccmni-lan closed in ccci. */
 		dev->header_ops = &eth_header_ops;
+#endif
 		/*ccmni-lan need handle ARP packet */
 		dev->flags = IFF_BROADCAST | IFF_MULTICAST;
-		sprintf(dev->name, "ccmni-lan");
+		ret = scnprintf(dev->name, sizeof(dev->name), "ccmni-lan");
+		if (ret < 0) {
+			CCMNI_INF_MSG(md_id, "%s-%d:scnprintf fail\n",
+				__func__, __LINE__);
+				goto alloc_netdev_fail;
+		}
 
 		/*init private structure of netdev */
 		ccmni = netdev_priv(dev);
@@ -1212,9 +1280,19 @@ static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
 			goto alloc_netdev_fail;
 		}
 	}
-	snprintf(ctlb->wakelock_name, sizeof(ctlb->wakelock_name),
+	ret = snprintf(ctlb->wakelock_name, sizeof(ctlb->wakelock_name),
 			"ccmni_md%d", (md_id + 1));
-	wakeup_source_init(&ctlb->ccmni_wakelock, ctlb->wakelock_name);
+	if (ret < 0 || ret >= sizeof(ctlb->wakelock_name)) {
+		CCMNI_INF_MSG(md_id, "%s-%d:snprintf fail,ret=%d\n",
+			__func__, __LINE__, ret);
+		goto alloc_netdev_fail;
+	}
+	ctlb->ccmni_wakelock = wakeup_source_register(NULL, ctlb->wakelock_name);
+	if (!ctlb->ccmni_wakelock) {
+		CCMNI_PR_DBG(md_id, "%s %d: init wakeup source fail!",
+			__func__, __LINE__);
+		return -1;
+	}
 
 	return 0;
 
@@ -1245,7 +1323,11 @@ static void ccmni_exit(int md_id)
 	struct ccmni_ctl_block *ctlb = NULL;
 	struct ccmni_instance *ccmni = NULL;
 
-	CCMNI_DBG_MSG(md_id, "ccmni_exit\n");
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", md_id);
+		return;
+	}
+	CCMNI_DBG_MSG(md_id, "%s\n", __func__);
 
 	ctlb = ccmni_ctl_blk[md_id];
 	if (ctlb) {
@@ -1256,8 +1338,8 @@ static void ccmni_exit(int md_id)
 			ccmni = ctlb->ccmni_inst[i];
 			if (ccmni) {
 				CCMNI_DBG_MSG(md_id,
-					"ccmni_exit: unregister ccmni%d dev\n",
-					i);
+					"%s: unregister ccmni%d dev\n",
+					__func__, i);
 				unregister_netdev(ccmni->dev);
 				/* free_netdev(ccmni->dev); */
 				ctlb->ccmni_inst[i] = NULL;
@@ -1275,7 +1357,7 @@ ccmni_exit_ret:
 static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 		void *priv_data)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	/* struct ccci_header *ccci_h = (struct ccci_header*)skb->data; */
 	struct ccmni_instance *ccmni = NULL;
 	struct net_device *dev = NULL;
@@ -1288,6 +1370,13 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 	unsigned int tag_id = 0;
 #endif
 
+
+	if (md_id < 0 || md_id >= MAX_MD_NUM || ccmni_idx < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			md_id, ccmni_idx);
+		return -1;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
 	if (unlikely(ctlb == NULL || ctlb->ccci_ops == NULL)) {
 		CCMNI_PR_DBG(md_id,
 			"invalid CCMNI%d ctrl/ops struct\n",
@@ -1367,7 +1456,7 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 	}
 #endif
 
-	__pm_wakeup_event(&ctlb->ccmni_wakelock, jiffies_to_msecs(HZ));
+	__pm_wakeup_event(ctlb->ccmni_wakelock, jiffies_to_msecs(HZ));
 
 	return 0;
 }
@@ -1375,12 +1464,18 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 static void ccmni_queue_state_callback(int md_id, int ccmni_idx,
 	enum HIF_STATE state, int is_ack)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	struct ccmni_instance *ccmni = NULL;
 	struct ccmni_instance *ccmni_tmp = NULL;
 	struct net_device *dev = NULL;
 	struct netdev_queue *net_queue = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM || ccmni_idx < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			md_id, ccmni_idx);
+		return;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
 	if (unlikely(ctlb == NULL)) {
 		CCMNI_DBG_MSG(md_id,
 			"invalid ccmni ctrl when ccmni%d_hif_sta=%d\n",
@@ -1406,7 +1501,7 @@ static void ccmni_queue_state_callback(int md_id, int ccmni_idx,
 	case RX_IRQ:
 		mod_timer(ccmni->timer, jiffies + HZ);
 		napi_schedule(ccmni->napi);
-		__pm_wakeup_event(&ctlb->ccmni_wakelock, jiffies_to_msecs(HZ));
+		__pm_wakeup_event(ctlb->ccmni_wakelock, jiffies_to_msecs(HZ));
 		break;
 #endif
 
@@ -1487,28 +1582,31 @@ static void ccmni_queue_state_callback(int md_id, int ccmni_idx,
 static void ccmni_md_state_callback(int md_id, int ccmni_idx,
 	enum MD_STATE state)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	struct ccmni_instance *ccmni = NULL;
 	struct ccmni_instance *ccmni_tmp = NULL;
 	struct net_device *dev = NULL;
 	int i = 0;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM || ccmni_idx < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			md_id, ccmni_idx);
+		return;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
 	if (unlikely(ctlb == NULL)) {
 		CCMNI_DBG_MSG(md_id,
 			"invalid ccmni ctrl when ccmni%d_md_sta=%d\n",
 			ccmni_idx, state);
 		return;
 	}
-
 	ccmni_tmp = ctlb->ccmni_inst[ccmni_idx];
 	dev = ccmni_tmp->dev;
 	ccmni = (struct ccmni_instance *)netdev_priv(dev);
-
 	if (atomic_read(&ccmni->usage) > 0)
 		CCMNI_DBG_MSG(md_id,
 			"md_state_cb: CCMNI%d, md_sta=%d, usage=%d\n",
 			ccmni_idx, state, atomic_read(&ccmni->usage));
-
 	switch (state) {
 	case READY:
 		/* Only do carrier on for ccmni-lan.
@@ -1545,7 +1643,7 @@ static void ccmni_md_state_callback(int md_id, int ccmni_idx,
 
 static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 	struct ccmni_instance *ccmni = NULL;
 	struct ccmni_instance *ccmni_tmp = NULL;
 	struct net_device *dev = NULL;
@@ -1554,8 +1652,16 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 	struct Qdisc *qdisc;
 	struct Qdisc *ack_qdisc;
 
-	if (ctlb == NULL)
+	if (md_id < 0 || md_id >= MAX_MD_NUM || ccmni_idx < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			md_id, ccmni_idx);
 		return;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(md_id, "invalid ctlb\n");
+		return;
+	}
 
 	ccmni_tmp = ctlb->ccmni_inst[ccmni_idx];
 	if (unlikely(ccmni_tmp == NULL))
@@ -1618,8 +1724,17 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 
 static void ccmni_dump_rx_status(int md_id, unsigned long long *status)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCMNI_INF_MSG(-1, "invalid md_id = %d\n", md_id);
+		return;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(md_id, "invalid ctlb\n");
+		return;
+	}
 	status[0] = ctlb->net_rx_delay[0];
 	status[1] = ctlb->net_rx_delay[1];
 	status[2] = ctlb->net_rx_delay[2];
@@ -1627,8 +1742,18 @@ static void ccmni_dump_rx_status(int md_id, unsigned long long *status)
 
 static struct ccmni_ch *ccmni_get_ch(int md_id, int ccmni_idx)
 {
-	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
+	struct ccmni_ctl_block *ctlb = NULL;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM || ccmni_idx < 0) {
+		CCMNI_INF_MSG(-1, "invalid md_id or index:md_id = %d,index = %d\n",
+			md_id, ccmni_idx);
+		return NULL;
+	}
+	ctlb = ccmni_ctl_blk[md_id];
+	if (ctlb == NULL) {
+		CCMNI_INF_MSG(md_id, "invalid ctlb\n");
+		return NULL;
+	}
 	return &ctlb->ccmni_inst[ccmni_idx]->ch;
 }
 
@@ -1644,3 +1769,8 @@ struct ccmni_dev_ops ccmni_ops = {
 	.get_ch = ccmni_get_ch,
 	.is_ack_skb = is_ack_skb,
 };
+EXPORT_SYMBOL(ccmni_ops);
+
+MODULE_AUTHOR("MTK CCCI");
+MODULE_DESCRIPTION("CCCI ccmni driver v0.1");
+MODULE_LICENSE("GPL");

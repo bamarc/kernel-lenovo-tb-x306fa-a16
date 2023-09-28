@@ -1,16 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2019 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- *
- *
+ * Copyright (c) 2019 MediaTek Inc.
+ */
+
+/*
  *
  * Filename:
  * ---------
@@ -170,7 +163,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 	.hs_video_delay_frame = 2,            /* enter high speed video  delay frame num */
 	.slim_video_delay_frame = 2,          /* enter slim video delay frame num */
 
-	.isp_driving_current = ISP_DRIVING_6MA,                 /* mclk driving current */
+	.isp_driving_current = ISP_DRIVING_8MA,   /* mclk driving current */
 	.sensor_interface_type = SENSOR_INTERFACE_TYPE_MIPI,    /* sensor_interface_type */
 	.mipi_sensor_type = MIPI_OPHY_NCSI2,                    /* 0,MIPI_OPHY_NCSI2;  1,MIPI_OPHY_CSI2 */
 	.mipi_settle_delay_mode = MIPI_SETTLEDELAY_AUTO,
@@ -1179,10 +1172,10 @@ static void sensor_init(void)
 	write_cmos_sensor(0x90, 0x01);
 	write_cmos_sensor(0x92, GC8034_BinStartY);
 	write_cmos_sensor(0x94, GC8034_BinStartX);
-	write_cmos_sensor(0x95, 0x04);
-	write_cmos_sensor(0x96, 0xc8);
-	write_cmos_sensor(0x97, 0x06);
-	write_cmos_sensor(0x98, 0x60);
+	write_cmos_sensor(0x95, 0x09);
+	write_cmos_sensor(0x96, 0x90);
+	write_cmos_sensor(0x97, 0x0c);
+	write_cmos_sensor(0x98, 0xc0);
 
 	/* Gain */
 	write_cmos_sensor(0xb0, 0x90);
@@ -1397,7 +1390,7 @@ static void fullsize_setting(void)
 	/* MIPI */
 	write_cmos_sensor(0xfe, 0x03);
 	write_cmos_sensor(0x01, 0x07);
-	write_cmos_sensor(0x02, 0x04);
+	write_cmos_sensor(0x02, 0x07);
 	write_cmos_sensor(0x04, 0x80);
 	write_cmos_sensor(0x11, 0x2b);
 	write_cmos_sensor(0x12, 0xf0);
@@ -1458,9 +1451,11 @@ static kal_uint32 streaming_control(kal_bool enable)
 	if (enable) {
 		write_cmos_sensor(0xfe, 0x00);
 		write_cmos_sensor(0x3f, 0x91);
+		mdelay(10);
 	} else {
 		write_cmos_sensor(0xfe, 0x00);
 		write_cmos_sensor(0x3f, 0x00);
+		mdelay(30);
 	}
 	return ERROR_NONE;
 }
@@ -1958,7 +1953,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 					 imgsensor.dummy_line;
 		imgsensor.min_frame_length = imgsensor.frame_length;
 		spin_unlock(&imgsensor_drv_lock);
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		break;
 	case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
 		if (framerate == 0)
@@ -1974,7 +1970,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 					 + imgsensor.dummy_line;
 		imgsensor.min_frame_length = imgsensor.frame_length;
 		spin_unlock(&imgsensor_drv_lock);
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		break;
 	case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 		if (imgsensor.current_fps == imgsensor_info.cap1.max_framerate) {
@@ -2003,7 +2000,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 			imgsensor.min_frame_length = imgsensor.frame_length;
 			spin_unlock(&imgsensor_drv_lock);
 		}
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		break;
 	case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
 		frame_length = imgsensor_info.hs_video.pclk / framerate * 10 /
@@ -2016,7 +2014,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 					 imgsensor.dummy_line;
 		imgsensor.min_frame_length = imgsensor.frame_length;
 		spin_unlock(&imgsensor_drv_lock);
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		break;
 	case MSDK_SCENARIO_ID_SLIM_VIDEO:
 		frame_length = imgsensor_info.slim_video.pclk / framerate * 10 /
@@ -2029,7 +2028,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 					 imgsensor.dummy_line;
 		imgsensor.min_frame_length = imgsensor.frame_length;
 		spin_unlock(&imgsensor_drv_lock);
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		break;
 	default:  /* coding with  preview scenario by default */
 		frame_length = imgsensor_info.pre.pclk / framerate * 10 /
@@ -2042,7 +2042,8 @@ static kal_uint32 set_max_framerate_by_scenario(
 					 imgsensor.dummy_line;
 		imgsensor.min_frame_length = imgsensor.frame_length;
 		spin_unlock(&imgsensor_drv_lock);
-		set_dummy();
+		if (imgsensor.frame_length > imgsensor.shutter)
+			set_dummy();
 		LOG_INF("error scenario_id = %d, we use preview scenario\n",
 			scenario_id);
 		break;

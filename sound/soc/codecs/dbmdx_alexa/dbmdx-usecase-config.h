@@ -56,6 +56,7 @@ static struct usecase_config *usecases_map[] = {
 	&config_uc_mango_nr_hw_rev_03,
 	&config_uc_mango_barge_in_48k_16b_32b_hw_rev_03,
 	&config_uc_mango_vc_48k_16b_32b_hw_rev_03,
+	&config_uc_mango_production,
 #endif
 #ifdef DBMDX_MANGO_NOVT_AUDIOSTREAM_USECASES_SUPPORTED
 			&config_uc_mango_barge_in_48k_16b_32b_novt_audiostream,
@@ -87,10 +88,7 @@ static struct usecase_config *usecases_map[] = {
 	&config_uc_melon_barge_in_2mic,
 	&config_uc_melon_vc,
 	&config_uc_melon_production,
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	&config_uc_melon_aec_i2s_streaming_1mic,
 	&config_uc_melon_ga_2mic_aec,
-#endif
 #endif
 
 };

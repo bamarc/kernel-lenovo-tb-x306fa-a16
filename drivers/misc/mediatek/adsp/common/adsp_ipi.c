@@ -1,18 +1,8 @@
-/*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the GNU General Public License version 2 as published by the
- * Free Software Foundation.
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY;
- * without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE.
- * See the GNU General Public License for more details.
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// adsp_ipi.h --  Mediatek ADSP IPI interface
+//
+// Copyright (c) 2018 MediaTek Inc.
 
 #include <linux/mutex.h>
 #include <mt-plat/sync_write.h>
@@ -27,11 +17,8 @@
 #include "adsp_helper.h"
 #include "adsp_excep.h"
 
-
 #include <adsp_ipi_queue.h>
 #include <audio_messenger_ipi.h>
-
-
 
 /*
  * =============================================================================
@@ -43,8 +30,6 @@
 #undef pr_fmt
 #endif
 #define pr_fmt(fmt) "[IPI][IPC] %s(), " fmt "\n", __func__
-
-
 
 #define PRINT_THRESHOLD 10000
 enum adsp_ipi_id adsp_ipi_mutex_owner[ADSP_CORE_TOTAL];
@@ -73,7 +58,7 @@ void adsp_A_ipi_handler(void)
 	ipi_id = adsp_rcv_obj[ADSP_A_ID]->id;
 	len = adsp_rcv_obj[ADSP_A_ID]->len;
 
-	if (ipi_id >= ADSP_NR_IPI)
+	if (ipi_id >= ADSP_NR_IPI || ipi_id < 0)
 		pr_debug("[ADSP] A ipi handler id abnormal, id=%d", ipi_id);
 	else if (adsp_ipi_desc[ipi_id].handler) {
 		memcpy_fromio(share_buf,
@@ -130,7 +115,6 @@ void adsp_A_ipi_init(void)
 	pr_debug("adsp_send_obj[ADSP_A_ID] = 0x%p", adsp_send_obj[ADSP_A_ID]);
 }
 
-
 /*
  * API let apps can register an ipi handler to receive IPI
  * @param id:      IPI ID
@@ -142,7 +126,7 @@ enum adsp_ipi_status adsp_ipi_registration(
 	void (*ipi_handler)(int id, void *data, unsigned int len),
 	const char *name)
 {
-	if (id < ADSP_NR_IPI) {
+	if (id < ADSP_NR_IPI && id >= 0) {
 		adsp_ipi_desc[id].name = name;
 
 		if (ipi_handler == NULL)
@@ -161,7 +145,7 @@ EXPORT_SYMBOL_GPL(adsp_ipi_registration);
  */
 enum adsp_ipi_status adsp_ipi_unregistration(enum adsp_ipi_id id)
 {
-	if (id < ADSP_NR_IPI) {
+	if (id < ADSP_NR_IPI && id >= 0) {
 		adsp_ipi_desc[id].name = "";
 		adsp_ipi_desc[id].handler = NULL;
 		return ADSP_IPI_DONE;
@@ -192,7 +176,6 @@ enum adsp_ipi_status adsp_ipi_send(enum adsp_ipi_id id, void *buf,
 	return (retval == 0) ? ADSP_IPI_DONE : ADSP_IPI_ERROR;
 }
 
-
 enum adsp_ipi_status adsp_ipi_send_ipc(enum adsp_ipi_id id, void *buf,
 				       unsigned int  len, unsigned int wait,
 				       enum adsp_core_id adsp_id)
@@ -205,6 +188,10 @@ enum adsp_ipi_status adsp_ipi_send_ipc(enum adsp_ipi_id id, void *buf,
 
 	if (in_interrupt() && wait) {
 		pr_info("adsp_ipi_send: cannot use in isr");
+		return ADSP_IPI_ERROR;
+	}
+	if (adsp_id >= ADSP_CORE_TOTAL || adsp_id < 0) {
+		pr_notice("adsp_ipi_send: adsp_id %d is invalid", adsp_id);
 		return ADSP_IPI_ERROR;
 	}
 	if (is_adsp_ready(adsp_id) != 1) {
@@ -276,6 +263,4 @@ enum adsp_ipi_status adsp_ipi_send_ipc(enum adsp_ipi_id id, void *buf,
 	return ADSP_IPI_DONE;
 }
 EXPORT_SYMBOL_GPL(adsp_ipi_send);
-
-
 

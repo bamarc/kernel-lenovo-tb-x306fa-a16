@@ -209,7 +209,11 @@ static const char *dbmdx_fw_names[DBMDX_FW_MAX] = {
 static int mic_init_flag=1;
 static int mic_opened_first=1;
 struct dbmdx_private *dbmdx_data;
+#ifdef SND_SOC_COMPONENT
+struct snd_soc_component *remote_component;
+#else
 struct snd_soc_codec *remote_codec;
+#endif
 void (*g_event_callback)(int) = NULL;
 void (*g_set_i2c_freq_callback)(struct i2c_adapter*, enum i2c_freq_t) = NULL;
 
@@ -10072,25 +10076,25 @@ static ssize_t dbmdx_fw_ver_show(struct device *dev,
 				return snprintf(buf, PAGE_SIZE,
 					"VA chip is not in a cmd mode\n");
 
-				ret = dbmdx_switch_to_va_chip_interface(p,
-					DBMDX_CMD_INTERFACE);
-				if (ret) {
-					dev_err(p->dev,
-					"%s Error switching to VA interface\n",
-					__func__);
-					return -EIO;
-				}
-				off += snprintf(buf + off, PAGE_SIZE - off,
-					"%s version information\n",
-					dbmdx_fw_type_to_str(p->active_fw));
-				off += snprintf(buf + off, PAGE_SIZE - off,
-					"===============================\n");
-				off += snprintf(buf + off, PAGE_SIZE - off,
-					"VA Chip Version: ");
+			ret = dbmdx_switch_to_va_chip_interface(p,
+				DBMDX_CMD_INTERFACE);
+			if (ret) {
+				dev_err(p->dev,
+				"%s Error switching to VA interface\n",
+				__func__);
+				return -EIO;
+			}
+			off += snprintf(buf + off, PAGE_SIZE - off,
+				"%s version information\n",
+				dbmdx_fw_type_to_str(p->active_fw));
+			off += snprintf(buf + off, PAGE_SIZE - off,
+				"===============================\n");
+			off += snprintf(buf + off, PAGE_SIZE - off,
+				"VA Chip Version: ");
 
-				off += dbmdx_reg_show(dev,
-						DBMDX_REGN_FW_VERSION_NUMBER,
-						attr, buf + off);
+			off += dbmdx_reg_show(dev,
+					DBMDX_REGN_FW_VERSION_NUMBER,
+					attr, buf + off);
 		}
 		if (p->va_ve_chip_enabled) {
 
@@ -10099,21 +10103,21 @@ static ssize_t dbmdx_fw_ver_show(struct device *dev,
 				return snprintf(buf, PAGE_SIZE,
 					"VA_VE chip is not in a cmd mode\n");
 
-				ret = dbmdx_switch_to_va_ve_chip_interface(p,
-					DBMDX_CMD_INTERFACE);
-				if (ret) {
-					dev_err(p->dev,
-					"%s Error switching to (VA_VE) int.\n",
-					__func__);
-					return -EIO;
-				}
+			ret = dbmdx_switch_to_va_ve_chip_interface(p,
+				DBMDX_CMD_INTERFACE);
+			if (ret) {
+				dev_err(p->dev,
+				"%s Error switching to (VA_VE) int.\n",
+				__func__);
+				return -EIO;
+			}
 
-				off += snprintf(buf + off, PAGE_SIZE - off,
-					"VA_VE Chip Version:");
+			off += snprintf(buf + off, PAGE_SIZE - off,
+				"VA_VE Chip Version:");
 
-				off += dbmdx_reg_show(dev,
-						DBMDX_REGN_FW_VERSION_NUMBER,
-						attr, buf + off);
+			off += dbmdx_reg_show(dev,
+					DBMDX_REGN_FW_VERSION_NUMBER,
+					attr, buf + off);
 		}
 
 		if (p->va_chip_enabled && (cur_active_fw == DBMDX_FW_VA)) {
@@ -17473,11 +17477,21 @@ out:
  * ------------------------------------------------------------------------
  */
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_get_samples(struct snd_soc_component *component, char *buffer,
+	unsigned int samples)
+#else
 int dbmdx_get_samples(struct snd_soc_codec *codec, char *buffer,
 	unsigned int samples)
+
+#endif 
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+	#ifdef SND_SOC_COMPONENT
+    struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	#else    
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+	#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17503,10 +17517,18 @@ int dbmdx_get_samples(struct snd_soc_codec *codec, char *buffer,
 }
 EXPORT_SYMBOL(dbmdx_get_samples);
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_component_lock(struct snd_soc_component *component)
+#else
 int dbmdx_codec_lock(struct snd_soc_codec *codec)
+#endif
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+	#ifdef SND_SOC_COMPONENT
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+	#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17519,12 +17541,24 @@ int dbmdx_codec_lock(struct snd_soc_codec *codec)
 
 	return 0;
 }
+#ifdef SND_SOC_COMPONENT
+EXPORT_SYMBOL(dbmdx_component_lock);
+#else
 EXPORT_SYMBOL(dbmdx_codec_lock);
+#endif
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_component_unlock(struct snd_soc_component *component)
+#else
 int dbmdx_codec_unlock(struct snd_soc_codec *codec)
+#endif
 {
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
+	#ifdef SND_SOC_COMPONENT
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+	#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -17535,17 +17569,30 @@ int dbmdx_codec_unlock(struct snd_soc_codec *codec)
 	atomic_dec(&p->audio_owner);
 	return 0;
 }
+#ifdef SND_SOC_COMPONENT
+EXPORT_SYMBOL(dbmdx_component_unlock); 
+#else
 EXPORT_SYMBOL(dbmdx_codec_unlock);
+#endif
 
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)
 
 #ifdef DBMDX_VA_VE_SUPPORT
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_start_pcm_streaming(struct snd_soc_component *component,
+	struct snd_pcm_substream *substream)
+#else
 int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
 	struct snd_pcm_substream *substream)
+#endif
 {
 	int ret = 0;
+#ifdef SND_SOC_COMPONENT    
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif 
 	struct usecase_config *cur_usecase;
 
 	if (!p)
@@ -17634,11 +17681,21 @@ int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
 
 #else
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_start_pcm_streaming(struct snd_soc_component *component,
+	struct snd_pcm_substream *substream)
+#else
 int dbmdx_start_pcm_streaming(struct snd_soc_codec *codec,
 	struct snd_pcm_substream *substream)
+#endif
+
 {
 	int ret;
+#ifdef SND_SOC_COMPONENT    
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
 	int required_mode = DBMDX_STREAMING;
 
 	if (!p)
@@ -17819,10 +17876,19 @@ out:
 EXPORT_SYMBOL(dbmdx_start_pcm_streaming);
 
 #ifdef DBMDX_VA_VE_SUPPORT
+
+#ifdef SND_SOC_COMPONENT
+int dbmdx_stop_pcm_streaming(struct snd_soc_component *component)
+#else
 int dbmdx_stop_pcm_streaming(struct snd_soc_codec *codec)
+#endif
 {
 	int ret = 0;
+#ifdef SND_SOC_COMPONENT    
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
 	struct usecase_config *cur_usecase;
 
 	if (!p)
@@ -17881,10 +17947,18 @@ int dbmdx_stop_pcm_streaming(struct snd_soc_codec *codec)
 
 #else
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_stop_pcm_streaming(struct snd_soc_component *component)
+#else
 int dbmdx_stop_pcm_streaming(struct snd_soc_codec *codec)
+#endif
 {
 	int ret;
+#ifdef SND_SOC_COMPONENT    
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif 
 	int required_mode;
 
 	if (!p)
@@ -18002,9 +18076,17 @@ static int dbmdx_dai_hw_params(struct snd_pcm_substream *substream,
 			       struct snd_pcm_hw_params *params,
 			       struct snd_soc_dai *dai)
 {
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	int ret = 0;
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#ifdef SND_SOC_COMPONENT
+		int ret = 0;
+		struct snd_soc_component *component = dai->component;
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
+		struct snd_soc_pcm_runtime *rtd = substream->private_data;
+		int ret = 0;
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+	
+#endif 
+
 	int channels;
 
 	if (!p)
@@ -18225,11 +18307,22 @@ static struct snd_soc_dai_driver dbmdx_vqe_dais[] = {
 };
 
 /* ASoC controls */
+#ifdef SND_SOC_COMPONENT
+static unsigned int dbmdx_dev_read(struct snd_soc_component *component,
+				   unsigned int reg)
+#else
+
 static unsigned int dbmdx_dev_read(struct snd_soc_codec *codec,
 				   unsigned int reg)
+
+#endif
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+	#ifdef SND_SOC_COMPONENT 
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+	#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18277,11 +18370,20 @@ out_unlock:
 	return (unsigned int)val;
 }
 
+#ifdef SND_SOC_COMPONENT
+static int dbmdx_dev_write(struct snd_soc_component *component, unsigned int reg,
+			   unsigned int val)
+#else
 static int dbmdx_dev_write(struct snd_soc_codec *codec, unsigned int reg,
 			   unsigned int val)
+#endif
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+	#ifdef SND_SOC_COMPONENT
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	#else
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+	#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18330,8 +18432,14 @@ static int dbmdx_va_control_get(struct snd_kcontrol *kcontrol,
 	int ret;
 	unsigned int va_reg = DBMDX_VA_CMD_MASK | ((reg & 0xff) << 16);
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(codec);
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18455,8 +18563,14 @@ static int dbmdx_va_control_put(struct snd_kcontrol *kcontrol,
 	int mask = (1 << fls(max)) - 1;
 	int ret;
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18579,8 +18693,14 @@ static int dbmdx_vqe_use_case_put(struct snd_kcontrol *kcontrol,
 				 struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18636,8 +18756,14 @@ static int dbmdx_operation_mode_get(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif 
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18712,8 +18838,15 @@ static int dbmdx_operation_mode_set(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18887,8 +19020,13 @@ static int dbmdx_amodel_load_set(struct snd_kcontrol *kcontrol,
 				 struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
 	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
 	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -18962,8 +19100,15 @@ static int dbmdx_external_amodel_put(struct snd_kcontrol *kcontrol,
 				 unsigned int size)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19045,8 +19190,15 @@ static int dbmdx_wordid_get(struct snd_kcontrol *kcontrol,
 			    struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19078,8 +19230,15 @@ static int dbmdx_wordid_put(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19101,8 +19260,15 @@ static int dbmdx_microphone_mode_get(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19134,8 +19300,15 @@ static int dbmdx_microphone_mode_set(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19220,8 +19393,15 @@ static int dbmdx_va_capture_on_detect_get(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19246,8 +19426,15 @@ static int dbmdx_va_capture_on_detect_set(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19272,8 +19459,15 @@ static int dbmdx_usecase_manager_set(struct snd_kcontrol *kcontrol,
 				 struct snd_ctl_elem_value *ucontrol)
 {
 #if defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
-	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+	
+#else
+		struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(codec);
+#endif
+
 #else
 	struct dbmdx_private *p = dbmdx_data;
 #endif
@@ -19390,10 +19584,19 @@ static const struct snd_kcontrol_new dbmdx_vqe_snd_controls[] = {
 		       dbmdx_vqe_use_case_put),
 };
 
+#ifdef SND_SOC_COMPONENT
+static int dbmdx_set_bias_level(struct snd_soc_component *component,
+ 				enum snd_soc_bias_level level)
+#else
 static int dbmdx_set_bias_level(struct snd_soc_codec *codec,
 				enum snd_soc_bias_level level)
+#endif
 {
+#ifdef SND_SOC_COMPONENT
+	dev_dbg(component->dev, "%s: level %d\n", __func__, (int)level);
+#else
 	dev_dbg(codec->dev, "%s: level %d\n", __func__, (int)level);
+#endif
 	switch (level) {
 	case SND_SOC_BIAS_ON:
 		break;
@@ -19463,98 +19666,222 @@ out_err:
 	return ret;
 }
 
+#ifdef SND_SOC_COMPONENT
+int dbmdx_dev_probe(struct snd_soc_component *component)
+#else
 int dbmdx_dev_probe(struct snd_soc_codec *codec)
+#endif
 {
 	int ret;
+#ifdef SND_SOC_COMPONENT
+	struct dbmdx_private *p = dev_get_drvdata(component->dev);
+#else
 	struct dbmdx_private *p = dev_get_drvdata(codec->dev);
+#endif 
 
+	
+#ifdef SND_SOC_COMPONENT
+//	component->control_data = NULL;
+#else
 	codec->control_data = NULL;
+#endif
 
+#ifdef SND_SOC_COMPONENT
+	dev_dbg(component->dev, "%s: DBMDX component probe\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s: DBMDX Codec probe\n", __func__);
+#endif
 
 	if (!p || !p->pdata) {
-		dev_err(codec->dev, "%s: Device not ready, defer...\n",
-			__func__);
+#ifdef SND_SOC_COMPONENT
+				dev_err(component->dev, "%s: Device not ready, defer...\n",
+					__func__);
+#else
+				dev_err(codec->dev, "%s: Device not ready, defer...\n",
+					__func__);
+		
+#endif
+
 		return -EPROBE_DEFER;
 	}
 
 	if (p->pdata->feature_va) {
+#ifdef SND_SOC_COMPONENT    
+		ret = snd_soc_add_component_controls(component,
+					dbmdx_va_snd_controls,
+					ARRAY_SIZE(dbmdx_va_snd_controls));
+#else
 		ret = snd_soc_add_codec_controls(codec,
 					dbmdx_va_snd_controls,
 					ARRAY_SIZE(dbmdx_va_snd_controls));
+		
+#endif 
 		if (ret) {
-			dev_err(codec->dev,
-				"%s: failed to register VA controls\n",
-				__func__);
+#ifdef SND_SOC_COMPONENT        
+		dev_err(component->dev,
+			"%s: failed to register VA controls\n",
+			__func__);
+#else
+		dev_err(codec->dev,
+			"%s: failed to register VA controls\n",
+			__func__);
+
+#endif
 			goto out_err;
 		}
+#ifdef SND_SOC_COMPONENT        
+		dev_info(component->dev,
+			 "%s: %d VA controls registered\n",
+			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
+#else
 		dev_info(codec->dev,
 			 "%s: %d VA controls registered\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
+#endif 
+
 	}
 #ifdef DBMDX_VA_VE_SUPPORT
 	if (p->pdata->feature_va_ve) {
+#ifdef SND_SOC_COMPONENT    
+		ret = snd_soc_add_component_controls(component,
+				dbmdx_va_ve_snd_controls,
+				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
+#else
 		ret = snd_soc_add_codec_controls(codec,
 				dbmdx_va_ve_snd_controls,
 				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
+#endif 
+
 		if (ret) {
-			dev_err(codec->dev,
-				"%s(): adding VA_VE controls failed\n",
-				__func__);
+#ifdef SND_SOC_COMPONENT        
+		dev_err(component->dev,
+			"%s(): adding VA_VE controls failed\n",
+			__func__);
+#else
+		dev_err(codec->dev,
+		"%s(): adding VA_VE controls failed\n",
+		__func__);
+#endif 
 			ret = -EIO;
 		}
+#ifdef SND_SOC_COMPONENT        
+		dev_info(component->dev,
+			 "%s: %d VA_VE controls added\n",
+			 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
+#else
 		dev_info(codec->dev,
 			 "%s: %d VA_VE controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
+
+#endif 
 	}
 #endif
 	if (p->pdata->feature_vqe) {
+#ifdef SND_SOC_COMPONENT    
+		ret = snd_soc_add_component_controls(component,
+					dbmdx_vqe_snd_controls,
+					ARRAY_SIZE(dbmdx_vqe_snd_controls));
+#else
 		ret = snd_soc_add_codec_controls(codec,
 					dbmdx_vqe_snd_controls,
 					ARRAY_SIZE(dbmdx_vqe_snd_controls));
+		
+#endif 
+
 		if (ret) {
-			dev_err(codec->dev,
-				"%s: failed to register VQE controls\n",
-				__func__);
+#ifdef SND_SOC_COMPONENT        
+		dev_err(component->dev,
+			"%s: failed to register VQE controls\n",
+			__func__);
+#else
+		dev_err(codec->dev,
+			"%s: failed to register VQE controls\n",
+			__func__);
+			
+#endif 
+
 			goto out_err;
 		}
-		dev_info(codec->dev,
-			 "%s: %d VQE controls registered\n",
-			 __func__, (int)(ARRAY_SIZE(dbmdx_vqe_snd_controls)));
+#ifdef SND_SOC_COMPONENT        
+	dev_info(component->dev,
+		 "%s: %d VQE controls registered\n",
+		 __func__, (int)(ARRAY_SIZE(dbmdx_vqe_snd_controls)));
+#else
+	dev_info(codec->dev,
+		 "%s: %d VQE controls registered\n",
+		 __func__, (int)(ARRAY_SIZE(dbmdx_vqe_snd_controls)));
+#endif 
 	}
 	ret = 0;
 
-	dev_info(codec->dev, "%s: success\n", __func__);
+#ifdef SND_SOC_COMPONENT
+		dev_info(component->dev, "%s: success\n", __func__);
+#else    
+		dev_info(codec->dev, "%s: success\n", __func__);
+#endif 
 
 out_err:
 	return ret;
 }
 
+#ifdef SND_SOC_COMPONENT
+void dbmdx_dev_remove(struct snd_soc_component *component)
+{
+	dev_dbg(component->dev, "%s\n", __func__);
+	//return 0;
+}
+
+#else
 int dbmdx_dev_remove(struct snd_soc_codec *codec)
 {
 	dev_dbg(codec->dev, "%s\n", __func__);
 	return 0;
 }
+#endif
+
 
 #ifdef CONFIG_PM
+#ifdef SND_SOC_COMPONENT
+static int dbmdx_dev_suspend(struct snd_soc_component *component)
+{
+	dev_dbg(component->dev, "%s\n", __func__);
+	return 0;
+}
+
+#else
 static int dbmdx_dev_suspend(struct snd_soc_codec *codec)
 {
 	dev_dbg(codec->dev, "%s\n", __func__);
 	return 0;
 }
+#endif
 
+#ifdef SND_SOC_COMPONENT
+static int dbmdx_dev_resume(struct snd_soc_component *component)
+{
+	dev_dbg(component->dev, "%s\n", __func__);
+	return 0;
+}
+
+#else
 static int dbmdx_dev_resume(struct snd_soc_codec *codec)
 {
 	dev_dbg(codec->dev, "%s\n", __func__);
 	return 0;
 }
+#endif
+
 #else
 #define dbmdx_dev_suspend NULL
 #define dbmdx_dev_resume NULL
 #endif
 
 
+#ifdef SND_SOC_COMPONENT
+static struct snd_soc_component_driver soc_component_dev_dbmdx = {
+#else
 static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
+#endif
 	.probe   = dbmdx_dev_probe,
 	.remove  = dbmdx_dev_remove,
 	.suspend = dbmdx_dev_suspend,
@@ -19562,77 +19889,175 @@ static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
 	.set_bias_level = dbmdx_set_bias_level,
 	.read = dbmdx_dev_read,
 	.write = dbmdx_dev_write,
-	.reg_cache_size = 0,
-	.reg_word_size = 0,
-	.reg_cache_default = NULL,
-	.ignore_pmdown_time = true,
+#ifdef SND_SOC_COMPONENT
+#else
+		.reg_cache_size = 0,
+		.reg_word_size = 0,
+		.reg_cache_default = NULL,
+		.ignore_pmdown_time = true,
+#endif
+
 };
 
 
 #if !defined(SOC_CONTROLS_FOR_DBMDX_CODEC_ONLY)
+#ifdef SND_SOC_COMPONENT
+int dbmdx_remote_add_component_controls(struct snd_soc_component *component)
+#else
 int dbmdx_remote_add_codec_controls(struct snd_soc_codec *codec)
+#endif
 {
 	int ret = 0;
 	int rc;
 	struct dbmdx_private *p = dbmdx_data;
 
 	if (!p || !p->pdata) {
+#ifdef SND_SOC_COMPONENT    
+		remote_component = component;
+#else
 		remote_codec = codec;
+#endif
 		return 0;
 	}
 
+#ifdef SND_SOC_COMPONENT
+	remote_component = component;
+#else
 	remote_codec = codec;
+#endif
 
+#ifdef SND_SOC_COMPONENT
+	dev_dbg(component->dev, "%s start\n", __func__);
+#else    
 	dev_dbg(codec->dev, "%s start\n", __func__);
+#endif
 	if (p->pdata->feature_va) {
+#ifdef SND_SOC_COMPONENT
+		rc = snd_soc_add_component_controls(component, dbmdx_va_snd_controls,
+				ARRAY_SIZE(dbmdx_va_snd_controls));
+		
+#else    
 		rc = snd_soc_add_codec_controls(codec, dbmdx_va_snd_controls,
 				ARRAY_SIZE(dbmdx_va_snd_controls));
+#endif
+
 		if (rc) {
-			dev_err(codec->dev, "%s(): adding VA controls failed\n",
-				__func__);
+#ifdef SND_SOC_COMPONENT
+		dev_err(component->dev, "%s(): adding VA controls failed\n",
+			__func__);
+			
+#else        
+		dev_err(codec->dev, "%s(): adding VA controls failed\n",
+			__func__);
+#endif
 			ret = -EIO;
 		}
+#ifdef SND_SOC_COMPONENT        
+		dev_info(component->dev,
+			 "%s: %d VA controls added\n",
+			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
+#else
 		dev_info(codec->dev,
 			 "%s: %d VA controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_va_snd_controls)));
+		
+#endif
+
 	}
 #ifdef DBMDX_VA_VE_SUPPORT
 	if (p->pdata->feature_va_ve) {
+#ifdef SND_SOC_COMPONENT
+		rc = snd_soc_add_component_controls(component, dbmdx_va_ve_snd_controls,
+				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
+				
+#else
 		rc = snd_soc_add_codec_controls(codec, dbmdx_va_ve_snd_controls,
 				ARRAY_SIZE(dbmdx_va_ve_snd_controls));
+#endif
+
 		if (rc) {
-			dev_err(codec->dev,
-				"%s(): adding VA_VE controls failed\n",
-				__func__);
+#ifdef SND_SOC_COMPONENT
+		dev_err(component->dev,
+			"%s(): adding VA_VE controls failed\n",
+			__func__);
+			
+#else                
+		dev_err(codec->dev,
+			"%s(): adding VA_VE controls failed\n",
+			__func__);
+#endif
 			ret = -EIO;
 		}
-		dev_info(codec->dev,
-			 "%s: %d VA_VE controls added\n",
-			 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
+#ifdef SND_SOC_COMPONENT        
+	dev_info(component->dev,
+		 "%s: %d VA_VE controls added\n",
+		 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
+#else
+	dev_info(codec->dev,
+		 "%s: %d VA_VE controls added\n",
+		 __func__, (int)(ARRAY_SIZE(dbmdx_va_ve_snd_controls)));
+#endif
+
 	}
 #endif
 	if (p->pdata->feature_vqe) {
+#ifdef SND_SOC_COMPONENT
+		rc = snd_soc_add_component_controls(component, dbmdx_vqe_snd_controls,
+				ARRAY_SIZE(dbmdx_vqe_snd_controls));
+        
+#else
 		rc = snd_soc_add_codec_controls(codec, dbmdx_vqe_snd_controls,
-					ARRAY_SIZE(dbmdx_vqe_snd_controls));
+				ARRAY_SIZE(dbmdx_vqe_snd_controls));
+#endif
 		if (rc) {
-			dev_err(codec->dev,
-				"%s(): adding VQE controls failed\n", __func__);
+#ifdef SND_SOC_COMPONENT
+		dev_err(component->dev,
+			"%s(): adding VQE controls failed\n",
+			__func__);
+#else                
+		dev_err(codec->dev,
+			"%s(): adding VQE controls failed\n",__func__);
+#endif 
 			ret = -EIO;
 		}
+#ifdef SND_SOC_COMPONENT        
+		dev_info(component->dev,
+			 "%s: %d VQE controls added\n",
+			 __func__, (int)(ARRAY_SIZE(dbmdx_vqe_snd_controls)));
+#else
 		dev_info(codec->dev,
 			 "%s: %d VQE controls added\n",
 			 __func__, (int)(ARRAY_SIZE(dbmdx_vqe_snd_controls)));
+#endif
 	}
 
+#ifdef SND_SOC_COMPONENT    
+	p->remote_component_in_use = 1;
+#else
 	p->remote_codec_in_use = 1;
+#endif 
 
 	return ret;
 }
 #else
+
+#ifdef SND_SOC_COMPONENT
+EXPORT_SYMBOL(dbmdx_remote_add_component_controls);
+#else
 EXPORT_SYMBOL(dbmdx_remote_add_codec_controls);
+#endif
+
+#ifdef SND_SOC_COMPONENT
+int dbmdx_remote_add_component_controls(struct snd_soc_component *component)
+#else
 int dbmdx_remote_add_codec_controls(struct snd_soc_codec *codec)
+#endif
 {
+#ifdef SND_SOC_COMPONENT
+	dev_dbg(component->dev, "%s\n", __func__);
+#else
 	dev_dbg(codec->dev, "%s\n", __func__);
+#endif 
 
 	return 0;
 }
@@ -20468,7 +20893,11 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 	int retries = 0;
 	struct snd_pcm_substream *substream = p->active_substream;
 	struct snd_soc_pcm_runtime *rtd;
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component;
+#else
 	struct snd_soc_codec *codec;
+#endif
 	struct snd_pcm_runtime *runtime;
 	unsigned long frame_in_bytes;
 	u32 samples_chunk_size;
@@ -20488,7 +20917,11 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 	}
 
 	rtd = substream->private_data;
+#ifdef SND_SOC_COMPONENT
+	component = rtd->codec_dai->component;
+#else
 	codec = rtd->codec_dai->codec;
+#endif
 
 	dev_dbg(p->dev,
 		"%s PCM Channels %d, HW Channels %d, Channel operation: %d\n",
@@ -20690,11 +21123,20 @@ static void dbmdx_pcm_streaming_work_mod_0(struct work_struct *work)
 						bytes_to_read,
 						p->pcm_achannel_op);
 
+#ifdef SND_SOC_COMPONENT
+					ret =
+					dbmdx_get_samples(component,
+						read_samples_buf,
+						runtime->channels *
+						runtime->period_size);
+#else
 					ret =
 					dbmdx_get_samples(codec,
 						read_samples_buf,
 						runtime->channels *
 						runtime->period_size);
+
+#endif
 					if (ret) {
 						memset(read_samples_buf,
 							0,
@@ -20770,7 +21212,11 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	int retries = 0;
 	struct snd_pcm_substream *substream = p->active_substream;
 	struct snd_soc_pcm_runtime *rtd;
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component;
+#else
 	struct snd_soc_codec *codec;
+#endif
 	struct snd_pcm_runtime *runtime;
 	unsigned long frame_in_bytes;
 	u32 samples_chunk_size;
@@ -20789,7 +21235,11 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 	}
 
 	rtd = substream->private_data;
+#ifdef SND_SOC_COMPONENT
+	component = rtd->codec_dai->component;
+#else
 	codec = rtd->codec_dai->codec;
+#endif
 
 	dev_dbg(p->dev,
 		"%s PCM Channels %d, HW Channels %d, Channel operation: %d\n",
@@ -20890,9 +21340,16 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 
 			read_samples_buf = runtime->dma_area + pos;
 
+#ifdef SND_SOC_COMPONENT
+			ret = dbmdx_get_samples(component, read_samples_buf,
+						runtime->channels *
+						runtime->period_size);
+#else
 			ret = dbmdx_get_samples(codec, read_samples_buf,
 						runtime->channels *
 						runtime->period_size);
+#endif
+
 
 			pos += frame_in_bytes;
 			if (pos >= stream_buf_size)
@@ -20999,9 +21456,16 @@ static void dbmdx_pcm_streaming_work_mod_1(struct work_struct *work)
 						bytes_to_read,
 						p->pcm_achannel_op);
 
+#ifdef SND_SOC_COMPONENT
+				ret = dbmdx_get_samples(component, read_samples_buf,		
+						runtime->channels * 					
+						runtime->period_size);
+#else
 				ret = dbmdx_get_samples(codec, read_samples_buf,
 						runtime->channels *
 						runtime->period_size);
+#endif
+
 				if (ret) {
 					memset(read_samples_buf,
 						0,
@@ -21696,11 +22160,21 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 	if (ret)
 		goto err_deregister_cdev;
 
-	/* register the codec */
-	ret = snd_soc_register_codec(p->dev,
-				     &soc_codec_dev_dbmdx,
-				     p->dais,
-				     p->num_dais);
+#ifdef SND_SOC_COMPONENT
+		/* register the component */
+		ret = snd_soc_register_component(p->dev,
+						 &soc_component_dev_dbmdx,
+						 p->dais,
+						 p->num_dais);
+#else
+		/* register the codec */
+		ret = snd_soc_register_codec(p->dev,
+						 &soc_codec_dev_dbmdx,
+						 p->dais,
+						 p->num_dais);
+	
+#endif
+
 	if (ret != 0) {
 		dev_err(p->dev,
 			"%s: Failed to register codec and its DAI: %d\n",
@@ -21716,7 +22190,11 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 			"%s: Cannot create DBMDX boot thread\n", __func__);
 		ret = -EIO;
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef SND_SOC_COMPONENT
+		goto err_component_unregister;
+#else
 		goto err_codec_unregister;
+#endif
 #else
 		goto err_deregister_cdev;
 #endif
@@ -21728,7 +22206,11 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 			__func__);
 		ret = -EIO;
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef SND_SOC_COMPONENT
+		goto err_component_unregister;
+#else
 		goto err_codec_unregister;
+#endif
 #else
 		goto err_deregister_cdev;
 #endif
@@ -21740,8 +22222,14 @@ static int dbmdx_common_probe(struct dbmdx_private *p)
 	return 0;
 
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef SND_SOC_COMPONENT
+err_component_unregister:
+	snd_soc_unregister_component(p->dev);
+#else
 err_codec_unregister:
 	snd_soc_unregister_codec(p->dev);
+#endif
+
 err_free_dais:
 	devm_kfree(p->dev, p->dais);
 #endif
@@ -21824,7 +22312,11 @@ static void dbmdx_common_remove(struct dbmdx_private *p)
 	flush_workqueue(p->dbmdx_workq);
 	destroy_workqueue(p->dbmdx_workq);
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
+#ifdef SND_SOC_COMPONENT
+	snd_soc_unregister_component(p->dev);
+#else
 	snd_soc_unregister_codec(p->dev);
+#endif
 #endif
 	dbmdx_deregister_cdev(p);
 	sysfs_remove_group(&p->dev->kobj, &dbmdx_common_attribute_group);
@@ -24749,8 +25241,13 @@ static int dbmdx_platform_probe(struct platform_device *pdev)
 		goto out_err_destroy_workqueue;
 	}
 #ifndef ALSA_SOC_INTERFACE_NOT_SUPPORTED
-	if (remote_codec && p->remote_codec_in_use == 0)
-		dbmdx_remote_add_codec_controls(remote_codec);
+#ifdef SND_SOC_COMPONENT
+		if (remote_component && p->remote_component_in_use == 0)
+			dbmdx_remote_add_component_controls(remote_component);
+#else
+		if (remote_codec && p->remote_codec_in_use == 0)
+			dbmdx_remote_add_codec_controls(remote_codec);
+#endif
 
 #ifndef CONFIG_SND_SOC_DBMDX
 #if defined(CONFIG_SND_SOC_DBMDX_SND_CAPTURE)

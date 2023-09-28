@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "<STEP_COUNTER> " fmt
@@ -111,9 +103,9 @@ step_c_loop:
 	}
 }
 
-static void step_c_poll(unsigned long data)
+static void step_c_poll(struct timer_list *t)
 {
-	struct step_c_context *obj = (struct step_c_context *)data;
+	struct step_c_context *obj = from_timer(obj, t, timer);
 
 	if (obj != NULL)
 		schedule_work(&obj->report);
@@ -123,7 +115,7 @@ static struct step_c_context *step_c_context_alloc_object(void)
 {
 	struct step_c_context *obj = kzalloc(sizeof(*obj), GFP_KERNEL);
 
-	pr_debug("step_c_context_alloc_object++++\n");
+	pr_debug("%s start\n", __func__);
 	if (!obj) {
 		pr_err("Alloc step_c object error!\n");
 		return NULL;
@@ -131,21 +123,19 @@ static struct step_c_context *step_c_context_alloc_object(void)
 	atomic_set(&obj->delay, 2000);	/*0.5Hz */
 	atomic_set(&obj->wake, 0);
 	INIT_WORK(&obj->report, step_c_work_func);
-	init_timer(&obj->timer);
+	timer_setup(&obj->timer, step_c_poll, 0);
 	obj->timer.expires = jiffies + atomic_read(&obj->delay) / (1000 / HZ);
-	obj->timer.function = step_c_poll;
-	obj->timer.data = (unsigned long)obj;
 	obj->is_first_data_after_enable = false;
 	obj->is_polling_run = false;
 	mutex_init(&obj->step_c_op_mutex);
 	obj->is_step_c_batch_enable = false;	/* for batch mode init */
 	obj->is_step_d_batch_enable = false;	/* for batch mode init */
 
-	pr_debug("step_c_context_alloc_object----\n");
+	pr_debug("%s end\n", __func__);
 	return obj;
 }
 
-int step_notify(STEP_NOTIFY_TYPE type)
+int step_notify_t(enum STEP_NOTIFY_TYPE type, int64_t time_stamp)
 {
 	int err = 0;
 	struct step_c_context *cxt = NULL;
@@ -154,6 +144,7 @@ int step_notify(STEP_NOTIFY_TYPE type)
 	memset(&event, 0, sizeof(struct sensor_event));
 
 	cxt = step_c_context_obj;
+	event.time_stamp = time_stamp;
 
 	if (type == TYPE_STEP_DETECTOR) {
 		event.flush_action = DATA_ACTION;
@@ -175,7 +166,10 @@ int step_notify(STEP_NOTIFY_TYPE type)
 
 	return err;
 }
-
+int step_notify(enum STEP_NOTIFY_TYPE type)
+{
+	return step_notify_t(type, 0);
+}
 static int step_d_real_enable(int enable)
 {
 	int err = 0;
@@ -405,7 +399,7 @@ int step_c_enable_nodata(int enable)
 
 	cxt = step_c_context_obj;
 	if (cxt->step_c_ctl.enable_nodata == NULL) {
-		pr_err("step_c_enable_nodata:step_c ctl path is NULL\n");
+		pr_err("%s:step_c ctl path is NULL\n", __func__);
 		return -1;
 	}
 
@@ -419,7 +413,7 @@ int step_c_enable_nodata(int enable)
 }
 
 
-static ssize_t step_c_show_enable_nodata(struct device *dev,
+static ssize_t step_cenablenodata_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
@@ -428,7 +422,7 @@ static ssize_t step_c_show_enable_nodata(struct device *dev,
 	return len;
 }
 
-static ssize_t step_c_store_enable_nodata(struct device *dev,
+static ssize_t step_cenablenodata_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	int err = 0;
@@ -452,7 +446,7 @@ static ssize_t step_c_store_enable_nodata(struct device *dev,
 	return err;
 }
 
-static ssize_t step_c_store_active(struct device *dev,
+static ssize_t step_cactive_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct step_c_context *cxt = NULL;
@@ -460,7 +454,7 @@ static ssize_t step_c_store_active(struct device *dev,
 	int handle = 0;
 	int en = 0;
 
-	pr_debug("step_c_store_active buf=%s\n", buf);
+	pr_debug("%s buf=%s\n", __func__, buf);
 	mutex_lock(&step_c_context_obj->step_c_op_mutex);
 
 	cxt = step_c_context_obj;
@@ -471,8 +465,8 @@ static ssize_t step_c_store_active(struct device *dev,
 	}
 	res = sscanf(buf, "%d,%d", &handle, &en);
 	if (res != 2)
-		pr_debug(" step_store_active param error: res = %d\n", res);
-	pr_debug(" step_store_active handle=%d ,en=%d\n", handle, en);
+		pr_debug("%s param error: res = %d\n", __func__, res);
+	pr_debug("%s handle=%d ,en=%d\n", __func__, handle, en);
 	switch (handle) {
 	case ID_STEP_COUNTER:
 		if (en == 1)
@@ -480,7 +474,7 @@ static ssize_t step_c_store_active(struct device *dev,
 		else if (en == 0)
 			res = step_c_enable_data(0);
 		else
-			pr_err(" step_c_store_active error !!\n");
+			pr_err("%s error !!\n", __func__);
 		break;
 	case ID_STEP_DETECTOR:
 		if (en == 1)
@@ -509,12 +503,12 @@ static ssize_t step_c_store_active(struct device *dev,
 
 	}
 	mutex_unlock(&step_c_context_obj->step_c_op_mutex);
-	pr_debug(" step_c_store_active done\n");
+	pr_debug("%s done\n", __func__);
 	return res;
 }
 
 /*----------------------------------------------------------------------------*/
-static ssize_t step_c_show_active(struct device *dev,
+static ssize_t step_cactive_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	struct step_c_context *cxt = NULL;
@@ -526,7 +520,7 @@ static ssize_t step_c_show_active(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%d\n", div);
 }
 
-static ssize_t step_c_store_delay(struct device *dev,
+static ssize_t step_cdelay_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	int delay = 0, err = 0;
@@ -558,7 +552,7 @@ static ssize_t step_c_store_delay(struct device *dev,
 
 }
 
-static ssize_t step_c_show_delay(struct device *dev,
+static ssize_t step_cdelay_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
@@ -568,7 +562,7 @@ static ssize_t step_c_show_delay(struct device *dev,
 }
 
 
-static ssize_t step_c_store_batch(struct device *dev,
+static ssize_t step_cbatch_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct step_c_context *cxt = NULL;
@@ -578,7 +572,7 @@ static ssize_t step_c_store_batch(struct device *dev,
 	res = sscanf(buf, "%d,%d,%lld,%lld",
 		&handle, &flag, &samplingPeriodNs, &maxBatchReportLatencyNs);
 	if (res != 4)
-		pr_err("step_c_store_batch param error: err =%d\n", res);
+		pr_err("%s param error: err =%d\n", __func__, res);
 	pr_debug("handle %d, flag:%d PeriodNs:%lld, LatencyNs: %lld\n",
 		handle, flag, samplingPeriodNs, maxBatchReportLatencyNs);
 	mutex_lock(&step_c_context_obj->step_c_op_mutex);
@@ -629,18 +623,17 @@ static ssize_t step_c_store_batch(struct device *dev,
 			pr_err("floor count enable batch err %d\n", res);
 	}
 	mutex_unlock(&step_c_context_obj->step_c_op_mutex);
-	pr_debug(" step_c_store_batch done: %d\n",
-		cxt->is_step_c_batch_enable);
+	pr_debug("%s done: %d\n", __func__, cxt->is_step_c_batch_enable);
 	return res;
 }
 
-static ssize_t step_c_show_batch(struct device *dev,
+static ssize_t step_cbatch_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t step_c_store_flush(struct device *dev,
+static ssize_t step_cflush_store(struct device *dev,
 	struct device_attribute *attr,
 				  const char *buf, size_t count)
 {
@@ -649,10 +642,9 @@ static ssize_t step_c_store_flush(struct device *dev,
 
 	err = kstrtoint(buf, 10, &handle);
 	if (err != 0)
-		pr_err("step_c_store_flush param error: err = %d\n",
-			err);
+		pr_err("%s param error: err = %d\n", __func__, err);
 
-	pr_debug("step_c_store_flush param: handle %d\n", handle);
+	pr_debug("%s param: handle %d\n", __func__, handle);
 
 	mutex_lock(&step_c_context_obj->step_c_op_mutex);
 	cxt = step_c_context_obj;
@@ -693,13 +685,13 @@ static ssize_t step_c_store_flush(struct device *dev,
 	return err;
 }
 
-static ssize_t step_c_show_flush(struct device *dev,
+static ssize_t step_cflush_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t step_c_show_devnum(struct device *dev,
+static ssize_t step_cdevnum_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
@@ -707,13 +699,13 @@ static ssize_t step_c_show_devnum(struct device *dev,
 
 static int step_counter_remove(struct platform_device *pdev)
 {
-	pr_debug("step_counter_remove\n");
+	pr_debug("%s\n", __func__);
 	return 0;
 }
 
 static int step_counter_probe(struct platform_device *pdev)
 {
-	pr_debug("step_counter_probe\n");
+	pr_debug("%s\n", __func__);
 	return 0;
 }
 
@@ -741,7 +733,7 @@ static int step_c_real_driver_init(void)
 	int i = 0;
 	int err = 0;
 
-	pr_debug(" step_c_real_driver_init +\n");
+	pr_debug("%s start\n", __func__);
 	for (i = 0; i < MAX_CHOOSE_STEP_C_NUM; i++) {
 		pr_debug(" i=%d\n", i);
 		if (step_counter_init_list[i] != 0) {
@@ -757,7 +749,7 @@ static int step_c_real_driver_init(void)
 	}
 
 	if (i == MAX_CHOOSE_STEP_C_NUM) {
-		pr_debug(" step_c_real_driver_init fail\n");
+		pr_debug("%s fail\n", __func__);
 		err = -1;
 	}
 	return err;
@@ -832,13 +824,12 @@ static int step_c_misc_init(struct step_c_context *cxt)
 	return err;
 }
 
-DEVICE_ATTR(step_cenablenodata, 0644, step_c_show_enable_nodata,
-	    step_c_store_enable_nodata);
-DEVICE_ATTR(step_cactive, 0644, step_c_show_active, step_c_store_active);
-DEVICE_ATTR(step_cdelay, 0644, step_c_show_delay, step_c_store_delay);
-DEVICE_ATTR(step_cbatch, 0644, step_c_show_batch, step_c_store_batch);
-DEVICE_ATTR(step_cflush, 0644, step_c_show_flush, step_c_store_flush);
-DEVICE_ATTR(step_cdevnum, 0644, step_c_show_devnum, NULL);
+DEVICE_ATTR_RW(step_cenablenodata);
+DEVICE_ATTR_RW(step_cactive);
+DEVICE_ATTR_RW(step_cdelay);
+DEVICE_ATTR_RW(step_cbatch);
+DEVICE_ATTR_RW(step_cflush);
+DEVICE_ATTR_RO(step_cdevnum);
 
 
 static struct attribute *step_c_attributes[] = {
@@ -935,14 +926,14 @@ int step_c_register_control_path(struct step_c_control_path *ctl)
 	return 0;
 }
 
-int step_c_data_report(uint32_t new_counter, int status)
+int step_c_data_report_t(uint32_t new_counter, int status, int64_t time_stamp)
 {
 	int err = 0;
 	struct sensor_event event;
 	static uint32_t last_step_counter;
 
 	memset(&event, 0, sizeof(struct sensor_event));
-
+	event.time_stamp = time_stamp;
 	if (last_step_counter != new_counter) {
 		event.flush_action = DATA_ACTION;
 		event.handle = ID_STEP_COUNTER;
@@ -954,15 +945,19 @@ int step_c_data_report(uint32_t new_counter, int status)
 	}
 	return err;
 }
+int step_c_data_report(uint32_t new_counter, int status)
+{
+	return step_c_data_report_t(new_counter, status, 0);
+}
 
-int floor_c_data_report(uint32_t new_counter, int status)
+int floor_c_data_report_t(uint32_t new_counter, int status, int64_t time_stamp)
 {
 	int err = 0;
 	struct sensor_event event;
 	static uint32_t last_floor_counter;
 
 	memset(&event, 0, sizeof(struct sensor_event));
-
+	event.time_stamp = time_stamp;
 	if (last_floor_counter != new_counter) {
 		event.flush_action = DATA_ACTION;
 		event.handle = ID_FLOOR_COUNTER;
@@ -974,7 +969,10 @@ int floor_c_data_report(uint32_t new_counter, int status)
 	}
 	return err;
 }
-
+int floor_c_data_report(uint32_t new_counter, int status)
+{
+	return floor_c_data_report_t(new_counter, status, 0);
+}
 int step_c_flush_report(void)
 {
 	struct sensor_event event;
@@ -1027,7 +1025,7 @@ static int step_c_probe(void)
 
 	int err;
 
-	pr_debug("+++++++++++++step_c_probe!!\n");
+	pr_debug("%s+++!!\n", __func__);
 
 	step_c_context_obj = step_c_context_alloc_object();
 	if (!step_c_context_obj) {
@@ -1043,16 +1041,14 @@ static int step_c_probe(void)
 		goto real_driver_init_fail;
 	}
 
-	pr_debug("----step_c_probe OK !!\n");
+	pr_debug("%s---- OK !!\n", __func__);
 	return 0;
 real_driver_init_fail:
 	kfree(step_c_context_obj);
 exit_alloc_data_failed:
-	pr_debug("----step_c_probe fail !!!\n");
+	pr_debug("%s---- fail !!!\n", __func__);
 	return err;
 }
-
-
 
 static int step_c_remove(void)
 {
@@ -1067,6 +1063,7 @@ static int step_c_remove(void)
 	if (err)
 		pr_err("misc_deregister fail: %d\n", err);
 	kfree(step_c_context_obj);
+	platform_driver_unregister(&step_counter_driver);
 
 	return 0;
 }

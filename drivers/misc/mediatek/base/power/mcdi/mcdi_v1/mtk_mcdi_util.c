@@ -1,26 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 #include <linux/printk.h>
 #include <linux/types.h>
 #include <linux/kconfig.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h>
 
 #include <mtk_mcdi.h>
 #include <mtk_mcdi_util.h>
 #include <mtk_mcdi_plat.h>
 #include <mtk_mcdi_reg.h>
 
-#include <mt-plat/mtk_secure_api.h>
+/* #include <mt-plat/mtk_secure_api.h> */
 
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 #include <sspm_mbox.h>
@@ -190,7 +182,8 @@ unsigned long long idle_get_current_time_us(void)
 {
 	unsigned long long idle_current_time = sched_clock();
 
-	do_div(idle_current_time, 1000);
+	if (idle_current_time > 0)
+		do_div(idle_current_time, 1000);
 	return idle_current_time;
 }
 

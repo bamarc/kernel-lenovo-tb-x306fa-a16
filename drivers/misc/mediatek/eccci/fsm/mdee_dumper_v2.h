@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef __MDEE_DUMPER_V2_H__
@@ -59,15 +51,15 @@ enum {
 };
 
 /* MD32 exception struct */
-typedef enum {
+enum {
 	CMIF_MD32_EX_INVALID = 0,
 	CMIF_MD32_EX_ASSERT_LINE,
 	CMIF_MD32_EX_ASSERT_EXT,
 	CMIF_MD32_EX_FATAL_ERROR,
 	CMIF_MD32_EX_FATAL_ERROR_EXT,
-} CMIF_MD32_EX_TYPE;
+}; /* CMIF_MD32_EX_TYPE */
 
-typedef struct ex_fatalerr_md32_ {
+struct ex_fatalerr_md32 {
 	unsigned int ex_code[2];
 	unsigned int ifabtpc;
 	unsigned int ifabtcau;
@@ -84,63 +76,63 @@ typedef struct ex_fatalerr_md32_ {
 	unsigned int cirq_mask_63_32;
 	unsigned int cirq_pend_31_0;
 	unsigned int cirq_pend_63_32;
-} __packed EX_FATALERR_MD32;
+} __packed;
 
-typedef struct ex_assertfail_md32_ {
+struct ex_assertfail_md32 {
 	u32 ex_code[3];
 	u32 line_num;
 	char file_name[64];
-} __packed EX_ASSERTFAIL_MD32;
+} __packed;
 
-typedef union {
-	EX_FATALERR_MD32 fatalerr;
-	EX_ASSERTFAIL_MD32 assert;
-} __packed EX_MD32_CONTENT_T;
+union ex_md32_content {
+	struct ex_fatalerr_md32 fatalerr;
+	struct ex_assertfail_md32 assert;
+} __packed;
 
 #define MD32_FDD_ROCODE   "FDD_ROCODE"
 #define MD32_TDD_ROCODE   "TDD_ROCODE"
-typedef struct _ex_md32_log_ {
+struct ex_md32_log {
 	u32 finish_fill;
 	u32 except_type;
-	EX_MD32_CONTENT_T except_content;
+	union ex_md32_content except_content;
 	unsigned int ex_log_mem_addr;
 	unsigned int md32_active_mode;
-} __packed EX_MD32_LOG_T;
+} __packed;
 
 /* CoreSonic exception struct */
-typedef enum {
+enum {
 	CS_EXCEPTION_ASSERTION = 0x45584300,
 	CS_EXCEPTION_FATAL_ERROR = 0x45584301,
 	CS_EXCEPTION_CTI_EVENT = 0x45584302,
 	CS_EXCEPTION_UNKNOWN = 0x45584303,
-} CS_EXCEPTION_TYPE_T;
+};/* CS_EXCEPTION_TYPE_T */
 
-typedef struct ex_fatalerr_cs_ {
+struct ex_fatalerr_cs {
 	u32 error_status;
 	u32 error_pc;
 	u32 error_lr;
 	u32 error_address;
 	u32 error_code1;
 	u32 error_code2;
-} __packed EX_FATALERR_CS;
+} __packed;
 
-typedef struct ex_assertfail_cs_ {
+struct ex_assertfail_cs {
 	u32 line_num;
 	u32 para1;
 	u32 para2;
 	u32 para3;
 	char file_name[128];
-} __packed EX_ASSERTFAIL_CS;
+} __packed;
 
-typedef union {
-	EX_FATALERR_CS fatalerr;
-	EX_ASSERTFAIL_CS assert;
-} __packed EX_CS_CONTENT_T;
+union ex_cs_content {
+	struct ex_fatalerr_cs fatalerr;
+	struct ex_assertfail_cs assert;
+} __packed;
 
-typedef struct _ex_cs_log_t {
+struct ex_cs_log {
 	u32 except_type;
-	EX_CS_CONTENT_T except_content;
-} __packed  EX_CS_LOG_T;
+	union ex_cs_content except_content;
+} __packed;
 
 /* PCORE, L1CORE exception struct */
 enum {
@@ -172,7 +164,7 @@ enum {
 };
 
 /* MD core list */
-typedef enum {
+enum {
 	MD_PCORE,
 	MD_L1CORE,
 	MD_CS_ICC,
@@ -182,19 +174,19 @@ typedef enum {
 	MD_MD32_BRP,
 	MD_MD32_RAKE,
 	MD_CORE_NUM
-} MD_CORE_NAME;
-typedef struct _exp_pl_header_t {
+};/* MD_CORE_NAME */
+struct exp_pl_header {
 	u32 ex_core_id;
 	u8 ex_type;
 	u8 ex_nvram;
 	u16 ex_serial_num;
-} __packed EX_PL_HEADER_T;
-typedef struct ex_time_stamp {
+} __packed;
+struct ex_time_stamp {
 	u32 USCNT;
 	u32 GLB_TS;
-} EX_TIME_STAMP;
-typedef struct _ex_pl_environment_info_t {
-	EX_TIME_STAMP ex_timestamp;
+};
+struct ex_pl_environment_info {
+	struct ex_time_stamp ex_timestamp;
 	u8 boot_mode;		/* offset: +0x10 */
 	u8 execution_unit[8];
 	u8 status;		/* offset: +0x21, length: 1 */
@@ -208,59 +200,59 @@ typedef struct _ex_pl_environment_info_t {
 	u8 interrupt_mask[8];
 	u32 processing_lisr;
 	u32 lr;
-} __packed EX_PL_ENVINFO_T;
-typedef struct _ex_pl_fatalerror_code_t {
+} __packed;
+struct ex_pl_fatalerror_code {
 	u32 code1;
 	u32 code2;
 	u32 code3;
-} __packed EX_PL_FATALERR_CODE_T;
+} __packed;
 
-typedef struct _ex_pl_analysis_t {
+struct ex_pl_analysis {
 	u32 trace;
 	u8 param[40];
 	u8 owner[8];
 	unsigned char core[7];
 	u8 is_cadefa_sup;
-} __packed EX_PL_ANALYSIS_T;
+} __packed;
 
-typedef struct _ex_pl_fatalerror_t {
-	EX_PL_FATALERR_CODE_T error_code;
+struct ex_pl_fatalerror {
+	struct ex_pl_fatalerror_code error_code;
 	u8 description[20];
-	EX_PL_ANALYSIS_T ex_analy;
+	struct ex_pl_analysis ex_analy;
 	u8 reserved1[356];
-} __packed EX_PL_FATALERR_T;
+} __packed;
 
-typedef struct _ex_pl_assert_t {
+struct ex_pl_assert {
 	u8 filepath[256];
 	u8 filename[64];
 	u32 linenumber;
 	u32 para[3];
 	u8 reserved1[368];
 	u8 guard[4];
-} __packed EX_PL_ASSERTFAIL_T;
+} __packed;
 
-typedef struct _ex_pl_diagnosisinfo_t {
+struct ex_pl_diagnosisinfo {
 	u8 diagnosis;
 	char owner[8];
 	u8 reserve[3];
 	u8 timing_check[24];
-} __packed EX_PL_DIAGNOSISINFO_T;
+} __packed;
 
-typedef union {
-	EX_PL_FATALERR_T fatalerr;
-	EX_PL_ASSERTFAIL_T assert;
-} __packed EX_PL_CONTENT_T;
+union ex_pl_content {
+	struct ex_pl_fatalerror fatalerr;
+	struct ex_pl_assert assert;
+} __packed;
 
-typedef struct _ex_exp_PL_log_t {
-	EX_PL_HEADER_T header; /* 8 bytes */
+struct ex_PL_log {
+	struct exp_pl_header header; /* 8 bytes */
 	char sw_ver[32]; /* 4 bytes: 8 */
 	char sw_project_name[32];  /* 8: 12 */
 	char sw_flavor[32];/* 8:20 */
 	char sw_buildtime[16];/* 4: 28 */
-	EX_PL_ENVINFO_T envinfo;/* : 32 */
-	EX_PL_DIAGNOSISINFO_T diagnoinfo; /* 36:  */
-	EX_PL_CONTENT_T content;
-} __packed EX_PL_LOG_T;
+	struct ex_pl_environment_info envinfo;/* : 32 */
+	struct ex_pl_diagnosisinfo diagnoinfo; /* 36:  */
+	union ex_pl_content content;
+} __packed;
 
 /* exception overview struct */
 #define MD_CORE_TOTAL_NUM   (8)
@@ -276,21 +268,21 @@ typedef struct _ex_exp_PL_log_t {
 #define ECT_SRC_RMPU    (0x1 << 11)
 #define ECT_SRC_C2K     (0x1 << 12)
 
-typedef struct ex_main_reason_t {
+struct ex_main_reason {
 	u32 core_offset;
 	u8 is_offender;
 	char core_name[MD_CORE_NAME_LEN];
-} __packed EX_MAIN_REASON_T;
+} __packed;
 
-typedef struct ex_overview_t {
+struct ex_overview_t {
 	u32 core_num;
-	EX_MAIN_REASON_T main_reson[MD_CORE_TOTAL_NUM];
+	struct ex_main_reason main_reson[MD_CORE_TOTAL_NUM];
 	u32 ect_status;
 	u32 cs_status;
 	u32 md32_status;
-} __packed EX_OVERVIEW_T;
+} __packed;
 
-typedef struct _ccci_msg {
+struct ccci_msg_t {
 	union {
 		u32 magic;	/* For mail box magic number */
 		u32 addr;	/* For stream start addr */
@@ -303,9 +295,9 @@ typedef struct _ccci_msg {
 	};
 	u32 channel;
 	u32 reserved;
-} __packed ccci_msg_t;
+} __packed;
 
-typedef struct dump_debug_info {
+struct debug_info_t {
 	unsigned int type;
 	char *name;
 	char core_name[MD_CORE_NAME_DEBUG];
@@ -323,7 +315,7 @@ typedef struct dump_debug_info {
 			char *ExStr;
 			char offender[9];
 		} fatal_error;
-		ccci_msg_t data;
+		struct ccci_msg_t data;
 		struct {
 			unsigned char execution_unit[9];	/* 8+1 */
 			char file_name[30];
@@ -341,13 +333,13 @@ typedef struct dump_debug_info {
 	};
 	void *ext_mem;
 	size_t ext_size;
-} DEBUG_INFO_T;
+};
 
 struct mdee_dumper_v2 {
 	unsigned int more_info;
-	DEBUG_INFO_T debug_info[MD_CORE_NUM];
+	struct debug_info_t debug_info[MD_CORE_NUM];
 	unsigned char ex_core_num;
-	/* request by modem, change to 2k: include EX_PL_LOG_T*/
+	/* request by modem, change to 2k: include struct ex_PL_log*/
 	unsigned char ex_pl_info[MD_HS1_FAIL_DUMP_SIZE];
 };
 

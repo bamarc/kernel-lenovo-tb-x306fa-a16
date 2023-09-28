@@ -1,16 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2013 Google, Inc.
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
+/*
+ * GenieZone (hypervisor-based seucrity platform) enables hardware protected
+ * and isolated security execution environment, includes
+ * 1. GZ hypervisor
+ * 2. Hypervisor-TEE OS (built-in Trusty OS)
+ * 3. Drivers (ex: debug, communication and interrupt) for GZ and
+ *    hypervisor-TEE OS
+ * 4. GZ and hypervisor-TEE and GZ framework (supporting multiple TEE
+ *    ecosystem, ex: M-TEE, Trusty, GlobalPlatform, ...)
+ */
+/*
+ * This is interrupt driver
+ *
+ * GZ does not support virtual interrupt, interrupt forwarding driver is
+ * need for passing GZ and hypervisor-TEE interrupts
+ */
+
 #include <linux/cpu.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
@@ -24,11 +34,16 @@
 #include <gz-trusty/smcall.h>
 #include <gz-trusty/sm_err.h>
 #include <gz-trusty/trusty.h>
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 #include <linux/irqdomain.h>
 #include <linux/of_irq.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+#define ENABLE_IRQ_DEBUG_LOG (0)
+#if ENABLE_IRQ_DEBUG_LOG
+#define IRQ_DEBUG_LOG_EN
 #endif
+
+#define enable_code 0 /*replace #if 0*/
 
 struct trusty_irq {
 	struct trusty_irq_state *is;
@@ -57,12 +72,10 @@ struct trusty_irq_state {
 
 static int trusty_irq_cpuhp_slot = -1;
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 static struct device_node *spi_node;
 static struct device_node *ppi_node;
 static struct trusty_irq __percpu *trusty_ipi_data[16];
 static int trusty_ipi_init[16];
-#endif
 
 static void trusty_irq_enable_pending_irqs(struct trusty_irq_state *is,
 					   struct trusty_irq_irqset *irqset,
@@ -72,9 +85,11 @@ static void trusty_irq_enable_pending_irqs(struct trusty_irq_state *is,
 	struct trusty_irq *trusty_irq;
 
 	hlist_for_each_entry_safe(trusty_irq, n, &irqset->pending, node) {
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev,
 			"%s: enable pending irq %d, percpu %d, cpu %d\n",
 			__func__, trusty_irq->irq, percpu, smp_processor_id());
+#endif
 		if (percpu)
 			enable_percpu_irq(trusty_irq->irq, 0);
 		else
@@ -97,8 +112,10 @@ static void trusty_irq_enable_irqset(struct trusty_irq_state *is,
 				 __func__, trusty_irq->irq, smp_processor_id());
 			continue;
 		}
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev, "%s: enable percpu irq %d, cpu %d\n",
 			__func__, trusty_irq->irq, smp_processor_id());
+#endif
 		enable_percpu_irq(trusty_irq->irq, 0);
 		trusty_irq->enable = true;
 	}
@@ -118,9 +135,11 @@ static void trusty_irq_disable_irqset(struct trusty_irq_state *is,
 				 smp_processor_id());
 			continue;
 		}
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev, "%s: disable irq %d, percpu %d, cpu %d\n",
 			__func__, trusty_irq->irq, trusty_irq->percpu,
 			smp_processor_id());
+#endif
 		trusty_irq->enable = false;
 		if (trusty_irq->percpu)
 			disable_percpu_irq(trusty_irq->irq);
@@ -134,10 +153,12 @@ static void trusty_irq_disable_irqset(struct trusty_irq_state *is,
 				 trusty_irq->irq, trusty_irq->percpu,
 				 smp_processor_id());
 		}
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev,
 			"%s: disable pending irq %d, percpu %d, cpu %d\n",
 			__func__, trusty_irq->irq, trusty_irq->percpu,
 			smp_processor_id());
+#endif
 		trusty_irq->enable = false;
 		hlist_del(&trusty_irq->node);
 		hlist_add_head(&trusty_irq->node, &irqset->inactive);
@@ -170,9 +191,11 @@ irqreturn_t trusty_irq_handler(int irq, void *data)
 	struct trusty_irq_state *is = trusty_irq->is;
 	struct trusty_irq_irqset *irqset;
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: irq %d, percpu %d, cpu %d, enable %d\n",
 		__func__, irq, trusty_irq->irq, smp_processor_id(),
 		trusty_irq->enable);
+#endif
 
 	if (trusty_irq->percpu) {
 		disable_percpu_irq(irq);
@@ -191,22 +214,29 @@ irqreturn_t trusty_irq_handler(int irq, void *data)
 
 	trusty_enqueue_nop(is->trusty_dev, NULL);
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: irq %d done\n", __func__, irq);
+#endif
 
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 void handle_trusty_ipi(int ipinr)
 {
+	if (ipinr < 0 || ipinr >= 16)
+		return;
+
 	if (trusty_ipi_init[ipinr] == 0)
 		return;
 
-	irq_enter();
-	trusty_irq_handler(ipinr, this_cpu_ptr(trusty_ipi_data[ipinr]));
-	irq_exit();
+	//irq_enter() and irq_exit() are not supported when compiled as .ko
+	/*for kernel-4.19*/
+	//irq_enter();
+	//trusty_irq_handler(ipinr, this_cpu_ptr(trusty_ipi_data[ipinr]));
+	//irq_exit();
+
+	pr_info("%s not supported.\n", __func__);
 }
-#endif
 
 static int trusty_irq_cpu_up(unsigned int cpu, struct hlist_node *node)
 {
@@ -214,7 +244,9 @@ static int trusty_irq_cpu_up(unsigned int cpu, struct hlist_node *node)
 	struct trusty_irq_state *is;
 
 	is = container_of(node, struct trusty_irq_state, cpuhp_node);
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: cpu %d\n", __func__, cpu);
+#endif
 
 	local_irq_save(irq_flags);
 	trusty_irq_enable_irqset(is, this_cpu_ptr(is->percpu_irqs));
@@ -229,7 +261,9 @@ static int trusty_irq_cpu_down(unsigned int cpu, struct hlist_node *node)
 	struct trusty_irq_state *is;
 
 	is = container_of(node, struct trusty_irq_state, cpuhp_node);
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: cpu %d\n", __func__, cpu);
+#endif
 
 	local_irq_save(irq_flags);
 	trusty_irq_disable_irqset(is, this_cpu_ptr(is->percpu_irqs));
@@ -238,7 +272,7 @@ static int trusty_irq_cpu_down(unsigned int cpu, struct hlist_node *node)
 	return 0;
 }
 
-#if 0
+#if enable_code /*#if 0*/
 static int trusty_irq_create_irq_mapping(struct trusty_irq_state *is, int irq)
 {
 	int ret;
@@ -327,9 +361,11 @@ static int trusty_irq_init_normal_irq(struct trusty_irq_state *is, int tirq)
 	unsigned long irq_flags;
 	struct trusty_irq *trusty_irq;
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: irq %d\n", __func__, tirq);
+#endif
 
-#if 0
+#if enable_code /*#if 0*/
 	irq = trusty_irq_create_irq_mapping(is, tirq);
 	if (irq < 0) {
 		dev_info(is->dev,
@@ -342,7 +378,6 @@ static int trusty_irq_init_normal_irq(struct trusty_irq_state *is, int tirq)
 	if (!trusty_irq)
 		return -ENOMEM;
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 	if (spi_node) {
 		struct of_phandle_args oirq;
 
@@ -364,7 +399,6 @@ static int trusty_irq_init_normal_irq(struct trusty_irq_state *is, int tirq)
 			goto err_request_irq;
 		}
 	}
-#endif
 
 	trusty_irq->is = is;
 	trusty_irq->irq = irq;
@@ -374,7 +408,9 @@ static int trusty_irq_init_normal_irq(struct trusty_irq_state *is, int tirq)
 	hlist_add_head(&trusty_irq->node, &is->normal_irqs.inactive);
 	spin_unlock_irqrestore(&is->normal_irqs_lock, irq_flags);
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: tirq=%d, virq=%d\n", __func__, tirq, irq);
+#endif
 
 	ret = request_irq(irq, trusty_irq_handler, IRQF_NO_THREAD,
 			  "trusty", trusty_irq);
@@ -400,8 +436,10 @@ static int trusty_irq_init_per_cpu_irq(struct trusty_irq_state *is, int tirq)
 	unsigned int cpu;
 	struct trusty_irq __percpu *trusty_irq_handler_data;
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: irq %d\n", __func__, tirq);
-#if 0
+#endif
+#if enable_code /*#if 0*/
 	irq = trusty_irq_create_irq_mapping(is, tirq);
 	if (irq <= 0) {
 		dev_info(is->dev,
@@ -428,8 +466,7 @@ static int trusty_irq_init_per_cpu_irq(struct trusty_irq_state *is, int tirq)
 		trusty_irq->percpu_ptr = trusty_irq_handler_data;
 	}
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
-	if (irq < 16) {		/* IPI (SGI) */
+	if (irq >= 0 && irq < 16) {		/* IPI (SGI) */
 		trusty_ipi_data[irq] = trusty_irq_handler_data;
 		trusty_ipi_init[irq] = 1;
 		return 0;
@@ -459,9 +496,10 @@ static int trusty_irq_init_per_cpu_irq(struct trusty_irq_state *is, int tirq)
 		for_each_possible_cpu(cpu)
 			per_cpu_ptr(trusty_irq_handler_data, cpu)->irq = irq;
 	}
-#endif
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(is->dev, "%s: tirq=%d, virq=%d\n", __func__, tirq, irq);
+#endif
 
 	ret = request_percpu_irq(irq, trusty_irq_handler, "trusty",
 				 trusty_irq_handler_data);
@@ -521,7 +559,9 @@ static void trusty_irq_free_irqs(struct trusty_irq_state *is)
 	unsigned int cpu;
 
 	hlist_for_each_entry_safe(irq, n, &is->normal_irqs.inactive, node) {
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev, "%s: irq %d\n", __func__, irq->irq);
+#endif
 		free_irq(irq->irq, irq);
 		hlist_del(&irq->node);
 		kfree(irq);
@@ -531,7 +571,9 @@ static void trusty_irq_free_irqs(struct trusty_irq_state *is)
 				  node) {
 		struct trusty_irq __percpu *trusty_irq_handler_data;
 
+#ifdef IRQ_DEBUG_LOG_EN
 		dev_dbg(is->dev, "%s: percpu irq %d\n", __func__, irq->irq);
+#endif
 		trusty_irq_handler_data = irq->percpu_ptr;
 		free_percpu_irq(irq->irq, trusty_irq_handler_data);
 		for_each_possible_cpu(cpu) {
@@ -544,7 +586,6 @@ static void trusty_irq_free_irqs(struct trusty_irq_state *is)
 	}
 }
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 static void init_irq_node(struct device_node *node)
 {
 	struct device_node *spi;
@@ -567,7 +608,6 @@ static void init_irq_node(struct device_node *node)
 	spi_node = spi;
 	ppi_node = ppi;
 }
-#endif
 
 static int trusty_irq_probe(struct platform_device *pdev)
 {
@@ -582,9 +622,7 @@ static int trusty_irq_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 	init_irq_node(node);
-#endif
 
 	ret = of_property_read_u32(pnode, "tee-id", &tee_id);
 	if (ret != 0 || !is_tee_id(tee_id)) {
@@ -657,7 +695,9 @@ static int trusty_irq_remove(struct platform_device *pdev)
 	unsigned long irq_flags;
 	struct trusty_irq_state *is = platform_get_drvdata(pdev);
 
+#ifdef IRQ_DEBUG_LOG_EN
 	dev_dbg(&pdev->dev, "%s\n", __func__);
+#endif
 
 	ret = cpuhp_state_remove_instance(trusty_irq_cpuhp_slot,
 					  &is->cpuhp_node);
@@ -754,3 +794,5 @@ static void __exit trusty_irq_driver_exit(void)
 
 module_init(trusty_irq_driver_init);
 module_exit(trusty_irq_driver_exit);
+MODULE_LICENSE("GPL");
+

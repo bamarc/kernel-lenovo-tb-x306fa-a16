@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #ifndef AUDIO_RING_BUF_H
@@ -20,14 +12,12 @@
 extern "C" {
 #endif
 
-
 struct audio_ringbuf_t {
 	char    *base;
 	char    *read;
 	char    *write;
 	uint32_t size;
 };
-
 
 uint32_t audio_ringbuf_count(const struct audio_ringbuf_t *rb);
 
@@ -72,11 +62,9 @@ void audio_ringbuf_write_value(
 
 void audio_ringbuf_write_zero(struct audio_ringbuf_t *rb, uint32_t count);
 
-
 void audio_ringbuf_drop_data(struct audio_ringbuf_t *rb, const uint32_t count);
 
 void audio_ringbuf_drop_all(struct audio_ringbuf_t *rb);
-
 
 void audio_ringbuf_compensate_value(
 	struct audio_ringbuf_t *rb,
@@ -88,20 +76,14 @@ void audio_ringbuf_compensate_value_impl(
 	const uint8_t value,
 	const uint32_t count);
 
-
 void audio_ringbuf_rollback(struct audio_ringbuf_t *rb, const uint32_t count);
-
 
 void dynamic_change_ring_buf_size(
 	struct audio_ringbuf_t *rb,
 	uint32_t write_size);
 
-
-
-
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif
-
 #endif /* end of AUDIO_RING_BUF_H */
 

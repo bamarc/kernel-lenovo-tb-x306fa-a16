@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __PORT_RPC_H__
@@ -16,7 +8,7 @@
 
 #include "ccci_core.h"
 #include "port_t.h"
-typedef enum {
+enum RPC_OP_ID {
 	IPC_RPC_CPSVC_SECURE_ALGO_OP = 0x2001,
 	IPC_RPC_GET_SECRO_OP = 0x2002,
 #ifdef CONFIG_MTK_TC1_FEATURE
@@ -58,7 +50,7 @@ typedef enum {
 	IPC_RPC_QUERY_AP_SYS_PROPERTY = 0x400F,
 
 	IPC_RPC_IT_OP = 0x4321,
-} RPC_OP_ID;
+};
 
 struct rpc_pkt {
 	unsigned int len;
@@ -205,29 +197,29 @@ enum {
 #define FS_MEM_OVERFLOW			-7
 
 #define CCCI_SED_LEN_BYTES   16
-typedef struct {
+struct sed_t {
 	unsigned char sed[CCCI_SED_LEN_BYTES];
-} sed_t;
+};
 #define SED_INITIALIZER { {[0 ... CCCI_SED_LEN_BYTES-1] = 0} }
 #define MD_SIM_MAX (16)		/*(MD number * SIM number EACH MD) */
 
-typedef enum {
-	SIM_HOT_PLUG_EINT_NUMBER,
-	SIM_HOT_PLUG_EINT_DEBOUNCETIME,
-	SIM_HOT_PLUG_EINT_POLARITY,
-	SIM_HOT_PLUG_EINT_SENSITIVITY,
-	SIM_HOT_PLUG_EINT_SOCKETTYPE,
-	SIM_HOT_PLUG_EINT_DEDICATEDEN,
-	SIM_HOT_PLUG_EINT_SRCPIN,
+enum sim_hot_plug_eint_queryType {
+	SIM_EINT_NUM,
+	SIM_EINT_DEBOUNCE,
+	SIM_EINT_POLA,
+	SIM_EINT_SENS,
+	SIM_EINT_SOCKE,
+	SIM_EINT_DEDICATEDEN,
+	SIM_EINT_SRCPIN,
 
 	SIM_HOT_PLUG_EINT_MAX,
-} sim_hot_plug_eint_queryType;
+};
 
-typedef enum {
+enum sim_hot_plug_eint_queryErr {
 	ERR_SIM_HOT_PLUG_NULL_POINTER = -13,
 	ERR_SIM_HOT_PLUG_QUERY_TYPE,
 	ERR_SIM_HOT_PLUG_QUERY_STRING,
-} sim_hot_plug_eint_queryErr;
+};
 
 struct eint_struct {
 	/* sync with MD: value type of MD want to get */
@@ -258,4 +250,7 @@ extern int IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata);
 extern bool is_clk_buf_from_pmic(void);
 extern void clk_buf_get_rf_drv_curr(void *rf_drv_curr);
 extern void clk_buf_save_afc_val(unsigned int afcdac);
+extern int ccci_get_adc_val(void);
+
+
 #endif	/* __PORT_RPC_H__ */

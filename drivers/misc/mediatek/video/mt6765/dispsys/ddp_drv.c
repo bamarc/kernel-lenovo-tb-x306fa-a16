@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "ddp_drv"
@@ -99,12 +91,10 @@ static int _disp_init_cmdq_slots(cmdqBackupSlotHandle *pSlot,
 	int count, int init_val)
 {
 	int i;
-
 	cmdqBackupAllocateSlot(pSlot, count);
 
 	for (i = 0; i < count; i++)
 		cmdqBackupWriteSlot(*pSlot, i, init_val);
-
 	return 0;
 }
 
@@ -285,7 +275,7 @@ struct device *disp_get_device(void)
 	return &(mydev.dev);
 }
 
-#if (defined(CONFIG_MTK_TEE_GP_SUPPORT) || \
+#if (defined(CONFIG_TEE) || \
 	defined(CONFIG_TRUSTONIC_TEE_SUPPORT)) && \
 	defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 static struct miscdevice disp_misc_dev;
@@ -409,8 +399,7 @@ static int disp_probe_1(void)
 	unsigned int irq;
 
 	pr_info("disp driver(1) disp_probe_1 begin\n");
-
-#if (defined(CONFIG_MTK_TEE_GP_SUPPORT) || \
+#if (defined(CONFIG_TEE) || \
 	defined(CONFIG_TRUSTONIC_TEE_SUPPORT)) && \
 	defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 	disp_misc_dev.minor = MISC_DYNAMIC_MINOR;
@@ -431,7 +420,6 @@ static int disp_probe_1(void)
 		int status;
 		struct device_node *node = NULL;
 		struct resource res;
-
 		if (!is_ddp_module_has_reg_info(i))
 			continue;
 
@@ -544,16 +532,15 @@ static int disp_probe_1(void)
 static int disp_probe(struct platform_device *pdev)
 {
 	static unsigned int disp_probe_cnt;
-
-	pr_notice("%s: %d\n", __func__, smi_mm_clk_first_get());
-	if (!smi_mm_clk_first_get()) {
+#ifdef CONFIG_MTK_SMI_EXT
+	pr_notice("%s: %d\n", __func__, smi_mm_first_get());
+	if (!smi_mm_first_get()) {
 		pr_notice("SMI not start probe\n");
 		return -EPROBE_DEFER;
 	}
-
+#endif
 	if (disp_probe_cnt != 0)
 		return 0;
-
 	pr_info("disp driver(1) disp_probe begin\n");
 
 	/* save pdev for disp_probe_1 */
@@ -575,7 +562,7 @@ static int disp_probe(struct platform_device *pdev)
 
 static int disp_remove(struct platform_device *pdev)
 {
-#if (defined(CONFIG_MTK_TEE_GP_SUPPORT) || \
+#if (defined(CONFIG_TEE) || \
 	defined(CONFIG_TRUSTONIC_TEE_SUPPORT)) && \
 	defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)
 	misc_deregister(&disp_misc_dev);

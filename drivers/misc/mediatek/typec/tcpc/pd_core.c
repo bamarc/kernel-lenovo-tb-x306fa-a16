@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Power Delivery Core Driver
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/of.h>
@@ -21,11 +11,6 @@
 #include "inc/tcpci_typec.h"
 #include "inc/tcpci_event.h"
 #include "inc/pd_policy_engine.h"
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
-#include <linux/usb/class-dual-role.h>
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 
 /* From DTS */
 
@@ -66,8 +51,10 @@ static inline void pd_parse_pdata_bat_info(
 		pr_err("%s get bat,mfrs fail\n", __func__);
 		mstring = "no_bat_mfrs_string";
 	}
-	snprintf(mfrs_info->mfrs_string,
+	ret = snprintf(mfrs_info->mfrs_string,
 		strlen(mstring)+1, "%s", mstring);
+	if (ret < 0 || ret >= (strlen(mstring)+1))
+		pr_info("%s-%d snprintf fail\n", __func__, __LINE__);
 #endif	/* CONFIG_USB_PD_REV30_MFRS_INFO_LOCAL */
 
 	ret = of_property_read_u32(sub, "bat,design_cap", &design_cap);
@@ -337,8 +324,10 @@ static inline void pd_parse_pdata_mfrs(
 		mstring = "no_mfrs_string";
 		pr_err("%s get pd mfrs fail\n", __func__);
 	}
-	snprintf(mfrs_info->mfrs_string,
+	ret = snprintf(mfrs_info->mfrs_string,
 		strlen(mstring)+1, "%s", mstring);
+	if (ret < 0 || ret >= (strlen(mstring)+1))
+		pr_info("%s-%d snprintf fail\n", __func__, __LINE__);
 
 	pr_info("%s PD mfrs_string = %s\n",
 		__func__, mfrs_info->mfrs_string);
@@ -747,7 +736,7 @@ int pd_reset_protocol_layer(struct pd_port *pd_port, bool sop_only)
 	pe_data->cap_counter = 0;
 #endif	/* CONFIG_USB_PD_PE_SOURCE */
 
-	pe_data->explicit_contract = 0;
+	pe_data->explicit_contract = false;
 	pe_data->local_selected_cap = 0;
 	pe_data->remote_selected_cap = 0;
 	pe_data->during_swap = 0;
@@ -821,17 +810,19 @@ int pd_set_data_role(struct pd_port *pd_port, uint8_t dr)
 {
 	pd_port->data_role = dr;
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	/* dual role usb--> 0:ufp, 1:dfp */
 	pd_port->tcpc_dev->dual_role_mode = pd_port->data_role;
 	/* dual role usb --> 0: Device, 1: Host */
 	pd_port->tcpc_dev->dual_role_dr = !(pd_port->data_role);
-	dual_role_instance_changed(pd_port->tcpc_dev->dr_usb);
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
+	if (pd_port->tcpc_dev->dual_role_dr == PD_ROLE_UFP)
+		pd_port->tcpc_dev->typec_caps.data = TYPEC_PORT_UFP;
+	else
+		pd_port->tcpc_dev->typec_caps.data = TYPEC_PORT_DFP;
 
 	tcpci_notify_role_swap(pd_port->tcpc_dev, TCP_NOTIFY_DR_SWAP, dr);
+	typec_set_data_role(pd_port->tcpc_dev->typec_port,
+			    pd_port->tcpc_dev->dual_role_dr ==
+			    DUAL_ROLE_PROP_DR_HOST ? TYPEC_HOST : TYPEC_DEVICE);
 	return pd_update_msg_header(pd_port);
 }
 
@@ -845,14 +836,13 @@ int pd_set_power_role(struct pd_port *pd_port, uint8_t pr)
 		return ret;
 
 	pd_notify_pe_pr_changed(pd_port);
+	if (pd_port->tcpc_dev->dual_role_pr == DUAL_ROLE_PROP_PR_SRC)
+		pd_port->tcpc_dev->typec_caps.type = TYPEC_PORT_SRC;
+	else
+		pd_port->tcpc_dev->typec_caps.type = TYPEC_PORT_SNK;
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	/* 0:sink, 1: source */
 	pd_port->tcpc_dev->dual_role_pr = !(pd_port->power_role);
-	dual_role_instance_changed(pd_port->tcpc_dev->dr_usb);
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 
 	tcpci_notify_role_swap(pd_port->tcpc_dev, TCP_NOTIFY_PR_SWAP, pr);
 	return ret;
@@ -894,13 +884,7 @@ int pd_set_vconn(struct pd_port *pd_port, uint8_t role)
 
 	PE_DBG("%s:%d\r\n", __func__, role);
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	pd_port->tcpc_dev->dual_role_vconn = en_role;
-	dual_role_instance_changed(pd_port->tcpc_dev->dr_usb);
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
-
 	pd_port->vconn_role = role;
 	tcpci_notify_role_swap(pd_port->tcpc_dev,
 		TCP_NOTIFY_VCONN_SWAP, en_role);
@@ -980,6 +964,7 @@ int pd_reset_local_hw(struct pd_port *pd_port)
 	pd_port->state_machine = PE_STATE_MACHINE_NORMAL;
 
 	pd_set_data_role(pd_port, dr);
+	pd_init_spec_revision(pd_port);
 	pd_dpm_notify_pe_hardreset(pd_port);
 	PE_DBG("reset_local_hw\r\n");
 
@@ -1009,8 +994,8 @@ void pd_handle_first_pd_command(struct pd_port *pd_port)
 	pd_sync_sop_spec_revision(pd_port);
 #endif	/* CONFIG_USB_PD_REV30 */
 
-	pd_port->pe_data.pd_connected = 1;
-	pd_port->pe_data.pd_prev_connected = 1;
+	pd_port->pe_data.pd_connected = true;
+	pd_port->pe_data.pd_prev_connected = true;
 }
 
 void pd_handle_hard_reset_recovery(struct pd_port *pd_port)
@@ -1184,7 +1169,7 @@ int pd_send_hard_reset(struct pd_port *pd_port)
 	struct tcpc_device *tcpc_dev = pd_port->tcpc_dev;
 
 	PE_DBG("Send HARD Reset\r\n");
-	__pm_wakeup_event(&tcpc_dev->attach_wake_lock, 6000);
+	__pm_wakeup_event(tcpc_dev->attach_wake_lock, 6000);
 
 	pd_port->pe_data.hard_reset_counter++;
 	pd_notify_pe_send_hard_reset(pd_port);
@@ -1373,6 +1358,33 @@ int pd_update_connect_state(struct pd_port *pd_port, uint8_t state)
 
 	pd_port->pd_connect_state = state;
 	PE_INFO("pd_state=%d\r\n", state);
+
+	if (!pd_port->tcpc_dev->partner) {
+		/* Make sure we don't report stale identity information */
+		memset(&pd_port->tcpc_dev->partner_ident, 0,
+			sizeof(pd_port->tcpc_dev->partner_ident));
+		pd_port->tcpc_dev->partner_desc.identity =
+					      &pd_port->tcpc_dev->partner_ident;
+		pd_port->tcpc_dev->partner_desc.usb_pd =
+						  pd_port->tcpc_dev->pd_capable;
+		pd_port->tcpc_dev->partner =
+			typec_register_partner(pd_port->tcpc_dev->typec_port,
+					      &pd_port->tcpc_dev->partner_desc);
+		if (!pd_port->tcpc_dev->partner)
+			PE_INFO("register partner fail\r\n");
+	}
+
+	typec_set_data_role(pd_port->tcpc_dev->typec_port,
+			    pd_port->tcpc_dev->dual_role_dr ==
+			    DUAL_ROLE_PROP_DR_HOST ? TYPEC_HOST : TYPEC_DEVICE);
+	typec_set_pwr_role(pd_port->tcpc_dev->typec_port,
+			   pd_port->tcpc_dev->dual_role_pr ==
+			   DUAL_ROLE_PROP_PR_SRC ? TYPEC_SOURCE : TYPEC_SINK);
+	typec_set_vconn_role(pd_port->tcpc_dev->typec_port,
+				pd_port->tcpc_dev->dual_role_pr ==
+				DUAL_ROLE_PROP_VCONN_SUPPLY_YES ?
+				TYPEC_SOURCE : TYPEC_SINK);
+
 	return tcpci_notify_pd_state(pd_port->tcpc_dev, state);
 }
 
@@ -1392,13 +1404,17 @@ void pd_set_sink_tx(struct pd_port *pd_port, uint8_t cc)
 	if (cc == PD30_SINK_TX_OK &&
 		pd_port->pe_data.pd_traffic_control != PD_SINK_TX_OK) {
 		PE_INFO("sink_tx_ok\r\n");
+		tcpci_lock_typec(pd_port->tcpc_dev);
 		tcpci_set_cc(pd_port->tcpc_dev, cc);
+		tcpci_unlock_typec(pd_port->tcpc_dev);
 		pd_port->pe_data.pd_traffic_control = PD_SINK_TX_OK;
 		pd_disable_timer(pd_port, PD_TIMER_SINK_TX);
 	} else if (cc == PD30_SINK_TX_NG &&
 		pd_port->pe_data.pd_traffic_control == PD_SINK_TX_OK) {
 		PE_INFO("sink_tx_ng\r\n");
+		tcpci_lock_typec(pd_port->tcpc_dev);
 		tcpci_set_cc(pd_port->tcpc_dev, cc);
+		tcpci_unlock_typec(pd_port->tcpc_dev);
 		pd_port->pe_data.pd_traffic_control = PD_SINK_TX_NG;
 		pd_enable_timer(pd_port, PD_TIMER_SINK_TX);
 	}
@@ -1410,7 +1426,7 @@ void pd_sync_sop_spec_revision(struct pd_port *pd_port)
 #ifdef CONFIG_USB_PD_REV30_SYNC_SPEC_REV
 	uint8_t rev = pd_get_msg_hdr_rev(pd_port);
 
-	if (!pd_port->pe_data.pd_prev_connected) {
+	if (!pd_port->pe_data.pd_connected) {
 		pd_port->pd_revision[0] = MIN(PD_REV30, rev);
 		pd_port->pd_revision[1] = MIN(pd_port->pd_revision[1], rev);
 

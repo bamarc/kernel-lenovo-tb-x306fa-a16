@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #include "mtk_cpufreq_struct.h"
@@ -976,7 +968,6 @@
 #define CPU_DVFS_VOLT13_VPROC_CCI_C62DLY    65625           /* 10uV */
 #define CPU_DVFS_VOLT14_VPROC_CCI_C62DLY    62500           /* 10uV */
 #define CPU_DVFS_VOLT15_VPROC_CCI_C62DLY    60000           /* 10uV */
-
 /* DVFS OPP table */
 #define OPP_TBL(cluster, seg, lv, vol)	\
 static struct mt_cpu_freq_info opp_tbl_##cluster##_e##lv##_0[] = {        \
@@ -1462,7 +1453,6 @@ static struct mt_cpu_freq_method opp_tbl_method_LL_C62LY[] = {
 	FP(4,	1),
 	FP(4,	2),
 };
-
 
 static struct mt_cpu_freq_method opp_tbl_method_CCI_C62LY[] = {
 	/* POS,	CLK */

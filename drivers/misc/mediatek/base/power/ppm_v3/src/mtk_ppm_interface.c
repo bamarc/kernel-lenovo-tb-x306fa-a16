@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/proc_fs.h>
@@ -61,7 +53,7 @@ static int ppm_func_debug_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_func_debug_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int func_dbg_lv;
+	unsigned int func_dbg_lv = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 
@@ -87,7 +79,7 @@ static int ppm_debug_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_debug_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int dbg_lv;
+	unsigned int dbg_lv = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 
@@ -116,7 +108,7 @@ static int ppm_enabled_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_enabled_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int enabled;
+	unsigned int enabled = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 
@@ -172,7 +164,7 @@ static int ppm_exclusive_core_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_exclusive_core_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int mask;
+	unsigned int mask = 0;
 	int cpu;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
@@ -460,7 +452,8 @@ int ppm_procfs_init(void)
 	}
 
 	for_each_ppm_clusters(i) {
-		sprintf(str, "dump_cluster_%d_dvfs_table", i);
+		if (sprintf(str, "dump_cluster_%d_dvfs_table", i) == 0)
+			continue;
 
 		if (!proc_create_data(str, 0644,
 			dir, &ppm_dump_dvfs_table_proc_fops,

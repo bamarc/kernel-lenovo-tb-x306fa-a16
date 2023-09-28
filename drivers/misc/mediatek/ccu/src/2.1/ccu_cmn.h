@@ -1,16 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
-
 #ifndef __CCU_CMN_H__
 #define __CCU_CMN_H__
 
@@ -40,6 +31,7 @@ struct ccu_device_s {
 	struct mutex user_mutex;
 	struct mutex ion_client_mutex;
 	struct mutex dev_mutex;
+	struct mutex clk_mutex;
 	u8 *i2c_dma_vaddr;
 	dma_addr_t i2c_dma_paddr;
 	uint32_t i2c_dma_mva;

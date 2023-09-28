@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -71,7 +60,7 @@ static void StartAudioFMI2SAWBHardware(struct snd_pcm_substream *substream);
 static void StopAudioFMI2SAWBHardware(struct snd_pcm_substream *substream);
 static int mtk_fm_i2s_awb_probe(struct platform_device *pdev);
 static int mtk_fm_i2s_awb_pcm_close(struct snd_pcm_substream *substream);
-static int mtk_afe_fm_i2s_awb_probe(struct snd_soc_platform *platform);
+static int mtk_afe_fm_i2s_awb_component_probe(struct snd_soc_component *component);
 
 static struct snd_pcm_hardware mtk_mgrrx_awb_hardware = {
 	.info = (SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
@@ -298,16 +287,19 @@ static int mtk_capture_fm_i2s_pcm_trigger(struct snd_pcm_substream *substream,
 }
 
 static int mtk_fm_i2s_awb_pcm_copy(struct snd_pcm_substream *substream,
-				   int channel, snd_pcm_uframes_t pos,
-				   void __user *dst, snd_pcm_uframes_t count)
+				   int channel,
+				   unsigned long pos,
+				   void __user *buf,
+				   unsigned long bytes)
 {
-	return mtk_memblk_copy(substream, channel, pos, dst, count,
+	return mtk_memblk_copy(substream, channel, pos, buf, bytes,
 			       FM_I2S_AWB_Control_context, fm_capture_mem_blk);
 }
 
 static int mtk_capture_pcm_silence(struct snd_pcm_substream *substream,
-				   int channel, snd_pcm_uframes_t pos,
-				   snd_pcm_uframes_t count)
+				   int channel,
+				   unsigned long pos,
+				   unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -330,13 +322,15 @@ static struct snd_pcm_ops mtk_fm_i2s_awb_ops = {
 	.prepare = mtk_fm_i2s_awb_pcm_prepare,
 	.trigger = mtk_capture_fm_i2s_pcm_trigger,
 	.pointer = mtk_awb_pcm_pointer,
-	.copy = mtk_fm_i2s_awb_pcm_copy,
-	.silence = mtk_capture_pcm_silence,
+	.copy_user = mtk_fm_i2s_awb_pcm_copy,
+	.fill_silence = mtk_capture_pcm_silence,
 	.page = mtk_fm_i2s_capture_pcm_page,
 };
 
-static struct snd_soc_platform_driver mtk_soc_platform = {
-	.ops = &mtk_fm_i2s_awb_ops, .probe = mtk_afe_fm_i2s_awb_probe,
+static struct snd_soc_component_driver mtk_soc_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_fm_i2s_awb_ops,
+	.probe = mtk_afe_fm_i2s_awb_component_probe,
 };
 
 static int mtk_fm_i2s_awb_probe(struct platform_device *pdev)
@@ -350,21 +344,25 @@ static int mtk_fm_i2s_awb_probe(struct platform_device *pdev)
 
 	pr_debug("%s(), mem_blk %d\n", __func__, fm_capture_mem_blk);
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_FM_I2S_AWB_PCM);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
-	return snd_soc_register_platform(&pdev->dev, &mtk_soc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_afe_fm_i2s_awb_probe(struct snd_soc_platform *platform)
+static int mtk_afe_fm_i2s_awb_component_probe(struct snd_soc_component *component)
 {
-	pr_debug("mtk_afe_fm_i2s_awb_probe\n");
-	AudDrv_Allocate_mem_Buffer(platform->dev, fm_capture_mem_blk,
+	pr_debug("%s\n", __func__);
+	AudDrv_Allocate_mem_Buffer(component->dev, fm_capture_mem_blk,
 				   FM_I2S_MAX_BUFFER_SIZE);
 	Awb_Capture_dma_buf = Get_Mem_Buffer(fm_capture_mem_blk);
 	return 0;
@@ -372,7 +370,7 @@ static int mtk_afe_fm_i2s_awb_probe(struct snd_soc_platform *platform)
 
 static int mtk_fm_i2s_awb_remove(struct platform_device *pdev)
 {
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

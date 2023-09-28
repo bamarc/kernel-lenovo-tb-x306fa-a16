@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __MMDVFS_CONFIG_MT6761_H__
@@ -24,7 +16,6 @@
 
 struct mmdvfs_profile_mask qos_apply_profiles[] = {
 /* #ifdef MMDVFS_QOS_SUPPORT */
-#if 1
 	/* ISP for opp0 */
 	{"ISP",
 		SMI_BWC_SCEN_CAM_PV,
@@ -63,12 +54,6 @@ struct mmdvfs_profile_mask qos_apply_profiles[] = {
 	{"DEBUG",
 		0,
 		MMDVFS_FINE_STEP_UNREQUEST },
-#else
-	/* debug entry */
-	{"DEBUG",
-		QOS_ALL_SCENARIO,
-		0 },
-#endif
 };
 
 /* Part II MMDVFS Scenario's Step Confuguration */

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef __MT_MUSB_REG_H__
@@ -522,19 +514,6 @@ static inline void musb_write_txfunaddr(void __iomem *mbase,
 	} else {
 		musb_writew(mbase, MUSB_TXFUNCADDR + 8 * epnum, qh_addr_reg);
 	}
-}
-
-static inline void musb_write_txfunaddr_split(void __iomem *mbase,
-						u8 epnum, u8 qh_addr_reg,
-						u16 offset)
-{
-	u16 new_qh_addr_reg  = (qh_addr_reg | offset);
-
-	DBG(4, "%s ep%d 0x%X 0x%X 0x%x\n", __func__, epnum, qh_addr_reg,
-							new_qh_addr_reg,
-							offset);
-
-	musb_writew(mbase, MUSB_TXFUNCADDR + 8 * epnum, new_qh_addr_reg);
 }
 
 static inline void musb_write_txhubaddr(void __iomem *mbase,

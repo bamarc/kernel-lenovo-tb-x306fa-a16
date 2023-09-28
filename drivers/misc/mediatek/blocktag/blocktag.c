@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #define DEBUG 1
@@ -18,11 +10,12 @@
 #include <linux/slab.h>
 #include <linux/time.h>
 #include <linux/cpumask.h>
-#include <linux/cputime.h>
+#include <linux/sched/cputime.h>
 #include <linux/tick.h>
 #include <linux/kernel_stat.h>
 #include <linux/sched.h>
 #include <linux/mutex.h>
+#include <linux/proc_fs.h>
 #include <linux/spinlock.h>
 #include <linux/spinlock_types.h>
 #include <linux/vmalloc.h>
@@ -30,6 +23,7 @@
 #include <linux/blk_types.h>
 #include <linux/module.h>
 #include <linux/vmstat.h>
+#include <linux/types.h>
 
 #define BLOCKIO_MIN_VER	"3.09"
 
@@ -76,17 +70,16 @@ do { \
 #define BLOCKIO_AEE_BUFFER_SIZE (300 * 1024)
 char blockio_aee_buffer[BLOCKIO_AEE_BUFFER_SIZE];
 
-/* debugfs dentries */
-struct dentry *mtk_btag_droot;
-struct dentry *mtk_btag_dlog;
+/* procfs dentries */
+struct proc_dir_entry *btag_proc_root;
+
+static int mtk_btag_init_procfs(void);
 
 /* mini context for major embedded storage only */
 #define MICTX_PROC_CMD_BUF_SIZE (1)
 static struct mtk_btag_mictx_struct *mtk_btag_mictx;
 static bool mtk_btag_mictx_ready;
 static bool mtk_btag_mictx_debug;
-
-static void mtk_btag_init_debugfs(void);
 
 /* blocktag */
 static DEFINE_MUTEX(mtk_btag_list_lock);
@@ -160,11 +153,34 @@ void mtk_btag_pidlog_insert(struct mtk_btag_pidlogger *pidlog, pid_t pid,
 }
 EXPORT_SYMBOL_GPL(mtk_btag_pidlog_insert);
 
+void mtk_mq_btag_pidlog_insert(struct mtk_btag_pidlogger *pidlog, pid_t pid,
+	__u32 len, int write, bool ext_sd)
+{
+	int i;
+	struct mtk_btag_pidlogger_entry *pe;
+	struct mtk_btag_pidlogger_entry_rw *prw;
+
+	for (i = 0; i < BLOCKTAG_PIDLOG_ENTRIES; i++) {
+		pe = &pidlog->info[i];
+		if (!strncmp(pe->comm, "kworker", strlen("kworker")) ||
+			(pe->pid == pid) || (pe->pid == 0)) {
+			pe->pid = pid;
+			BUILD_BUG_ON(sizeof(pe->comm) != TASK_COMM_LEN);
+			strncpy(pe->comm, current->comm, sizeof(pe->comm));
+			prw = (write) ? &pe->w : &pe->r;
+			prw->count++;
+			prw->length += len;
+			break;
+		}
+	}
+}
+EXPORT_SYMBOL_GPL(mtk_mq_btag_pidlog_insert);
+
 static void mtk_btag_pidlog_add(struct request_queue *q, struct bio *bio,
 	unsigned short pid, __u32 len)
 {
 	int write = bio_data_dir(bio);
-	int major = bio->bi_bdev ? MAJOR(bio->bi_bdev->bd_dev) : 0;
+	int major = bio->bi_disk ? MAJOR(bio_dev(bio)) : 0;
 
 	if (pid != 0xFFFF && major) {
 #ifdef CONFIG_MTK_UFS_BLOCK_IO_LOG
@@ -174,7 +190,7 @@ static void mtk_btag_pidlog_add(struct request_queue *q, struct bio *bio,
 		}
 #endif
 #ifdef CONFIG_MMC_BLOCK_IO_LOG
-		if (major == MMC_BLOCK_MAJOR || major == BLOCK_EXT_MAJOR) {
+		if (major == MMC_BLOCK_MAJOR) {
 			mtk_btag_pidlog_add_mmc(q, pid, len, write);
 			return;
 		}
@@ -299,8 +315,9 @@ void mtk_btag_vmstat_eval(struct mtk_btag_vmstat *vm)
 
 	for_each_online_cpu(cpu) {
 		this = &per_cpu(vm_event_states, cpu);
-		vm->fmflt += this->event[PGFMFAULT];
+		vm->fmflt += this->event[PGMAJFAULT];
 	}
+
 }
 EXPORT_SYMBOL_GPL(mtk_btag_vmstat_eval);
 
@@ -323,7 +340,6 @@ void mtk_btag_mictx_dump(void)
 		iostat.reqcnt_r, iostat.reqcnt_w,
 		iostat.reqsize_r, iostat.reqsize_w);
 }
-
 /* evaluate pidlog trace from context */
 void mtk_btag_pidlog_eval(struct mtk_btag_pidlogger *pl,
 	struct mtk_btag_pidlogger *ctx_pl)
@@ -344,38 +360,37 @@ void mtk_btag_pidlog_eval(struct mtk_btag_pidlogger *pl,
 
 	if (mtk_btag_mictx_debug)
 		mtk_btag_mictx_dump();
-
 }
 EXPORT_SYMBOL_GPL(mtk_btag_pidlog_eval);
 
 static __u64 mtk_btag_cpu_idle_time(int cpu)
 {
-	u64 idle, idle_time = -1ULL;
+	u64 idle, idle_usecs = -1ULL;
 
 	if (cpu_online(cpu))
-		idle_time = get_cpu_idle_time_us(cpu, NULL);
+		idle_usecs = get_cpu_idle_time_us(cpu, NULL);
 
-	if (idle_time == -1ULL)
+	if (idle_usecs == -1ULL)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.idle */
 		idle = kcpustat_cpu(cpu).cpustat[CPUTIME_IDLE];
 	else
-		idle = usecs_to_cputime64(idle_time);
+		idle = idle_usecs * NSEC_PER_USEC;
 
 	return idle;
 }
 
 static __u64 mtk_btag_cpu_iowait_time(int cpu)
 {
-	__u64 iowait, iowait_time = -1ULL;
+	__u64 iowait, iowait_usecs = -1ULL;
 
 	if (cpu_online(cpu))
-		iowait_time = get_cpu_iowait_time_us(cpu, NULL);
+		iowait_usecs = get_cpu_iowait_time_us(cpu, NULL);
 
-	if (iowait_time == -1ULL)
+	if (iowait_usecs == -1ULL)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.iowait */
 		iowait = kcpustat_cpu(cpu).cpustat[CPUTIME_IOWAIT];
 	else
-		iowait = usecs_to_cputime64(iowait_time);
+		iowait = iowait_usecs * NSEC_PER_USEC;
 
 	return iowait;
 }
@@ -398,13 +413,13 @@ void mtk_btag_cpu_eval(struct mtk_btag_cpu *cpu)
 		softirq += kcpustat_cpu(i).cpustat[CPUTIME_SOFTIRQ];
 	}
 
-	cpu->user = cputime64_to_clock_t(user);
-	cpu->nice = cputime64_to_clock_t(nice);
-	cpu->system = cputime64_to_clock_t(system);
-	cpu->idle = cputime64_to_clock_t(idle);
-	cpu->iowait = cputime64_to_clock_t(iowait);
-	cpu->irq = cputime64_to_clock_t(irq);
-	cpu->softirq = cputime64_to_clock_t(softirq);
+	cpu->user = nsec_to_clock_t(user);
+	cpu->nice = nsec_to_clock_t(nice);
+	cpu->system = nsec_to_clock_t(system);
+	cpu->idle = nsec_to_clock_t(idle);
+	cpu->iowait = nsec_to_clock_t(iowait);
+	cpu->irq = nsec_to_clock_t(irq);
+	cpu->softirq = nsec_to_clock_t(softirq);
 }
 EXPORT_SYMBOL_GPL(mtk_btag_cpu_eval);
 
@@ -481,7 +496,7 @@ static void mtk_btag_klog_entry(char **ptr, int *len, struct mtk_btag_trace *tr)
 		if (*len < 0)
 			return;
 	}
-
+	//if (!tr->throughput.w.usage || !tr->throughput.r.usage)
 	n = snprintf(*ptr, *len, biolog_fmt,
 		tr->workload.percent,
 		tr->workload.usage,
@@ -913,8 +928,6 @@ static ssize_t mtk_btag_mictx_sub_write(struct file *file,
 err:
 	return -1;
 }
-
-/* The debugfs functions are optimized away when CONFIG_DEBUG_FS isn't set. */
 static int mtk_btag_mctx_sub_show(struct seq_file *s, void *data)
 {
 	seq_puts(s, "<MTK Blocktag Mini Context>\n");
@@ -995,43 +1008,25 @@ struct mtk_blocktag *mtk_btag_alloc(const char *name,
 	}
 	memset(btag->ctx.priv, 0, ctx_size * ctx_count);
 
-	/* debugfs dentries */
-	mtk_btag_init_debugfs();
-	btag->dentry.droot = debugfs_create_dir(name, mtk_btag_droot);
+	/* procfs dentries */
+	mtk_btag_init_procfs();
+	btag->dentry.droot = proc_mkdir(name, btag_proc_root);
 
-	if (IS_ERR(btag->dentry.droot)) {
-		pr_warn("[BLOCK_TAG] %s: fail to create debugfs root\n", name);
+	if (IS_ERR(btag->dentry.droot))
 		goto out;
-	}
 
-	btag->dentry.dmem = debugfs_create_u32("used_mem", 0440,
-		btag->dentry.droot, &btag->used_mem);
-
-	if (IS_ERR(btag->dentry.dmem))
-		pr_warn("[BLOCK_TAG] %s: fail to create used_mem at debugfs\n",
-			name);
-
-	btag->dentry.dklog = debugfs_create_u32("klog_enable", 0660,
-		btag->dentry.droot, &btag->klog_enable);
-
-	if (IS_ERR(btag->dentry.dklog))
-		pr_warn(
-	"[BLOCK_TAG] %s: fail to create klog_enable at debugfs\n", name);
-
-	btag->dentry.dlog = debugfs_create_file("blockio", S_IFREG | 0444,
-		btag->dentry.droot, (void *)0, &mtk_btag_sub_fops);
+	btag->dentry.dlog = proc_create("blockio", S_IFREG | 0444,
+		btag->dentry.droot, &mtk_btag_sub_fops);
 
 	if (IS_ERR(btag->dentry.dlog))
-		pr_warn("[BLOCK_TAG] %s: fail to create blockio at debugfs\n",
-			name);
+		goto out;
 
-	btag->dentry.dlog_mictx = debugfs_create_file("blockio_mictx",
+	btag->dentry.dlog_mictx = proc_create("blockio_mictx",
 		S_IFREG | 0444,
-		btag->dentry.droot, (void *)0, &mtk_btag_mictx_sub_fops);
+		btag->dentry.droot, &mtk_btag_mictx_sub_fops);
 
 	if (IS_ERR(btag->dentry.dlog_mictx))
-		pr_info("[BLOCK_TAG] %s: fail to create blockio_mictx at debugfs\n",
-			name);
+		goto out;
 
 out:
 	spin_lock_init(&btag->prbuf.lock);
@@ -1047,7 +1042,6 @@ void mtk_btag_free(struct mtk_blocktag *btag)
 		return;
 
 	list_del(&btag->list);
-	debugfs_remove_recursive(btag->dentry.droot);
 	kfree(btag->ctx.priv);
 	kfree(btag->rt.trace);
 	kfree(btag);
@@ -1161,24 +1155,31 @@ static const struct file_operations mtk_btag_main_fops = {
 	.write		= mtk_btag_main_write,
 };
 
-static void mtk_btag_init_debugfs(void)
+static int mtk_btag_init_procfs(void)
 {
-	if (mtk_btag_droot)
-		return;
+	struct proc_dir_entry *proc_entry;
+	kuid_t uid;
+	kgid_t gid;
 
-	mtk_btag_droot = debugfs_create_dir("blocktag", NULL);
-	if (IS_ERR(mtk_btag_droot)) {
-		pr_warn("[BLOCK_TAG] fail to create debugfs root: blocktag\n");
-		mtk_btag_droot = NULL;
-		return;
-	}
+	if (btag_proc_root)
+		return 0;
 
-	mtk_btag_dlog = debugfs_create_file("blockio", S_IFREG | 0444, NULL,
-		(void *)0, &mtk_btag_main_fops);
-	if (IS_ERR(mtk_btag_dlog))
-		pr_warn(
-		"[BLOCK_TAG] blocktag: fail to create log at debugfs\n");
+	uid = make_kuid(&init_user_ns, 0);
+	gid = make_kgid(&init_user_ns, 1001);
+
+	btag_proc_root = proc_mkdir("blocktag", NULL);
+
+	proc_entry = proc_create("blockio", S_IFREG | 0444, btag_proc_root,
+			      &mtk_btag_main_fops);
+
+	if (proc_entry)
+		proc_set_user(proc_entry, uid, gid);
+	else
+		pr_info("[BLOCK_TAG} %s: failed to initialize procfs", __func__);
+
+	return 0;
 }
+
 
 static inline
 struct mtk_btag_mictx_struct *mtk_btag_mictx_get_ctx(void)
@@ -1203,7 +1204,6 @@ void mtk_btag_mictx_eval_tp(
 		return;
 
 	tprw = (write) ? &ctx->tp.w : &ctx->tp.r;
-
 	spin_lock_irqsave(&ctx->lock, flags);
 	tprw->size += size;
 	tprw->usage += usage;
@@ -1238,7 +1238,8 @@ void mtk_btag_mictx_eval_req(
 	spin_unlock_irqrestore(&ctx->lock, flags);
 }
 
-void mtk_btag_mictx_update_ctx(__u32 q_depth)
+void mtk_btag_mictx_update_ctx(
+	__u32 q_depth)
 {
 	struct mtk_btag_mictx_struct *ctx;
 	unsigned long flags;
@@ -1353,6 +1354,7 @@ void mtk_btag_mictx_enable(int enable)
 		spin_lock_init(&mtk_btag_mictx->lock);
 		mtk_btag_mictx_reset(mtk_btag_mictx, 0);
 		mtk_btag_mictx_ready = 1;
+
 	} else {
 		if (!mtk_btag_mictx)
 			return;
@@ -1366,13 +1368,13 @@ void mtk_btag_mictx_enable(int enable)
 static int __init mtk_btag_init(void)
 {
 	mtk_btag_pidlogger_init();
-	mtk_btag_init_debugfs();
+	mtk_btag_init_procfs();
 	return 0;
 }
 
 static void __exit mtk_btag_exit(void)
 {
-	debugfs_remove(mtk_btag_dlog);
+	proc_remove(btag_proc_root);
 }
 
 module_init(mtk_btag_init);

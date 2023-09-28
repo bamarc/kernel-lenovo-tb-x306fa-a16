@@ -24,7 +24,18 @@
 
 #####################################
 # MT67xx chipset group
+CMDQ_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
+ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
+	MTK_PLATFORM := mt6765
+else
+	MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
+endif
 
+# remove this after k79 config CONFIG_MACH_MT6779 & CONFIG_MTK_PLATFORM in defconfig
+ifeq ($(CONFIG_MTK_DISP_PLATFORM), "mt6779")
+	CONFIG_MACH_MT6779 := y
+	MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_DISP_PLATFORM))
+endif
 
 #####################################
 # Add new chipset groups here
@@ -65,9 +76,7 @@ obj-y += wdma20/
 endif
 endif
 
-ifneq (y, $(filter y, $(CONFIG_MACH_MT6757) $(CONFIG_MACH_KIBOPLUS)))
 obj-y += layering_rule_base/
-endif
 
 ccflags-y += \
 				-I$(srctree)/drivers/misc/mediatek/video/include     \
@@ -82,11 +91,7 @@ ifeq (y, $(filter y, $(CONFIG_MACH_MT6799) $(CONFIG_MACH_MT6759) \
 ccflags-y += \
 				-I$(srctree)/drivers/misc/mediatek/cmdq/v3/
 
-ifeq ($(CONFIG_MACH_MT6761),y)
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/mt6765/
-else
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/$(MTK_PLATFORM)/
-endif
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/$(CMDQ_PLATFORM)/
 else
 ccflags-y += \
 				-I$(srctree)/drivers/misc/mediatek/cmdq/v2/ \
@@ -98,13 +103,23 @@ obj-y += mtkfb_dummy.o
 endif
 
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/mmp/
-subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/m4u/$(MTK_PLATFORM) \
 
+ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
+	subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/m4u/mt6761
+else
+	subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/m4u/$(MTK_PLATFORM)
+endif
 
 ccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc
 
-ccflags-y += -I$(srctree)/drivers/staging/android/ion \
-             -I$(srctree)/drivers/staging/android/ion/mtk
+ifeq ($(CONFIG_MTK_ION),y)
+ccflags-y += -I$(srctree)/drivers/staging/android/mtk_ion \
+             -I$(srctree)/drivers/staging/android/mtk_ion/mtk
+else
+ccflags-y += -I$(srctree)/drivers/staging/android/aosp_ion \
+             -I$(srctree)/drivers/staging/android/aosp_ion/mtk
+endif
+
 
 ifeq ($(CONFIG_MTK_INTERNAL_HDMI_SUPPORT), y)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/hdmi/
@@ -114,4 +129,7 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/mhltx/
 endif
 ifeq ($(CONFIG_MTK_DITHERING_SUPPORT), y)
 ccflags-y += -DDITHERING_SUPPORT
+endif
+ifeq ($(CONFIG_MACH_MT6779), y)
+    ccflags-y += -DCONFIG_MACH_MT6779
 endif

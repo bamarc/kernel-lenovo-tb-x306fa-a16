@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * TCPC Type-C Driver for Richtek
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/delay.h>
@@ -21,7 +11,7 @@
 #include "inc/tcpci_timer.h"
 
 /* MTK only */
-#include <mt-plat/mtk_boot.h>
+#include <mt-plat/mtk_boot_common.h>
 
 #ifdef CONFIG_TYPEC_CAP_TRY_SOURCE
 #define CONFIG_TYPEC_CAP_TRY_STATE
@@ -41,6 +31,7 @@ enum TYPEC_WAIT_PS_STATE {
 	TYPEC_WAIT_PS_SNK_VSAFE5V,
 	TYPEC_WAIT_PS_SRC_VSAFE0V,
 	TYPEC_WAIT_PS_SRC_VSAFE5V,
+	TYPEC_WAIT_PS_DBG_VSAFE5V,
 };
 
 enum TYPEC_ROLE_SWAP_STATE {
@@ -55,6 +46,7 @@ static const char *const typec_wait_ps_name[] = {
 	"SNK_VSafe5V",
 	"SRC_VSafe0V",
 	"SRC_VSafe5V",
+	"DBG_VSafe5V",
 };
 #endif	/* TYPEC_INFO2_ENABLE */
 
@@ -364,12 +356,12 @@ static int typec_check_water_status(struct tcpc_device *tcpc_dev)
  */
 
 #ifdef CONFIG_TYPEC_CAP_NORP_SRC
-
 static bool typec_try_enter_norp_src(struct tcpc_device *tcpc_dev)
 {
-	if (tcpci_check_vbus_valid(tcpc_dev) &&
-	    (tcpc_dev->typec_state == typec_unattached_snk)) {
-		TYPEC_DBG("norp_src=1\r\n");
+	if (tcpci_check_vbus_valid_from_ic(tcpc_dev) &&
+	    typec_is_cc_no_res() &&
+	    tcpc_dev->typec_state == typec_unattached_snk) {
+		TYPEC_INFO("norp_src=1\r\n");
 		tcpc_enable_timer(tcpc_dev, TYPEC_TIMER_NORP_SRC);
 		return true;
 	}
@@ -380,8 +372,10 @@ static bool typec_try_enter_norp_src(struct tcpc_device *tcpc_dev)
 static void typec_unattach_wait_pe_idle_entry(struct tcpc_device *tcpc);
 static bool typec_try_exit_norp_src(struct tcpc_device *tcpc_dev)
 {
-	if (tcpc_dev->typec_state == typec_attached_norp_src) {
-		TYPEC_DBG("norp_src=0\r\n");
+	if ((!tcpci_check_vbus_valid_from_ic(tcpc_dev) ||
+	     !typec_is_cc_no_res()) &&
+	    tcpc_dev->typec_state == typec_attached_norp_src) {
+		TYPEC_INFO("norp_src=0\r\n");
 		typec_unattach_wait_pe_idle_entry(tcpc_dev);
 		typec_alert_attach_state_change(tcpc_dev);
 		return true;
@@ -395,8 +389,7 @@ static inline int typec_norp_src_attached_entry(struct tcpc_device *tcpc_dev)
 #ifdef CONFIG_WATER_DETECTION
 #ifdef CONFIG_WD_POLLING_ONLY
 	if (!tcpc_dev->typec_power_ctrl) {
-		if (get_boot_mode() == KERNEL_POWER_OFF_CHARGING_BOOT ||
-		    get_boot_mode() == LOW_POWER_OFF_CHARGING_BOOT)
+		if (tcpc_dev->bootmode == 8 || tcpc_dev->bootmode == 9)
 			typec_check_water_status(tcpc_dev);
 
 		tcpci_set_usbid_polling(tcpc_dev, false);
@@ -579,8 +572,7 @@ static inline void typec_unattached_cc_entry(struct tcpc_device *tcpc_dev)
 	}
 
 #ifdef CONFIG_TYPEC_CAP_NORP_SRC
-	if (typec_is_cc_no_res())
-		typec_try_enter_norp_src(tcpc_dev);
+	typec_try_enter_norp_src(tcpc_dev);
 #endif	/* CONFIG_TYPEC_CAP_NORP_SRC */
 }
 
@@ -591,6 +583,11 @@ static void typec_unattached_entry(struct tcpc_device *tcpc_dev)
 #endif	/* CONFIG_TYPEC_CAP_CUSTOM_HV */
 
 	tcpc_dev->typec_usb_sink_curr = CONFIG_TYPEC_SNK_CURR_DFT;
+
+	if (tcpc_dev->partner)
+		typec_unregister_partner(tcpc_dev->partner);
+	tcpc_dev->pd_capable = false;
+	tcpc_dev->partner = NULL;
 
 	if (tcpc_dev->typec_power_ctrl)
 		tcpci_set_vconn(tcpc_dev, false);
@@ -674,6 +671,7 @@ static void typec_source_attached_with_vbus_entry(struct tcpc_device *tcpc_dev)
 static inline void typec_source_attached_entry(struct tcpc_device *tcpc_dev)
 {
 	TYPEC_NEW_STATE(typec_attached_src);
+	tcpc_dev->typec_is_attached_src = true;
 	typec_wait_ps_change(tcpc_dev, TYPEC_WAIT_PS_SRC_VSAFE5V);
 
 	tcpc_disable_timer(tcpc_dev, TYPEC_TRY_TIMER_DRP_TRY);
@@ -693,6 +691,8 @@ static inline void typec_source_attached_entry(struct tcpc_device *tcpc_dev)
 	typec_enable_vconn(tcpc_dev);
 	tcpci_source_vbus(tcpc_dev,
 			TCP_VBUS_CTRL_TYPEC, TCPC_VBUS_SOURCE_5V, -1);
+	tcpc_dev->pd_capable = false;
+	tcpc_dev->partner_desc.accessory = TYPEC_ACCESSORY_NONE;
 }
 
 static inline void typec_sink_attached_entry(struct tcpc_device *tcpc_dev)
@@ -720,6 +720,8 @@ static inline void typec_sink_attached_entry(struct tcpc_device *tcpc_dev)
 
 	tcpci_report_power_control(tcpc_dev, true);
 	tcpci_sink_vbus(tcpc_dev, TCP_VBUS_CTRL_TYPEC, TCPC_VBUS_SINK_5V, -1);
+	tcpc_dev->pd_capable = false;
+	tcpc_dev->partner_desc.accessory = TYPEC_ACCESSORY_NONE;
 }
 
 static inline void typec_custom_src_attached_entry(
@@ -960,6 +962,8 @@ static inline void typec_cc_src_remove_entry(struct tcpc_device *tcpc_dev)
 {
 	typec_wait_ps_change(tcpc_dev, TYPEC_WAIT_PS_DISABLE);
 
+	tcpc_dev->typec_is_attached_src = false;
+
 #ifdef CONFIG_TYPEC_CAP_TRY_SOURCE
 	if (typec_role_is_try_src(tcpc_dev)) {
 		switch (tcpc_dev->typec_state) {
@@ -1017,10 +1021,9 @@ static inline void typec_legacy_enable_discharge(
 {
 #ifdef CONFIG_TYPEC_CAP_FORCE_DISCHARGE
 	if (tcpc_dev->tcpc_flags & TCPC_FLAGS_PREFER_LEGACY2) {
-		if (en)
-			tcpci_enable_force_discharge(tcpc_dev, 0);
-		else
-			tcpci_disable_force_discharge(tcpc_dev);
+		mutex_lock(&tcpc_dev->access_lock);
+		tcpci_enable_force_discharge(tcpc_dev, en, 0);
+		mutex_unlock(&tcpc_dev->access_lock);
 	}
 #endif	/* CONFIG_TYPEC_CAP_FORCE_DISCHARGE */
 }
@@ -1312,12 +1315,24 @@ static inline int typec_legacy_handle_cc_change(struct tcpc_device *tcpc_dev)
  * [BLOCK] CC Change (after debounce)
  */
 
-static inline bool typec_debug_acc_attached_entry(struct tcpc_device *tcpc_dev)
+static void typec_debug_acc_attached_with_vbus_entry(
+		struct tcpc_device *tcpc_dev)
+{
+	tcpc_dev->typec_attach_new = TYPEC_ATTACHED_DEBUG;
+	typec_wait_ps_change(tcpc_dev, TYPEC_WAIT_PS_DISABLE);
+}
+
+static inline void typec_debug_acc_attached_entry(struct tcpc_device *tcpc_dev)
 {
 	TYPEC_NEW_STATE(typec_debugaccessory);
 	TYPEC_DBG("[Debug] CC1&2 Both Rd\r\n");
-	tcpc_dev->typec_attach_new = TYPEC_ATTACHED_DEBUG;
-	return true;
+	typec_wait_ps_change(tcpc_dev, TYPEC_WAIT_PS_DBG_VSAFE5V);
+
+	tcpci_report_power_control(tcpc_dev, true);
+	tcpci_source_vbus(tcpc_dev,
+			TCP_VBUS_CTRL_TYPEC, TCPC_VBUS_SOURCE_5V, -1);
+	tcpc_dev->pd_capable = false;
+	tcpc_dev->partner_desc.accessory = TYPEC_ACCESSORY_DEBUG;
 }
 
 #ifdef CONFIG_TYPEC_CAP_AUDIO_ACC_SINK_VBUS
@@ -1372,6 +1387,8 @@ static inline bool typec_audio_acc_attached_entry(struct tcpc_device *tcpc_dev)
 		typec_audio_acc_sink_vbus(tcpc_dev, true);
 #endif	/* CONFIG_TYPEC_CAP_AUDIO_ACC_SINK_VBUS */
 
+	tcpc_dev->pd_capable = false;
+	tcpc_dev->partner_desc.accessory = TYPEC_ACCESSORY_AUDIO;
 	return true;
 }
 
@@ -1403,7 +1420,6 @@ static inline bool typec_cc_change_source_entry(struct tcpc_device *tcpc_dev)
 			src_remove = true;
 		break;
 	}
-
 	tcpci_notify_pogo_en(tcpc_dev, src_remove);
 
 	if (src_remove)
@@ -1419,13 +1435,6 @@ static inline bool typec_attached_snk_cc_change(struct tcpc_device *tcpc_dev)
 	if (cc_res != tcpc_dev->typec_remote_rp_level) {
 		TYPEC_INFO("RpLvl Change\r\n");
 		tcpc_dev->typec_remote_rp_level = cc_res;
-
-#ifdef CONFIG_USB_POWER_DELIVERY
-		if (tcpc_dev->pd_port.pe_data.pd_prev_connected) {
-			pd_put_sink_tx_event(tcpc_dev, cc_res);
-			return true;
-		}
-#endif	/* CONFIG_USB_POWER_DELIVERY */
 
 #ifdef CONFIG_TYPEC_CAP_CUSTOM_HV
 		if (tcpc_dev->typec_during_custom_hv)
@@ -1471,7 +1480,6 @@ static inline bool typec_cc_change_sink_entry(struct tcpc_device *tcpc_dev)
 		else
 			snk_remove = true;
 	}
-
 	tcpci_notify_pogo_en(tcpc_dev, snk_remove);
 
 	if (snk_remove)
@@ -1524,8 +1532,15 @@ static inline bool typec_handle_cc_changed_entry(struct tcpc_device *tcpc_dev)
 static inline void typec_attach_wait_entry(struct tcpc_device *tcpc_dev)
 {
 	bool as_sink;
+#ifdef CONFIG_USB_POWER_DELIVERY
+	struct pd_port *pd_port = &tcpc_dev->pd_port;
+#endif	/* CONFIG_USB_POWER_DELIVERY */
 
 	if (tcpc_dev->typec_attach_old == TYPEC_ATTACHED_SNK) {
+#ifdef CONFIG_USB_POWER_DELIVERY
+		if (pd_port->pe_data.pd_connected && pd_check_rev30(pd_port))
+			pd_put_sink_tx_event(tcpc_dev, typec_get_cc_res());
+#endif	/* CONFIG_USB_POWER_DELIVERY */
 		tcpc_enable_timer(tcpc_dev, TYPEC_TIMER_PDDEBOUNCE);
 		TYPEC_DBG("RpLvl Alert\r\n");
 		return;
@@ -1992,25 +2007,34 @@ int tcpc_typec_handle_cc_change(struct tcpc_device *tcpc_dev)
 	/* For ellisys rp/rp to rp/open */
 	u8 typec_state_old = tcpc_dev->typec_state;
 #endif /* CONFIG_WATER_DETECTION */
-
+    u8 tcpc_state_backup = tcpc_dev->typec_state;
 	rp_present = typec_get_rp_present_flag(tcpc_dev);
 
 	ret = tcpci_get_cc(tcpc_dev);
 	if (ret < 0)
 		return ret;
 
+//	TYPEC_INFO("[CC_Alert] %d/%d\r\n", typec_get_cc1(), typec_get_cc2());
+	TYPEC_INFO("[CC_Alert] %d/%d, state(%d)", typec_get_cc1(), typec_get_cc2(), tcpc_state_backup);
+
 	if (typec_is_drp_toggling()) {
-		TYPEC_DBG("[Waring] DRP Toggling\r\n");
+		TYPEC_DBG("[Warning] DRP Toggling\r\n");
 		if (tcpc_dev->typec_lpm && !tcpc_dev->typec_cable_only)
 			typec_enter_low_power_mode(tcpc_dev);
 		return 0;
 	}
 
 #ifdef CONFIG_TYPEC_CAP_NORP_SRC
-	typec_try_exit_norp_src(tcpc_dev);
-#endif	/* CONFIG_TYPEC_CAP_NORP_SRC */
+	if (tcpc_state_backup == typec_attached_norp_src &&
+			 (TYPEC_CC_VOLT_RD == typec_get_cc1() ||
+			 TYPEC_CC_VOLT_RD == typec_get_cc2())) {
+			 TYPEC_INFO("TCPC-DBG: OTG in but NORP_SRC, disable pogo\n");
+			 tcpci_notify_pogo_en(tcpc_dev, 0);
+		 }
 
-	TYPEC_INFO("[CC_Alert] %d/%d\r\n", typec_get_cc1(), typec_get_cc2());
+	if (typec_try_exit_norp_src(tcpc_dev))
+		return 0;
+#endif	/* CONFIG_TYPEC_CAP_NORP_SRC */
 
 	typec_disable_low_power_mode(tcpc_dev);
 
@@ -2027,8 +2051,7 @@ int tcpc_typec_handle_cc_change(struct tcpc_device *tcpc_dev)
 		if (typec_state_old == typec_unattached_snk ||
 		    typec_state_old == typec_unattached_src) {
 #ifdef CONFIG_WD_POLLING_ONLY
-			if (get_boot_mode() == KERNEL_POWER_OFF_CHARGING_BOOT
-			    || get_boot_mode() == LOW_POWER_OFF_CHARGING_BOOT)
+			if (tcpc_dev->bootmode == 8 || tcpc_dev->bootmode == 9)
 				typec_check_water_status(tcpc_dev);
 #else
 			typec_check_water_status(tcpc_dev);
@@ -2054,7 +2077,7 @@ static inline int typec_handle_drp_try_timeout(struct tcpc_device *tcpc_dev)
 	tcpc_disable_timer(tcpc_dev, TYPEC_TRY_TIMER_DRP_TRY);
 
 	if (typec_is_drp_toggling()) {
-		TYPEC_DBG("[Waring] DRP Toggling\r\n");
+		TYPEC_DBG("[Warning] DRP Toggling\r\n");
 		return 0;
 	}
 
@@ -2100,7 +2123,7 @@ static inline int typec_handle_debounce_timeout(struct tcpc_device *tcpc_dev)
 #endif
 
 	if (typec_is_drp_toggling()) {
-		TYPEC_DBG("[Waring] DRP Toggling\r\n");
+		TYPEC_DBG("[Warning] DRP Toggling\r\n");
 		return 0;
 	}
 
@@ -2146,18 +2169,53 @@ static inline int typec_handle_pe_idle(struct tcpc_device *tcpc_dev)
 
 	return 0;
 }
+
+inline int typec_pd_start_entry(struct tcpc_device *tcpc_dev)
+{
+	return pd_put_cc_attached_event(tcpc_dev, tcpc_dev->typec_attach_new);
+}
+
+#ifdef CONFIG_TYPEC_WAIT_BC12
+static inline void typec_handle_sink_wait_bc12(struct tcpc_device *tcpc_dev)
+{
+	int ret;
+	uint8_t type;
+	union power_supply_propval prop;
+
+	mutex_lock(&tcpc_dev->access_lock);
+
+	type = tcpc_dev->typec_attach_new;
+	ret = power_supply_get_property(tcpc_dev->chg_psy,
+		POWER_SUPPLY_PROP_USB_TYPE, &prop);
+	TYPEC_INFO("type=%d, ret,chg_type=%d,%d, count=%d\r\n", type,
+		ret, prop.intval, tcpc_dev->sink_wait_bc12_count);
+
+	if (type != TYPEC_ATTACHED_SNK)
+		goto out;
+
+	if ((!ret && prop.intval != POWER_SUPPLY_USB_TYPE_UNKNOWN) ||
+		tcpc_dev->sink_wait_bc12_count >= 20) {
+		__pd_put_cc_attached_event(tcpc_dev, type);
+	} else {
+		tcpc_dev->sink_wait_bc12_count++;
+		tcpc_enable_timer(tcpc_dev, TYPEC_RT_TIMER_SINK_WAIT_BC12);
+	}
+out:
+	mutex_unlock(&tcpc_dev->access_lock);
+}
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
 static inline int typec_handle_src_reach_vsafe0v(struct tcpc_device *tcpc_dev)
 {
 	if (typec_is_drp_toggling()) {
-		TYPEC_DBG("[Waring] DRP Toggling\r\n");
+		TYPEC_DBG("[Warning] DRP Toggling\r\n");
 		return 0;
 	}
 
 	tcpc_dev->typec_reach_vsafe0v = true;
-	typec_wait_ps_change(tcpc_dev, TYPEC_WAIT_PS_DISABLE);
-	tcpc_enable_timer(tcpc_dev, TYPEC_TIMER_CCDEBOUNCE);
+	typec_cc_src_detect_vsafe0v_entry(tcpc_dev);
+	typec_alert_attach_state_change(tcpc_dev);
 	return 0;
 }
 
@@ -2267,6 +2325,11 @@ int tcpc_typec_handle_timeout(struct tcpc_device *tcpc_dev, uint32_t timer_id)
 	case TYPEC_RT_TIMER_PE_IDLE:
 		ret = typec_handle_pe_idle(tcpc_dev);
 		break;
+#ifdef CONFIG_TYPEC_WAIT_BC12
+	case TYPEC_RT_TIMER_SINK_WAIT_BC12:
+		typec_handle_sink_wait_bc12(tcpc_dev);
+		break;
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
 #ifdef CONFIG_TYPEC_ATTACHED_SRC_SAFE0V_DELAY
@@ -2306,8 +2369,10 @@ int tcpc_typec_handle_timeout(struct tcpc_device *tcpc_dev, uint32_t timer_id)
 #ifdef CONFIG_TYPEC_CAP_AUTO_DISCHARGE
 	case TYPEC_RT_TIMER_AUTO_DISCHARGE:
 		if (!tcpc_dev->typec_power_ctrl) {
+			mutex_lock(&tcpc_dev->access_lock);
 			tcpci_enable_ext_discharge(tcpc_dev, false);
 			tcpci_enable_auto_discharge(tcpc_dev, false);
+			mutex_unlock(&tcpc_dev->access_lock);
 		}
 		break;
 #endif	/* CONFIG_TYPEC_CAP_AUTO_DISCHARGE */
@@ -2363,6 +2428,10 @@ static inline int typec_handle_vbus_present(struct tcpc_device *tcpc_dev)
 		}
 #endif	/* CONFIG_TYPEC_CHECK_LEGACY_CABLE */
 
+		typec_alert_attach_state_change(tcpc_dev);
+		break;
+	case TYPEC_WAIT_PS_DBG_VSAFE5V:
+		typec_debug_acc_attached_with_vbus_entry(tcpc_dev);
 		typec_alert_attach_state_change(tcpc_dev);
 		break;
 	}
@@ -2435,14 +2504,13 @@ int tcpc_typec_handle_ps_change(struct tcpc_device *tcpc_dev, int vbus_level)
 #endif /* CONFIG_TYPEC_CHECK_LEGACY_CABLE */
 
 #ifdef CONFIG_TYPEC_CAP_NORP_SRC
-	if (typec_is_cc_no_res()) {
-		if (!typec_try_enter_norp_src(tcpc_dev))
-			typec_try_exit_norp_src(tcpc_dev);
-	}
+	if (!typec_try_enter_norp_src(tcpc_dev))
+		if (typec_try_exit_norp_src(tcpc_dev))
+			return 0;
 #endif	/* CONFIG_TYPEC_CAP_NORP_SRC */
 
 	if (typec_is_drp_toggling()) {
-		TYPEC_DBG("[Waring] DRP Toggling\r\n");
+		TYPEC_DBG("[Warning] DRP Toggling\r\n");
 		if (tcpc_dev->typec_lpm && !tcpc_dev->typec_cable_only)
 			typec_enter_low_power_mode(tcpc_dev);
 		return 0;
@@ -2475,11 +2543,13 @@ int tcpc_typec_handle_pe_pr_swap(struct tcpc_device *tcpc_dev)
 	switch (tcpc_dev->typec_state) {
 	case typec_attached_snk:
 		TYPEC_NEW_STATE(typec_attached_src);
+		tcpc_dev->typec_is_attached_src = true;
 		tcpc_dev->typec_attach_new = TYPEC_ATTACHED_SRC;
 		tcpci_set_cc(tcpc_dev, tcpc_dev->typec_local_rp_level);
 		break;
 	case typec_attached_src:
 		TYPEC_NEW_STATE(typec_attached_snk);
+		tcpc_dev->typec_is_attached_src = false;
 		tcpc_dev->typec_attach_new = TYPEC_ATTACHED_SNK;
 		tcpci_set_cc(tcpc_dev, TYPEC_CC_RD);
 		break;
@@ -2616,39 +2686,22 @@ int tcpc_typec_enable(struct tcpc_device *tcpc_dev)
 int tcpc_typec_change_role(
 	struct tcpc_device *tcpc_dev, uint8_t typec_role)
 {
-	uint8_t local_cc;
-	bool force_unattach = false;
-
 	if (typec_role == TYPEC_ROLE_UNKNOWN ||
 		typec_role >= TYPEC_ROLE_NR) {
 		TYPEC_INFO("Wrong TypeC-Role: %d\r\n", typec_role);
 		return -EINVAL;
 	}
 
-	mutex_lock(&tcpc_dev->access_lock);
-
+	if (tcpc_dev->typec_role == typec_role) {
+		TYPEC_INFO("typec_new_role: %s is the same\r\n",
+			typec_role_name[typec_role]);
+		return 0;
+	}
 	tcpc_dev->typec_role = typec_role;
+
 	TYPEC_INFO("typec_new_role: %s\r\n", typec_role_name[typec_role]);
 
-	local_cc = tcpc_dev->typec_local_cc & 0x07;
-
-	if (typec_role == TYPEC_ROLE_SNK && local_cc == TYPEC_CC_RP)
-		force_unattach = true;
-
-	if (typec_role == TYPEC_ROLE_SRC && local_cc == TYPEC_CC_RD)
-		force_unattach = true;
-
-	if (tcpc_dev->typec_attach_new == TYPEC_UNATTACHED)
-		force_unattach = true;
-
-	if (force_unattach) {
-		mutex_unlock(&tcpc_dev->access_lock);
-		TYPEC_DBG("force_unattach\r\n");
-		return tcpc_typec_error_recovery(tcpc_dev);
-	}
-
-	mutex_unlock(&tcpc_dev->access_lock);
-	return 0;
+	return tcpc_typec_error_recovery(tcpc_dev);
 }
 
 #ifdef CONFIG_TYPEC_CAP_POWER_OFF_CHARGE
@@ -2713,8 +2766,10 @@ int tcpc_typec_init(struct tcpc_device *tcpc_dev, uint8_t typec_role)
 	tcpc_dev->typec_remote_cc[0] = TYPEC_CC_VOLT_OPEN;
 	tcpc_dev->typec_remote_cc[1] = TYPEC_CC_VOLT_OPEN;
 
+	mutex_lock(&tcpc_dev->access_lock);
 	tcpc_dev->wake_lock_pd = 0;
 	tcpc_dev->wake_lock_user = true;
+	mutex_unlock(&tcpc_dev->access_lock);
 	tcpc_dev->typec_usb_sink_curr = CONFIG_TYPEC_SNK_CURR_DFT;
 
 #ifdef CONFIG_TYPEC_CAP_CUSTOM_HV
@@ -2761,14 +2816,10 @@ int tcpc_typec_handle_wd(struct tcpc_device *tcpc_dev, bool wd)
 	}
 
 #ifdef CONFIG_MTK_KERNEL_POWER_OFF_CHARGING
-#ifndef FACTORY_VERSION
-	ret = get_boot_mode();
-	if (ret == KERNEL_POWER_OFF_CHARGING_BOOT ||
-	    ret == LOW_POWER_OFF_CHARGING_BOOT) {
+	if (tcpc_dev->bootmode == 8 || tcpc_dev->bootmode == 9) {
 		TYPEC_INFO("KPOC does not enter water protection\r\n");
 		goto out;
 	}
-#endif
 #endif /* CONFIG_MTK_KERNEL_POWER_OFF_CHARGING */
 
 	tcpc_dev->typec_attach_new = TYPEC_UNATTACHED;

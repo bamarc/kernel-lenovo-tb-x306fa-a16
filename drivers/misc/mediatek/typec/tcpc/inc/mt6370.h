@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __LINUX_MT6370_H
@@ -23,6 +15,7 @@
 /* MT6370 Private RegMap */
 
 #define MT6370_REG_PHY_CTRL1				(0x80)
+#define MT6370_REG_PHY_CTRL2				(0x81)
 #define MT6370_REG_PHY_CTRL3				(0x82)
 #define MT6370_REG_CLK_CTRL2				(0x87)
 #define MT6370_REG_CLK_CTRL3				(0x88)
@@ -47,6 +40,9 @@
 #define MT6370_REG_TTCPC_FILTER			(0xA1)
 #define MT6370_REG_DRP_TOGGLE_CYCLE		(0xA2)
 #define MT6370_REG_DRP_DUTY_CTRL			(0xA3)
+
+#define MT6370_REG_PHY_CTRL11				(0xBA)
+#define MT6370_REG_PHY_CTRL12				(0xBB)
 
 /*
  * Device ID

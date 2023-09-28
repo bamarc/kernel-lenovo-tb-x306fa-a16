@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -16,6 +8,7 @@
 #include <linux/spinlock.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/io.h>
 #include <disp_drv_platform.h>
 #if defined(CONFIG_MACH_MT6755) || defined(CONFIG_MACH_MT6797) || \
 	defined(CONFIG_MACH_MT6757) || defined(CONFIG_MACH_KIBOPLUS) || \
@@ -51,7 +44,7 @@
 #include "cmdq_def.h"
 
 #if defined(CONFIG_MACH_MT6757) || defined(CONFIG_MACH_MT6799)
-#include "mt-plat/mtk_chip.h"
+/* #include "mt-plat/mtk_chip.h" */
 #endif
 
 #if defined(CONFIG_MACH_MT6797) || defined(CONFIG_MACH_MT6757) || \
@@ -128,10 +121,7 @@ param:
 	 1, 1, 0, 0, 0, 0, 0, 0, 0, 0x0A,
 	 0x30, 0x40, 0x06, 0x12, 40, 0x40, 0x80, 0x40, 0x40, 1,
 	 0x80, 0x60, 0x80, 0x10, 0x34, 0x40, 0x40, 1, 0x80, 0xa,
-	 0x19, 0x00, 0x20, 0, 0, 1, 2, 1, 80, 1,
-	 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	 0, 0, 0, 0
-	}
+	 0x19, 0x00, 0x20, 0, 0, 1, 2, 1, 80, 1}
 };
 
 static struct DISP_PQ_DS_PARAM g_PQ_DS_Param = {
@@ -1353,6 +1343,7 @@ void DpEngine_COLORonConfig(enum DISP_MODULE_ENUM module, void *__cmdq)
 {
 	int index = 0;
 	unsigned int u4Temp = 0;
+	unsigned int u4SatAdjPurp, u4SatAdjSkin, u4SatAdjGrass, u4SatAdjSky;
 	unsigned char h_series[20] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	int offset = C0_OFFSET;
@@ -1467,279 +1458,183 @@ void DpEngine_COLORonConfig(enum DISP_MODULE_ENUM module, void *__cmdq)
 			0x40 << 24,	0xFF000000);
 
 	/* Partial Saturation Function */
+	u4SatAdjPurp = pq_param_p->u4SatAdj[PURP_TONE];
+	u4SatAdjSkin = pq_param_p->u4SatAdj[SKIN_TONE];
+	u4SatAdjGrass = pq_param_p->u4SatAdj[GRASS_TONE];
+	u4SatAdjSky = pq_param_p->u4SatAdj[SKY_TONE];
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN1_0 + offset,
-		(g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG1][0] |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG1][1] << 8 |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG1][2] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][0] << 24));
+		(g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG1][0] |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG1][1] << 8 |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG1][2] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN1_1 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][1] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][2] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][3] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][4] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][1] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][2] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][3] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN1_2 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][5] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][6] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG1][7] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][0] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][5] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][6] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG1][7] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN1_3 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][1] |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][2] << 8 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][3] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][4] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][1] |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][2] << 8 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][3] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN1_4 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG1][5] |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG1][0] << 8 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG1][1] << 16 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG1][2] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG1][5] |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG1][0] << 8 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG1][1] << 16 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG1][2] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN2_0 + offset,
-		(g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG2][0] |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG2][1] << 8 |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG2][2] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][0] << 24));
+		(g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG2][0] |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG2][1] << 8 |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG2][2] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN2_1 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][1] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][2] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][3] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][4] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][1] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][2] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][3] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN2_2 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][5] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][6] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG2][7] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][0] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][5] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][6] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG2][7] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN2_3 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][1] |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][2] << 8 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][3] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][4] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][1] |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][2] << 8 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][3] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN2_4 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG2][5] |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG2][0] << 8 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG2][1] << 16 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG2][2] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG2][5] |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG2][0] << 8 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG2][1] << 16 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG2][2] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN3_0 + offset,
-		(g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG3][0] |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG3][1] << 8 |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SG3][2] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][0] << 24));
+		(g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG3][0] |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG3][1] << 8 |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SG3][2] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN3_1 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][1] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][2] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][3] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][4] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][1] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][2] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][3] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN3_2 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][5] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][6] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SG3][7] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][0] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][5] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][6] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SG3][7] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN3_3 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][1] |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][2] << 8 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][3] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][4] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][1] |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][2] << 8 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][3] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_GAIN3_4 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SG3][5] |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG3][0] << 8 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG3][1] << 16 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SG3][2] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SG3][5] |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG3][0] << 8 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG3][1] << 16 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SG3][2] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT1_0 + offset,
-		(g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP1][0] |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP1][1] << 8 |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP1][2] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][0] << 24));
+		(g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP1][0] |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP1][1] << 8 |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP1][2] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT1_1 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][1] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][2] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][3] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][4] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][1] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][2] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][3] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT1_2 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][5] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][6] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP1][7] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][0] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][5] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][6] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP1][7] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT1_3 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][1] |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][2] << 8 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][3] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][4] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][1] |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][2] << 8 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][3] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT1_4 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP1][5] |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP1][0] << 8 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP1][1] << 16 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP1][2] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP1][5] |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP1][0] << 8 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP1][1] << 16 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP1][2] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT2_0 + offset,
-		(g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP2][0] |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP2][1] << 8 |
-		g_Color_Index.PURP_TONE_S[pq_param_p->
-			u4SatAdj[PURP_TONE]][SP2][2] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][0] << 24));
+		(g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP2][0] |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP2][1] << 8 |
+		g_Color_Index.PURP_TONE_S[u4SatAdjPurp][SP2][2] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT2_1 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][1] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][2] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][3] << 16 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][4] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][1] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][2] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][3] << 16 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT2_2 + offset,
-		(g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][5] |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][6] << 8 |
-		g_Color_Index.SKIN_TONE_S[pq_param_p->
-			u4SatAdj[SKIN_TONE]][SP2][7] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][0] << 24));
+		(g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][5] |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][6] << 8 |
+		g_Color_Index.SKIN_TONE_S[u4SatAdjSkin][SP2][7] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][0] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT2_3 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][1] |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][2] << 8 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][3] << 16 |
-		g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][4] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][1] |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][2] << 8 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][3] << 16 |
+		g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][4] << 24));
 
 	_color_reg_set(cmdq, DISP_COLOR_PART_SAT_POINT2_4 + offset,
-		(g_Color_Index.GRASS_TONE_S[pq_param_p->
-			u4SatAdj[GRASS_TONE]][SP2][5] |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP2][0] << 8 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP2][1] << 16 |
-		g_Color_Index.SKY_TONE_S[pq_param_p->
-			u4SatAdj[SKY_TONE]][SP2][2] << 24));
+		(g_Color_Index.GRASS_TONE_S[u4SatAdjGrass][SP2][5] |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP2][0] << 8 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP2][1] << 16 |
+		g_Color_Index.SKY_TONE_S[u4SatAdjSky][SP2][2] << 24));
 
 	for (index = 0; index < 3; index++) {
+		u4Temp = pq_param_p->u4HueAdj[PURP_TONE];
 		h_series[index + PURP_TONE_START] =
-			g_Color_Index.PURP_TONE_H[pq_param_p->
-				u4HueAdj[PURP_TONE]][index];
+			g_Color_Index.PURP_TONE_H[u4Temp][index];
 	}
 
 	for (index = 0; index < 8; index++) {
+		u4Temp = pq_param_p->u4HueAdj[SKIN_TONE];
 		h_series[index + SKIN_TONE_START] =
-		    g_Color_Index.SKIN_TONE_H[pq_param_p->
-				u4HueAdj[SKIN_TONE]][index];
+		    g_Color_Index.SKIN_TONE_H[u4Temp][index];
 	}
 
 	for (index = 0; index < 6; index++) {
+		u4Temp = pq_param_p->u4HueAdj[GRASS_TONE];
 		h_series[index + GRASS_TONE_START] =
-			g_Color_Index.GRASS_TONE_H[pq_param_p->
-				u4HueAdj[GRASS_TONE]][index];
+			g_Color_Index.GRASS_TONE_H[u4Temp][index];
 	}
 
 	for (index = 0; index < 3; index++) {
+		u4Temp = pq_param_p->u4HueAdj[SKY_TONE];
 		h_series[index + SKY_TONE_START] =
-		    g_Color_Index.SKY_TONE_H[pq_param_p->
-				u4HueAdj[SKY_TONE]][index];
+		    g_Color_Index.SKY_TONE_H[u4Temp][index];
 	}
 
 	for (index = 0; index < 5; index++) {
@@ -1759,14 +1654,14 @@ void DpEngine_COLORonConfig(enum DISP_MODULE_ENUM module, void *__cmdq)
 		reg_index = 0;
 		for (i = 0; i < S_GAIN_BY_Y_CONTROL_CNT; i++) {
 			for (j = 0; j < S_GAIN_BY_Y_HUE_PHASE_CNT; j += 4) {
-			u4Temp = (g_Color_Index.S_GAIN_BY_Y[i][j]) +
+				u4Temp = (g_Color_Index.S_GAIN_BY_Y[i][j]) +
 				(g_Color_Index.S_GAIN_BY_Y[i][j + 1] << 8) +
 				(g_Color_Index.S_GAIN_BY_Y[i][j + 2] << 16) +
 				(g_Color_Index.S_GAIN_BY_Y[i][j + 3] << 24);
 
-			_color_reg_set(cmdq, DISP_COLOR_S_GAIN_BY_Y0_0 +
-				offset + reg_index, u4Temp);
-			reg_index += 4;
+				_color_reg_set(cmdq, DISP_COLOR_S_GAIN_BY_Y0_0 +
+					offset + reg_index, u4Temp);
+				reg_index += 4;
 			}
 		}
 		/* LSP */
@@ -1926,7 +1821,8 @@ static void color_write_hw_reg(enum DISP_MODULE_ENUM module,
 
 	/* Partial Y Function */
 	for (index = 0; index < 8; index++) {
-	_color_reg_mask(cmdq, DISP_COLOR_Y_SLOPE_1_0_MAIN + 4 * index + offset,
+		_color_reg_mask(cmdq,
+		DISP_COLOR_Y_SLOPE_1_0_MAIN + 4 * index + offset,
 		(color_reg->PARTIAL_Y[2 * index] |
 		(color_reg->PARTIAL_Y[2 * index + 1] << 16)), 0x00FF00FF);
 	}
@@ -2447,7 +2343,7 @@ static unsigned long color_get_MDP_HDR_VA(void)
 	unsigned long VA;
 	struct device_node *node = NULL;
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,mdp_hdr");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mdp_hdr0");
 	VA = (unsigned long)of_iomap(node, 0);
 	COLOR_DBG("MDP_HDR VA: 0x%lx\n", VA);
 
@@ -2703,11 +2599,13 @@ static unsigned int color_is_reg_addr_valid(unsigned long addr)
 static unsigned long color_pa2va(unsigned int addr)
 {
 	unsigned int i = 0;
+
 	/* check base is not zero */
 	if ((addr & 0xFFFF0000) == 0) {
 		COLOR_ERR("invalid address! addr=0x%x!\n", addr);
 		return 0;
 	}
+
 	_color_get_VA();
 
 	/* check disp module */
@@ -2715,6 +2613,7 @@ static unsigned long color_pa2va(unsigned int addr)
 	defined(CONFIG_MACH_MT6763) || defined(CONFIG_MACH_MT6739) || \
 	defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
 	defined(CONFIG_MACH_MT3967) || defined(CONFIG_MACH_MT6779)
+
 	i = is_reg_addr_valid(0, addr);
 	if (i) {
 		COLOR_DBG("COLOR PA:0x%x, PABase:0x%x, VABase:0x%lx",
@@ -2726,10 +2625,10 @@ static unsigned long color_pa2va(unsigned int addr)
 	for (i = 0; i < DISP_REG_NUM; i++) {
 		if ((addr >= ddp_reg_pa_base[i]) &&
 			(addr < (ddp_reg_pa_base[i] + 0x1000))) {
-		COLOR_DBG("COLOR PA:0x%x, PABase:0x%x, VABase:0x%lx",
+			COLOR_DBG("COLOR PA:0x%x, PABase:0x%x, VABase:0x%lx",
 			addr, (unsigned int)ddp_reg_pa_base[i],
 			dispsys_reg[i]);
-		return dispsys_reg[i] + (addr - ddp_reg_pa_base[i]);
+			return dispsys_reg[i] + (addr - ddp_reg_pa_base[i]);
 		}
 	}
 #endif
@@ -2838,14 +2737,14 @@ static unsigned int color_read_sw_reg(unsigned int reg_id)
 	unsigned int ret = 0;
 
 	if (reg_id >= SWREG_PQDS_DS_EN && reg_id <= SWREG_PQDS_GAIN_0) {
-		ret = (unsigned int)g_PQ_DS_Param.
-			param[reg_id - SWREG_PQDS_DS_EN];
+		ret = (unsigned int)g_PQ_DS_Param.param
+			[reg_id - SWREG_PQDS_DS_EN];
 		return ret;
 	}
 	if (reg_id >= SWREG_PQDC_BLACK_EFFECT_ENABLE &&
 		reg_id <= SWREG_PQDC_DC_ENABLE) {
-		ret = (unsigned int)g_PQ_DC_Param.
-				param[reg_id - SWREG_PQDC_BLACK_EFFECT_ENABLE];
+		ret = (unsigned int)g_PQ_DC_Param.param
+				[reg_id - SWREG_PQDC_BLACK_EFFECT_ENABLE];
 		return ret;
 	}
 
@@ -3711,8 +3610,7 @@ int disp_color_ioctl(enum DISP_MODULE_ENUM module, unsigned int msg,
 				pa = (pa & 0x00000FFF) |
 					ddp_reg_pa_base[DISP_REG_GAMMA1];
 			else {
-			 COLOR_DBG
-			 ("DISP_IOCTL_WRITE_REG,not disp dual pipe PQ module");
+				COLOR_DBG("not disp dual pipe PQ module");
 				break;
 			}
 		}
@@ -3730,7 +3628,7 @@ int disp_color_ioctl(enum DISP_MODULE_ENUM module, unsigned int msg,
 		/* if TDSHP, write PA directly */
 		if (ret == 2) {
 			if (cmdq == NULL) {
-				mt_reg_sync_writel((unsigned int)(INREG32(va) &
+				writel((unsigned int)(INREG32(va) &
 					~(wParams.mask)) | (wParams.val),
 					(unsigned long *)(va));
 			} else {

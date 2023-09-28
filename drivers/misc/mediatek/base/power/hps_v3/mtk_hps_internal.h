@@ -1,15 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
+
 #ifndef __MTK_HPS_INTERNAL_H__
 #define __MTK_HPS_INTERNAL_H__
 
@@ -21,7 +14,8 @@
 #include <linux/sched/rt.h>	/* MAX_RT_PRIO */
 
 #include "mtk_ppm_api.h"
-#include "mtk_idle.h"
+#include <linux/arm-smccc.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 
 /*
  * CONFIG - compile time
@@ -461,4 +455,88 @@ extern void iccs_enter_low_power_state(void);
 #endif
 void __weak armpll_control(int id, int on) { }
 void __weak mp_enter_suspend(int id, int suspend) { }
+
+static inline int arch_get_nr_clusters(void)
+{
+#ifdef CONFIG_MACH_MT6761
+	return 1;
+#elif defined(CONFIG_MACH_MT6765)
+	return 2;
+#else
+	return arch_nr_clusters();
+#endif
+}
+
+static inline int arch_get_cluster_cpus(struct cpumask *cpus, int cluster_id)
+{
+	int cpu = 0;
+
+	cpumask_clear(cpus);
+
+#ifdef CONFIG_MACH_MT6761
+	while (cpu < 4) {
+		cpumask_set_cpu(cpu, cpus);
+		cpu++;
+	}
+#elif defined(CONFIG_MACH_MT6765)
+	if (cluster_id == 0) {
+		cpu = 0;
+
+		while (cpu < 4) {
+			cpumask_set_cpu(cpu, cpus);
+			cpu++;
+		}
+	} else {
+		cpu = 4;
+
+		while (cpu < 8) {
+			cpumask_set_cpu(cpu, cpus);
+			cpu++;
+		}
+	}
+#endif
+
+	return 0;
+}
+
+static inline size_t mt_secure_call(size_t function_id,
+				size_t arg0, size_t arg1, size_t arg2,
+				size_t arg3)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(function_id, arg0, arg1,
+			arg2, arg3, 0, 0, 0, &res);
+	return res.a0;
+}
+
+static inline int arch_get_cluster_id(unsigned int cpu)
+{
+	return cpu < 4 ? 0:1;
+}
+
+#ifdef CONFIG_ARM64
+#define MTK_SIP_SMC_AARCH_BIT		0x40000000
+#else
+#define MTK_SIP_SMC_AARCH_BIT		0x00000000
+#endif
+
+/* CPU operations */
+#define MTK_SIP_POWER_DOWN_CLUSTER \
+					(0x82000210 | MTK_SIP_SMC_AARCH_BIT)
+#define MTK_SIP_POWER_UP_CLUSTER \
+					(0x82000211 | MTK_SIP_SMC_AARCH_BIT)
+#define MTK_SIP_POWER_DOWN_CORE \
+					(0x82000212 | MTK_SIP_SMC_AARCH_BIT)
+#define MTK_SIP_POWER_UP_CORE \
+					(0x82000213 | MTK_SIP_SMC_AARCH_BIT)
+
+static inline int met_tag_oneshot(unsigned int class_id,
+					const char *name, unsigned int value)
+{
+	return 0;
+}
+
+#include <mt-plat/mboot_params.h>
+
 #endif

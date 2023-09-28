@@ -1,15 +1,20 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
+/*
+ * GenieZone (hypervisor-based seucrity platform) enables hardware protected
+ * and isolated security execution environment, includes
+ * 1. GZ hypervisor
+ * 2. Hypervisor-TEE OS (built-in Trusty OS)
+ * 3. Drivers (ex: debug, communication and interrupt) for GZ and
+ *    hypervisor-TEE OS
+ * 4. GZ and hypervisor-TEE and GZ framework (supporting multiple TEE
+ *    ecosystem, ex: M-TEE, Trusty, GlobalPlatform, ...)
+ */
+
 
 /*
  * Header files for basic KREE functions.
@@ -18,8 +23,8 @@
 #ifndef __KREE_SYSTEM_H__
 #define __KREE_SYSTEM_H__
 
-#if defined(CONFIG_MTK_IN_HOUSE_TEE_SUPPORT)	\
-	|| defined(CONFIG_MTK_ENABLE_GENIEZONE)
+#if IS_ENABLED(CONFIG_MTK_IN_HOUSE_TEE_SUPPORT)	\
+	|| IS_ENABLED(CONFIG_MTK_ENABLE_GENIEZONE)
 
 #include <tz_cross/trustzone.h>
 #include <gz-trusty/trusty.h>
@@ -39,7 +44,7 @@ struct _cpus_cluster_freq {
 
 #include "mem.h"
 
-#ifdef CONFIG_GZ_VPU_WITH_M4U
+#if IS_ENABLED(CONFIG_GZ_VPU_WITH_M4U)
 int gz_do_m4u_map(KREE_SHAREDMEM_HANDLE handle,
 					phys_addr_t pa, uint32_t size,
 					uint32_t region_id);

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/miscdevice.h>
@@ -37,12 +29,15 @@
 #include <linux/mutex.h>
 #include <linux/hardirq.h>
 #include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/debugfs.h>
 
 #include <linux/ftrace.h>
 #include <linux/trace_events.h>
 #include <linux/bug.h>
+#ifdef CONFIG_MTK_AEE_FEATURE
 #include "mt-plat/aee.h"
+#endif
 
 #define MMPROFILE_INTERNAL
 #include "mmprofile_internal.h"
@@ -80,6 +75,13 @@ static unsigned int mmprofile_meta_datacookie = 1;
 static bool mmp_log_on;
 static bool mmp_trace_log_on;
 
+#ifndef CONFIG_MTK_AEE_FEATURE
+# undef aee_kernel_warning_api
+# define aee_kernel_warning_api(...)
+# undef aee_kernel_exception
+# define aee_kernel_exception(...)
+#endif
+
 #define MMP_LOG(prio, fmt, arg...) \
 	do { \
 		if (mmp_log_on) \
@@ -114,7 +116,9 @@ struct mmprofile_meta_datablock_t {
 static int bmmprofile_init_buffer;
 static DEFINE_MUTEX(mmprofile_buffer_init_mutex);
 static DEFINE_MUTEX(mmprofile_regtable_mutex);
+#ifdef CONFIG_MTK_ENG_BUILD
 static DEFINE_MUTEX(mmprofile_meta_buffer_mutex);
+#endif
 static struct mmprofile_event_t *p_mmprofile_ring_buffer;
 #ifdef CONFIG_MTK_ENG_BUILD
 static unsigned char *p_mmprofile_meta_buffer;
@@ -341,8 +345,8 @@ static void mmprofile_init_buffer(void)
 			mmprofile_globals.new_meta_buffer_size)) {
 		mutex_unlock(&mmprofile_buffer_init_mutex);
 		return;
-	} else
-		bmmprofile_init_buffer = 0;
+	}
+	bmmprofile_init_buffer = 0;
 
 	/* Initialize */
 	/* Allocate memory. */
@@ -507,6 +511,7 @@ void mmprofile_start(int start)
 	mmprofile_force_start(start);
 #endif
 }
+EXPORT_SYMBOL(mmprofile_start);
 
 void mmprofile_enable(int enable)
 {
@@ -517,6 +522,7 @@ void mmprofile_enable(int enable)
 	if (enable == 0)
 		mmprofile_force_start(0);
 }
+EXPORT_SYMBOL(mmprofile_enable);
 
 /* if using remote tool (PC side) or adb shell command, can always start mmp */
 static void mmprofile_remote_start(int start)
@@ -560,7 +566,7 @@ static int mmprofile_get_event_name(mmp_event event, char *name, size_t *size)
 	mmp_event curr_event = event;
 	/* event info for all level of the event */
 	struct mmprofile_eventinfo_t *event_info[32];
-	int info_cnt = 0;
+	unsigned int info_cnt = 0;
 	int found = 0;
 	int ret = -1;
 
@@ -1461,6 +1467,9 @@ static ssize_t mmprofile_dbgfs_start_read(struct file *file, char __user *buf,
 
 	MMP_LOG(ANDROID_LOG_DEBUG, "start=%d", mmprofile_globals.start);
 	r = sprintf(str, "start = %d\n", mmprofile_globals.start);
+	if (r < 0)
+		pr_debug("sprintf error\n");
+
 	return simple_read_from_buffer(buf, size, ppos, str, r);
 }
 
@@ -1489,6 +1498,9 @@ static ssize_t mmprofile_dbgfs_enable_read(struct file *file, char __user *buf,
 
 	MMP_LOG(ANDROID_LOG_DEBUG, "enable=%d", mmprofile_globals.enable);
 	r = sprintf(str, "enable = %d\n", mmprofile_globals.enable);
+	if (r < 0)
+		pr_debug("sprintf error\n");
+
 	return simple_read_from_buffer(buf, size, ppos, str, r);
 }
 
@@ -1557,13 +1569,6 @@ static ssize_t mmprofile_dbgfs_global_read(struct file *file, char __user *buf,
 		MMPROFILE_GLOBALS_SIZE);
 }
 
-static ssize_t mmprofile_dbgfs_global_write(struct file *file,
-	const char __user *buf, size_t size, loff_t *ppos)
-{
-	return simple_write_to_buffer(&mmprofile_globals,
-		MMPROFILE_GLOBALS_SIZE, ppos, buf, size);
-}
-
 static const struct file_operations mmprofile_dbgfs_enable_fops = {
 	.read = mmprofile_dbgfs_enable_read,
 	.write = mmprofile_dbgfs_enable_write,
@@ -1588,10 +1593,8 @@ static const struct file_operations mmprofile_dbgfs_buffer_fops = {
 
 static const struct file_operations mmprofile_dbgfs_global_fops = {
 	.read = mmprofile_dbgfs_global_read,
-	.write = mmprofile_dbgfs_global_write,
 	.llseek = generic_file_llseek,
 };
-
 
 /* Debug FS end */
 
@@ -1623,11 +1626,6 @@ static void process_dbg_cmd(char *cmd)
 }
 
 /* Driver specific begin */
-#if 0
-static dev_t mmprofile_devno;
-static struct cdev *mmprofile_cdev;
-static struct class *mmprofile_class;
-#endif
 static int mmprofile_release(struct inode *inode, struct file *file)
 {
 	return 0;
@@ -2375,44 +2373,14 @@ static int mmprofile_remove(void)
 	return 0;
 }
 
-#if 0
-static struct platform_driver mmprofile_driver = {
-	.probe = mmprofile_probe,
-	.remove = mmprofile_remove,
-	.driver = {.name = MMP_DEVNAME}
-};
-
-static struct platform_device mmprofile_device = {
-	.name = MMP_DEVNAME,
-	.id = 0,
-};
-#endif
 static int __init mmprofile_init(void)
 {
-#if 0
-	if (platform_device_register(&mmprofile_device))
-		return -ENODEV;
-
-	if (platform_driver_register(&mmprofile_driver)) {
-		platform_device_unregister(&mmprofile_device);
-		return -ENODEV;
-	}
-#endif
 	mmprofile_probe();
 	return 0;
 }
 
 static void __exit mmprofile_exit(void)
 {
-#if 0
-	device_destroy(mmprofile_class, mmprofile_devno);
-	class_destroy(mmprofile_class);
-	cdev_del(mmprofile_cdev);
-	unregister_chrdev_region(mmprofile_devno, 1);
-
-	platform_driver_unregister(&mmprofile_driver);
-	platform_device_unregister(&mmprofile_device);
-#endif
 	mmprofile_remove();
 }
 

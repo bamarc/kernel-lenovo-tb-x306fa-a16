@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/delay.h>
@@ -17,21 +9,21 @@
 #include <linux/ioport.h>
 #include <linux/atomic.h>
 #include <linux/io.h>
-#include <mt-plat/sync_write.h>
+#include <linux/sched/clock.h>
+
 #include "sspm_define.h"
-#include "sspm_helper.h"
+#include "sspm_common.h"
+
 #include "sspm_mbox.h"
 #include "sspm_ipi.h"
 #include "sspm_ipi_mbox.h"
-#define IPI_MONITOR
-#include "sspm_ipi_define.h"
-
-#define TIMEOUT_COMPLETE msecs_to_jiffies(2000)
-
 #ifdef SSPM_STF_ENABLED
 #include <linux/cpu.h>
 #include "sspm_stf.h"
 #endif
+
+#define IPI_MONITOR
+#define TIMEOUT_COMPLETE msecs_to_jiffies(2000)
 
 /* #define GET_IPI_TIMESTAMP */
 #ifdef GET_IPI_TIMESTAMP
@@ -59,6 +51,12 @@ struct ipi_monitor {
 	unsigned long long t5;
 #endif /* IPI_MONITOR_TIMESTAMP */
 };
+
+struct _mbox_info *mbox_table;
+struct _pin_send  *send_pintable;
+struct _pin_recv  *recv_pintable;
+char *(*pin_name);
+
 static struct ipi_monitor ipimon[IPI_ID_TOTAL];
 static int ipi_last;
 static spinlock_t lock_monitor;
@@ -66,15 +64,78 @@ static spinlock_t lock_monitor;
 static int err_pin;
 static unsigned long long err_ts;
 #endif /* IPI_MONITOR_TIMESTAMP */
+
+static inline int check_table_tag(int mcnt)
+{
+	int i, j = 0, k = 0, n = 0;
+	uint32_t data, check;
+	struct _pin_recv *rpin = NULL;
+	struct _pin_send *spin = NULL;
+
+	for (i = 0; i < mcnt; i++) {
+		if (mbox_table[i].mode == 0)
+			continue;
+
+		/* Write init data into mailbox */
+		j = mbox_table[i].start;
+		if (mbox_table[i].mode == 1) {  /* for recev */
+			rpin = &(recv_pintable[j]);
+			data = 2;
+		} else if (mbox_table[i].mode == 2) {  /* for send */
+			spin = &(send_pintable[j]);
+			data = 1;
+		} else {
+			pr_debug("Error: mbox %d has unsupported mode=%d\n",
+				i, mbox_table[i].mode);
+			return -2;
+		}
+
+		data = ((data<<16)|('M'<<24));
+		if (IPI_MBOX_MODE & (1 << i)) {
+			/* 64 slots in the mailbox */
+			data |= 0x00800000;
+		}
+
+		/* for each pin in the mbox */
+		for (; j <= mbox_table[i].end; j++) {
+			if (mbox_table[i].mode == 1) {  /* for recev */
+				k = rpin->slot;
+				n = rpin->size;
+				rpin++;
+			} else if (mbox_table[i].mode == 2) {  /* for send */
+				k = spin->slot;
+				n = spin->size;
+				spin++;
+			}
+
+			/* for each slot in the pin */
+			data &= ~0xFFFF;
+			data |= (j << 8)|((uint8_t)(n));
+			while (n) {
+				sspm_mbox_read(i, k, &check, 1);
+				if (check != data) {
+					pr_debug("Error: IPI Dismatch!! mbox:%d pin:%d slot=%d should be %08X but now %08X\n",
+						   i, j, k, data, check);
+					return -3;
+				}
+				k++;
+				n--;
+			}
+		}
+	}
+	return 0;
+}
+
 static void ipi_monitor_dump_timeout(int mid, int opts)
 {
 	int i;
 	unsigned long flags = 0;
 
 	spin_lock_irqsave(&lock_monitor, flags);
+
 #ifdef IPI_MONITOR_TIMESTAMP
 	err_pin = -1;
-	err_ts = 0xffffffffffffffffLL;
+	err_ts = ULLONG_MAX;
 	for (i = 0; i < IPI_ID_TOTAL; i++) {
 		if ((ipimon[i].state == 1) || (ipimon[i].state == 2)) {
 			if (ipimon[i].t0 < err_ts) {
@@ -84,12 +145,14 @@ static void ipi_monitor_dump_timeout(int mid, int opts)
 		}
 	}
 	if (err_pin >= 0) {
-		pr_err("Error: possible error IPI %d pin=%s: t0=%lld\n",
+		pr_err("Error: possible error IPI %d pin=%s: t0=%llu\n",
 			   err_pin, pin_name[err_pin], err_ts);
 	}
 #endif /* IPI_MONITOR_TIMESTAMP */
+
 	pr_err("Error: IPI %d pin=%s mode=%d timeout at %lld (lastOK IPI=%d)\n",
 		   mid, pin_name[mid], opts, cpu_clock(0), ipi_last);
+
 #ifdef IPI_MONITOR_TIMESTAMP
 	for (i = 0; i < IPI_ID_TOTAL; i++) {
 		if ((ipimon[i].state == 0) || (ipimon[i].state == 3))
@@ -111,6 +174,7 @@ static void ipi_monitor_dump_timeout(int mid, int opts)
 				   i, ipimon[i].seqno, ipimon[i].state);
 	}
 #endif /* IPI_MONITOR_TIMESTAMP */
+
 	spin_unlock_irqrestore(&lock_monitor, flags);
 	pr_err("Error: SSPM IPI=%d timeout\n", mid);
 	sspm_ipi_timeout_cb(mid);
@@ -141,7 +205,7 @@ static void ipi_check_send(int mid)
 
 static void ipi_check_ack(int mid, int opts, int ret)
 {
-	if (ret == 0) {
+	if (!ret) {
 #ifdef SSPM_STF_ENABLED
 		if (test_table[mid].data) {
 			struct chk_data *pdata = test_table[mid].data;
@@ -186,11 +250,14 @@ static void ipi_check_ack(int mid, int opts, int ret)
 
 }
 
+
 atomic_t lock_send[TOTAL_SEND_PIN];
 atomic_t lock_ack[TOTAL_SEND_PIN];
 spinlock_t lock_polling[TOTAL_SEND_PIN];
+
 /* used for IPI module isr to sync with its task */
 struct completion sema_ipi_task[TOTAL_RECV_PIN];
+
 struct mutex mutex_ipi_reg;
 static int sspm_ipi_inited;
 static unsigned int ipi_isr_cb(unsigned int mbox, void __iomem *base,
@@ -271,7 +338,7 @@ int sspm_ipi_recv_registration(int mid, struct ipi_action *act)
 
 	return IPI_REG_OK;
 }
-EXPORT_SYMBOL(sspm_ipi_recv_registration);
+EXPORT_SYMBOL_GPL(sspm_ipi_recv_registration);
 
 int sspm_ipi_recv_registration_ex(int mid, spinlock_t *lock,
 	struct ipi_action *act)
@@ -285,6 +352,7 @@ int sspm_ipi_recv_registration_ex(int mid, spinlock_t *lock,
 	act->lock = lock;
 	return IPI_REG_OK;
 }
+EXPORT_SYMBOL_GPL(sspm_ipi_recv_registration_ex);
 
 int sspm_ipi_recv_wait(int mid)
 {
@@ -306,13 +374,13 @@ int sspm_ipi_recv_wait(int mid)
 
 	return 0;
 }
-EXPORT_SYMBOL(sspm_ipi_recv_wait);
+EXPORT_SYMBOL_GPL(sspm_ipi_recv_wait);
 
 void sspm_ipi_recv_complete(int mid)
 {
 	complete(&sema_ipi_task[mid]);
 }
-EXPORT_SYMBOL(sspm_ipi_recv_complete);
+EXPORT_SYMBOL_GPL(sspm_ipi_recv_complete);
 
 int sspm_ipi_recv_unregistration(int mid)
 {
@@ -322,7 +390,7 @@ int sspm_ipi_recv_unregistration(int mid)
 	pin->act = NULL;
 	return IPI_REG_OK;
 }
-EXPORT_SYMBOL(sspm_ipi_recv_unregistration);
+EXPORT_SYMBOL_GPL(sspm_ipi_recv_unregistration);
 
 static void ipi_do_ack(struct _mbox_info *mbox, unsigned int in_irq,
 	void __iomem *base)
@@ -422,7 +490,7 @@ int sspm_ipi_send_async(int mid, int opts, void *buffer, int slot)
 	int mbno, ret, lock = 0;
 	struct _pin_send *pin;
 	struct _mbox_info *mbox;
-	static int timeout;
+	int timeout;
 
 	if (sspm_ipi_inited == 0)
 		return IPI_SERVICE_NOT_INITED;
@@ -442,7 +510,7 @@ int sspm_ipi_send_async(int mid, int opts, void *buffer, int slot)
 	mbox = &(mbox_table[mbno]);
 
 	if (!(opts & IPI_OPT_REDEF_MASK)) {
-		lock = pin->lock & IPI_LOCK_ORIGNAL;
+		lock = pin->lock & IPI_LOCK_ORIGINAL;
 	} else {
 		if (opts & IPI_OPT_LOCK_MASK) {
 			lock = 1;
@@ -461,7 +529,7 @@ int sspm_ipi_send_async(int mid, int opts, void *buffer, int slot)
 			udelay(10); /* fix me later, should we add this one? */
 			if (timeout == 0) {
 				if (pin->lock & IPI_LOCK_CHANGE)
-					pin->lock &= IPI_LOCK_ORIGNAL;
+					pin->lock &= IPI_LOCK_ORIGINAL;
 
 				return IPI_TIMEOUT_AVL;
 			}
@@ -488,12 +556,13 @@ int sspm_ipi_send_async(int mid, int opts, void *buffer, int slot)
 			atomic_inc(&lock_send[mid]);
 
 		if (pin->lock & IPI_LOCK_CHANGE)
-			pin->lock &= IPI_LOCK_ORIGNAL;
+			pin->lock &= IPI_LOCK_ORIGINAL;
 
 		return IPI_HW_ERROR;
 	}
 	return IPI_DONE;
 }
+EXPORT_SYMBOL_GPL(sspm_ipi_send_async);
 
 int sspm_ipi_send_async_wait(int mid, int opts, void *retbuf)
 {
@@ -504,6 +573,7 @@ int sspm_ipi_send_async_wait(int mid, int opts, void *retbuf)
 
 	return sspm_ipi_send_async_wait_ex(mid, opts, retbuf, slot);
 }
+EXPORT_SYMBOL_GPL(sspm_ipi_send_async_wait);
 
 int sspm_ipi_send_async_wait_ex(int mid, int opts, void *retbuf, int retslot)
 {
@@ -521,7 +591,7 @@ int sspm_ipi_send_async_wait_ex(int mid, int opts, void *retbuf, int retslot)
 		return IPI_NO_MEMORY;
 
 	if (!(opts & IPI_OPT_REDEF_MASK)) {
-		lock = pin->lock & IPI_LOCK_ORIGNAL;
+		lock = pin->lock & IPI_LOCK_ORIGINAL;
 		polling = pin->polling;
 	} else {
 		if (opts & IPI_OPT_LOCK_MASK) {
@@ -534,7 +604,7 @@ int sspm_ipi_send_async_wait_ex(int mid, int opts, void *retbuf, int retslot)
 		}
 	}
 
-	if (lock == 0) { /* use completion */
+	if (!lock) { /* use completion */
 		wait_comp = wait_for_completion_timeout(&pin->comp_ack,
 							TIMEOUT_COMPLETE);
 		if ((wait_comp == 0) && (atomic_read(&lock_ack[mid]) == 0)) {
@@ -556,7 +626,7 @@ int sspm_ipi_send_async_wait_ex(int mid, int opts, void *retbuf, int retslot)
 			ret = sspm_mbox_polling(mbno, mid - mbox->start,
 					pin->slot, retbuf, retslot, 2000);
 
-			if (ret == 0)
+			if (!ret)
 				break;
 
 			if (atomic_read(&lock_ack[mid])) {
@@ -576,28 +646,29 @@ int sspm_ipi_send_async_wait_ex(int mid, int opts, void *retbuf, int retslot)
 	}
 
 	/* Release mutex */
-	if (lock == 0)	/* use mutex */
+	if (!lock)	/* use mutex */
 		mutex_unlock(&pin->mutex_send);
 	else
 		atomic_inc(&lock_send[mid]);
 
 	if (pin->lock & IPI_LOCK_CHANGE)
-		pin->lock &= IPI_LOCK_ORIGNAL;
+		pin->lock &= IPI_LOCK_ORIGINAL;
 
 	ipi_check_ack(mid, opts, ret);
 	return ret;
 }
+EXPORT_SYMBOL_GPL(sspm_ipi_send_async_wait_ex);
 
 int sspm_ipi_send_ack(int mid, unsigned int *data)
 {
 	int len = 1;
 
-	if (data == NULL)
+	if (!data)
 		len = 0;
 
 	return sspm_ipi_send_ack_ex(mid, data, len);
 }
-EXPORT_SYMBOL(sspm_ipi_send_ack);
+EXPORT_SYMBOL_GPL(sspm_ipi_send_ack);
 
 int sspm_ipi_send_ack_ex(int mid, void *data, int retslot)
 {
@@ -615,8 +686,9 @@ int sspm_ipi_send_ack_ex(int mid, void *data, int retslot)
 	mbno = pin->mbox;
 	mbox = &(mbox_table[mbno]);
 	irq = mid - (mbox->start);
+
 	/* return data length */
-	if ((pin->retdata) && (data != NULL))
+	if (data && (pin->retdata))
 		len = retslot;
 	else
 		len = 0;
@@ -629,10 +701,8 @@ int sspm_ipi_send_ack_ex(int mid, void *data, int retslot)
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(sspm_ipi_send_ack_ex);
 
-#ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
-#include <mtk_spm.h>
-#endif
 int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 						   void *retbuf, int retslot)
 {
@@ -654,8 +724,6 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 	if ((slot > pin->size) || (retslot > pin->size))
 		return IPI_NO_MEMORY;
 
-	sspm_ipi_lock_spm_scenario(1, mid, opts, pin_name[mid]);
-
 	/* check if IPI can be send in different mode */
 	if (opts&IPI_OPT_POLLING) {  /* POLLING mode */
 
@@ -663,7 +731,6 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 
 		if (mutex_is_locked(&pin->mutex_send)) {
 			spin_unlock_irqrestore(&lock_polling[mid], flags);
-			sspm_ipi_lock_spm_scenario(0, mid, opts, pin_name[mid]);
 			pr_err("Error: IPI pin=%d has been used in WAIT mode\n",
 				mid);
 			BUG_ON(1);
@@ -702,12 +769,11 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 		else
 			mutex_unlock(&pin->mutex_send);
 
-		sspm_ipi_lock_spm_scenario(0, mid, opts, pin_name[mid]);
 		return IPI_HW_ERROR;
 	}
 
 	/* if there is no retdata in predefined table */
-	if ((pin->retdata == 0) || (retslot == 0))
+	if (!pin->retdata || !retslot)
 		retbuf = NULL;
 
 	/* wait ACK from SSPM */
@@ -718,7 +784,7 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 			ret = sspm_mbox_polling(mbno, mid - mbox->start,
 					pin->slot, retbuf, retslot, 2000);
 
-			if (ret == 0)
+			if (!ret)
 				break;
 
 			if (atomic_read(&lock_ack[mid])) {
@@ -740,7 +806,7 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 
 		spin_unlock_irqrestore(&lock_polling[mid], flags);
 
-	} else {                    /* WAIT mode */
+	} else { /* WAIT mode */
 		wait_comp = wait_for_completion_timeout(&pin->comp_ack,
 							TIMEOUT_COMPLETE);
 		if ((wait_comp == 0) && (atomic_read(&lock_ack[mid]) == 0)) {
@@ -758,10 +824,9 @@ int sspm_ipi_send_sync(int mid, int opts, void *buffer, int slot,
 		mutex_unlock(&pin->mutex_send);
 	}
 
-	sspm_ipi_lock_spm_scenario(0, mid, opts, pin_name[mid]);
 	return ret;
 }
-EXPORT_SYMBOL(sspm_ipi_send_sync);
+EXPORT_SYMBOL_GPL(sspm_ipi_send_sync);
 
 static unsigned int ipi_isr_cb(unsigned int mbno, void __iomem *base,
 	unsigned int irq)

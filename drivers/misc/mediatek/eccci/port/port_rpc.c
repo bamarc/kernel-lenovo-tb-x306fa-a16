@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 #include <linux/kernel.h>
 #include <linux/cdev.h>
@@ -22,7 +14,7 @@
 #include <linux/compat.h>
 #endif
 #include <linux/module.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h> /* local_clock() */
 #include <linux/kthread.h>
 #include <linux/gpio.h>
 #include <linux/irq.h>
@@ -32,15 +24,17 @@
 #include <linux/of_gpio.h>
 #include <linux/of_address.h>
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 
 #ifdef FEATURE_INFORM_NFC_VSIM_CHANGE
 #include <mach/mt6605.h>
 #endif
 #ifdef FEATURE_RF_CLK_BUF
-#include <mtk_clkbuf_ctl.h>
+#include <mtk-clkbuf-bridge.h>
 #endif
 
 #include "ccci_core.h"
+#include "ccci_auxadc.h"
 #include "ccci_bm.h"
 #include "ccci_modem.h"
 #include "port_rpc.h"
@@ -74,39 +68,45 @@ static int get_md_gpio_val(unsigned int num)
 	return gpio_get_value(num);
 }
 
-static int get_md_adc_val(unsigned int num)
+static int get_md_adc_val(__attribute__((unused))unsigned int num)
 {
 #ifdef CONFIG_MTK_AUXADC
 	int data[4] = { 0, 0, 0, 0 };
-#endif
 	int val = 0;
 	int ret = 0;
 
-#ifdef CONFIG_MTK_AUXADC
 	ret = IMM_GetOneChannelValue(num, data, &val);
-#else
-	CCCI_ERROR_LOG(0, RPC, "CONFIG_MTK_AUXADC not ready\n");
-	ret = -1;
-#endif
 	if (ret == 0)
 		return val;
 	else
 		return ret;
+#endif
+
+#ifdef CONFIG_MEDIATEK_MT6577_AUXADC
+	return ccci_get_adc_val();
+#endif
+	CCCI_ERROR_LOG(0, RPC, "ERR:CONFIG AUXADC and IIO not ready");
+	return -1;
 }
+
 
 static int get_td_eint_info(char *eint_name, unsigned int len)
 {
 	return -1;
 }
 
-static int get_md_adc_info(char *adc_name, unsigned int len)
+static int get_md_adc_info(__attribute__((unused))char *adc_name,
+			   __attribute__((unused))unsigned int len)
 {
 #ifdef CONFIG_MTK_AUXADC
 	return IMM_get_adc_channel_num(adc_name, len);
-#else
-	CCCI_ERROR_LOG(0, RPC, "CONFIG_MTK_AUXADC not ready\n");
-	return -1;
 #endif
+
+#ifdef CONFIG_MEDIATEK_MT6577_AUXADC
+	return ccci_get_adc_num();
+#endif
+	CCCI_ERROR_LOG(0, RPC, "ERR:CONFIG AUXADC and IIO not ready");
+	return -1;
 }
 
 static char *md_gpio_name_convert(char *gpio_name, unsigned int len)
@@ -213,13 +213,13 @@ static int get_dram_type_clk(int *clk, int *type)
 
 static struct eint_struct md_eint_struct[] = {
 	/* ID of MD get, property name,  cell index read from property */
-	{SIM_HOT_PLUG_EINT_NUMBER, "interrupts", 0,},
-	{SIM_HOT_PLUG_EINT_DEBOUNCETIME, "debounce", 1,},
-	{SIM_HOT_PLUG_EINT_POLARITY, "interrupts", 1,},
-	{SIM_HOT_PLUG_EINT_SENSITIVITY, "interrupts", 1,},
-	{SIM_HOT_PLUG_EINT_SOCKETTYPE, "sockettype", 1,},
-	{SIM_HOT_PLUG_EINT_DEDICATEDEN, "dedicated", 1,},
-	{SIM_HOT_PLUG_EINT_SRCPIN, "src_pin", 1,},
+	{SIM_EINT_NUM, "interrupts", 0,},
+	{SIM_EINT_DEBOUNCE, "debounce", 1,},
+	{SIM_EINT_POLA, "interrupts", 1,},
+	{SIM_EINT_SENS, "interrupts", 1,},
+	{SIM_EINT_SOCKE, "sockettype", 1,},
+	{SIM_EINT_DEDICATEDEN, "dedicated", 1,},
+	{SIM_EINT_SRCPIN, "src_pin", 1,},
 	{SIM_HOT_PLUG_EINT_MAX, "invalid_type", 0xFF,},
 };
 
@@ -272,36 +272,36 @@ static int get_eint_attr_val(int md_id, struct device_node *node, int index)
 			continue;
 		}
 		/* special case: polarity's position == sensitivity's start[ */
-		if (type == SIM_HOT_PLUG_EINT_POLARITY) {
+		if (type == SIM_EINT_POLA) {
 			switch (value) {
 			case IRQ_TYPE_EDGE_RISING:
 			case IRQ_TYPE_EDGE_FALLING:
 			case IRQ_TYPE_LEVEL_HIGH:
 			case IRQ_TYPE_LEVEL_LOW:
-				md_eint_struct[SIM_HOT_PLUG_EINT_POLARITY].
-				value_sim[index] = (value & 0x5) ? 1 : 0;
+				md_eint_struct[SIM_EINT_POLA].value_sim[index]
+					= (value & 0x5) ? 1 : 0;
 				/* 1/4:
 				 * IRQ_TYPE_EDGE_RISING/
 				 * IRQ_TYPE_LEVEL_HIGH Set 1
 				 */
-				md_eint_struct[SIM_HOT_PLUG_EINT_SENSITIVITY].
-				value_sim[index] = (value & 0x3) ? 1 : 0;
+				md_eint_struct[SIM_EINT_SENS].value_sim[index]
+					= (value & 0x3) ? 1 : 0;
 				/* 1/2:
 				 * IRQ_TYPE_EDGE_RISING/
 				 * IRQ_TYPE_LEVEL_FALLING Set 1
 				 */
 				break;
 			default:	/* invalid */
-				md_eint_struct[SIM_HOT_PLUG_EINT_POLARITY].
-				value_sim[index] = -1;
-				md_eint_struct[SIM_HOT_PLUG_EINT_SENSITIVITY].
-				value_sim[index] = -1;
+				md_eint_struct[SIM_EINT_POLA].value_sim[index]
+					= -1;
+				md_eint_struct[SIM_EINT_SENS].value_sim[index]
+					= -1;
 				CCCI_ERROR_LOG(md_id, RPC,
 					"invalid value, please check dtsi!\n");
 				break;
 			}
 			type++;
-		} else if (type == SIM_HOT_PLUG_EINT_DEBOUNCETIME) {
+		} else if (type == SIM_EINT_DEBOUNCE) {
 			/* debounce time should divide by 1000 due
 			 * to different unit in AP and MD.
 			 */
@@ -386,9 +386,9 @@ static void get_md_dtsi_val(struct ccci_rpc_md_dtsi_input *input,
 	of_find_compatible_node(NULL, NULL, "mediatek,md_attr_node");
 
 	if (node == NULL) {
-		CCCI_INIT_LOG(-1, RPC, "get_md_dtsi_val: No node: %s\n",
+		CCCI_INIT_LOG(-1, RPC, "%s: No node: %s\n", __func__,
 			input->strName);
-		CCCI_NORMAL_LOG(-1, RPC, "get_md_dtsi_val: No node: %s\n",
+		CCCI_NORMAL_LOG(-1, RPC, "%s: No node: %s\n", __func__,
 			input->strName);
 		return;
 	}
@@ -400,9 +400,9 @@ static void get_md_dtsi_val(struct ccci_rpc_md_dtsi_input *input,
 			output->retValue = value;
 		break;
 	}
-	CCCI_INIT_LOG(-1, RPC, "get_md_dtsi_val %d, %s -- 0x%x\n",
+	CCCI_INIT_LOG(-1, RPC, "%s %d, %s -- 0x%x\n", __func__,
 		input->req, input->strName, output->retValue);
-	CCCI_NORMAL_LOG(-1, RPC, "get_md_dtsi_val %d, %s -- 0x%x\n",
+	CCCI_NORMAL_LOG(-1, RPC, "%s %d, %s -- 0x%x\n", __func__,
 		input->req, input->strName, output->retValue);
 }
 
@@ -410,11 +410,17 @@ static void get_md_dtsi_debug(void)
 {
 	struct ccci_rpc_md_dtsi_input input;
 	struct ccci_rpc_md_dtsi_output output;
+	int ret;
 
 	input.req = RPC_REQ_PROP_VALUE;
 	output.retValue = 0;
-	snprintf(input.strName, sizeof(input.strName), "%s",
+	ret = snprintf(input.strName, sizeof(input.strName), "%s",
 		"mediatek,md_drdi_rf_set_idx");
+	if (ret <= 0 || ret >= sizeof(input.strName)) {
+		CCCI_ERROR_LOG(-1, RPC, "%s:snprintf input.strName fail\n",
+			__func__);
+		return;
+	}
 	get_md_dtsi_val(&input, &output);
 }
 
@@ -464,6 +470,7 @@ static void ccci_rpc_get_gpio_adc(struct ccci_rpc_gpio_adc_intput *input,
 		(RPC_REQ_ADC_PIN | RPC_REQ_ADC_VALUE)) {
 		num = get_md_adc_info(input->adcChName,
 				strlen(input->adcChName));
+
 		if (num >= 0) {
 			output->adcChNum = num;
 			output->adcChMeasSum = 0;
@@ -603,7 +610,7 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 	int md_id = port->md_id;
 	int md_val = -1;
 
-	CCCI_DEBUG_LOG(md_id, RPC, "ccci_rpc_work_helper++ %d\n",
+	CCCI_DEBUG_LOG(md_id, RPC, "%s++ %d\n", __func__,
 		p_rpc_buf->para_num);
 	tmp_data[0] = 0;
 	switch (p_rpc_buf->op_id) {
@@ -821,7 +828,6 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 			CLK_BUF_SWCTRL_STATUS_T swctrl_status[CLKBUF_MAX_COUNT];
 			struct ccci_rpc_clkbuf_input *clkinput;
 			u32 AfcDac;
-			int ret = 0;
 
 			if (pkt_num != 1) {
 				CCCI_ERROR_LOG(md_id, RPC,
@@ -870,15 +876,9 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 				node = of_find_compatible_node(NULL, NULL,
 						"mediatek,rf_clock_buffer");
 				if (node) {
-					ret = of_property_read_u32_array(node,
+					of_property_read_u32_array(node,
 						"mediatek,clkbuf-config", vals,
 						CLKBUF_MAX_COUNT);
-
-					if (ret)
-						CCCI_ERROR_LOG(md_id, RPC,
-							"%s get property fail\n",
-							__func__);
-
 				} else {
 					CCCI_ERROR_LOG(md_id, RPC,
 					"%s can't find compatible node\n",
@@ -1166,7 +1166,7 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 	}
 
 	p_rpc_buf->para_num = pkt_num;
-	CCCI_DEBUG_LOG(md_id, RPC, "ccci_rpc_work_helper-- %d\n",
+	CCCI_DEBUG_LOG(md_id, RPC, "%s-- %d\n", __func__,
 		p_rpc_buf->para_num);
 }
 

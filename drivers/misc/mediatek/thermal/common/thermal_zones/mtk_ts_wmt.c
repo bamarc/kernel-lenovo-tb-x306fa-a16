@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -29,7 +21,8 @@
 #include "mtk_thermal_timer.h"
 #include <linux/uidgid.h>
 #include <linux/slab.h>
-
+#include <linux/sched/task.h>
+#include <linux/sched/signal.h>
 /*=============================================================
  *Weak functions
  *=============================================================
@@ -470,10 +463,9 @@ int tswmt_get_WiFi_tx_tput(void)
 {
 	return tx_throughput;
 }
-
-static void wmt_cal_stats(unsigned long data)
+static void wmt_cal_stats(struct timer_list *t)
 {
-	struct wmt_stats *stats_info = (struct wmt_stats *)data;
+	struct wmt_stats *stats_info = &wmt_stats_info;
 	struct timeval cur_time;
 
 	wmt_tm_dprintk("[%s] pre_time=%lu, pre_data=%lu\n", __func__, pre_time,
@@ -524,6 +516,7 @@ static void wmt_cal_stats(unsigned long data)
 
 	wmt_stats_timer.expires = jiffies + 1 * HZ;
 	add_timer(&wmt_stats_timer);
+	//return 0;
 }
 
 static int wmt_thz_bind(struct thermal_zone_device *thz_dev,
@@ -663,7 +656,9 @@ static int wmt_thz_get_temp(struct thermal_zone_device *thz_dev, int *pv)
 	if (sensor_select < 0 || sensor_select >= NR_TS_SENSORS) {
 		#ifdef CONFIG_MTK_AEE_FEATURE
 		aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
-					"%s ", __func__);
+					"%s ",
+					"sensor_select: %d\n",
+					__func__, sensor_select);
 		#endif
 		sensor_select = 0;
 	}
@@ -677,7 +672,7 @@ static int wmt_thz_get_temp(struct thermal_zone_device *thz_dev, int *pv)
 
 	if (temp != -127000) {
 		if (temp > 100000 || temp < -30000)
-			wmt_tm_info("[wmt_thz_get_temp] temp = %d\n", temp);
+			wmt_tm_info("[%s] temp = %d\n", __func__, temp);
 	}
 
 	if ((int)*pv >= polling_trip_temp1)
@@ -787,7 +782,7 @@ struct thermal_cooling_device *cool_dev, unsigned long v)
 	cl_dev_state = v;
 
 	if (cl_dev_state == 1) {
-		wmt_tm_printk("wmt_cl_set_cur_state = 1\n");
+		wmt_tm_printk("%s = 1\n", __func__);
 		/* the temperature is over than the critical, system reboot. */
 		/* To trigger data abort to reset the system
 		 * for thermal protection.
@@ -1360,7 +1355,9 @@ struct file *filp, const char __user *buf, size_t len, loff_t *data)
 	if (sensor_select < 0 || sensor_select >= NR_TS_SENSORS) {
 		#ifdef CONFIG_MTK_AEE_FEATURE
 		aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
-					"%s ",	__func__);
+					"%s ",
+					"sensor_select: %d\n",
+					__func__, sensor_select);
 		#endif
 		sensor_select = 0;
 	}
@@ -1572,12 +1569,13 @@ static int wmt_tm_read(struct seq_file *m, void *v)
 	if (pg_wmt_tm) {
 		p_linux_if = &pg_wmt_tm->linux_if;
 	} else {
-		wmt_tm_info("[wmt_tm_read] fail!\n");
+		wmt_tm_info("[%s] fail!\n", __func__);
 		return -EINVAL;
 	}
 
 	seq_printf(m,
-		"[wmt_tm_read]\n \tcooler\t\ttrip_temp\ttrip_type\n [0] %s\t%d\t\t%d\n [1] %s\t%d\t\t%d",
+		"[%s]\n \tcooler\t\ttrip_temp\ttrip_type\n [0] %s\t%d\t\t%d\n [1] %s\t%d\t\t%d",
+		__func__,
 		check_str(g_bind0), g_trip_temp[0], g_thermal_trip[0],
 		check_str(g_bind1), g_trip_temp[1], g_thermal_trip[1]);
 
@@ -1722,36 +1720,42 @@ struct file *filp, const char __user *buf, size_t count, loff_t *data)
 		p_linux_if->interval = ptr_tm_data->time_msec;
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] g_trip_temp [0]=%d, [1]=%d, [2]=%d, [3]=%d, [4]=%d\n",
+			"[%s] g_trip_temp [0]=%d, [1]=%d, [2]=%d, [3]=%d, [4]=%d\n",
+			__func__,
 			g_thermal_trip[0], g_thermal_trip[1], g_thermal_trip[2],
 			g_thermal_trip[3], g_thermal_trip[4]);
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] g_trip_temp [5]=%d, [6]=%d, [7]=%d, [8]=%d, [9]=%d\n",
+			"[%s] g_trip_temp [5]=%d, [6]=%d, [7]=%d, [8]=%d, [9]=%d\n",
+			__func__,
 			g_thermal_trip[5], g_thermal_trip[6], g_thermal_trip[7],
 			g_thermal_trip[8], g_thermal_trip[9]);
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] cooldev [0]=%s, [1]=%s, [2]=%s, [3]=%s, [4]=%s,\n",
+			"[%s] cooldev [0]=%s, [1]=%s, [2]=%s, [3]=%s, [4]=%s,\n",
+			__func__,
 			g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] cooldev [5]=%s, [6]=%s, [7]=%s, [8]=%s, [9]=%s,\n",
+			"[%s] cooldev [5]=%s, [6]=%s, [7]=%s, [8]=%s, [9]=%s,\n",
+			__func__,
 			g_bind5, g_bind6, g_bind7, g_bind8, g_bind9);
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] trip_temp [0]=%d, [1]=%d, [2]=%d, [3]=%d, [4]=%d\n",
+			"[%s] trip_temp [0]=%d, [1]=%d, [2]=%d, [3]=%d, [4]=%d\n",
+			__func__,
 			ptr_tm_data->trip_temp[0], ptr_tm_data->trip_temp[1],
 			ptr_tm_data->trip_temp[2], ptr_tm_data->trip_temp[3],
 			ptr_tm_data->trip_temp[4]);
 
 		wmt_tm_dprintk(
-			"[wmt_tm_write] trip_temp [5]=%d, [6]=%d, [7]=%d, [8]=%d, [9]=%d\n",
+			"[%s] trip_temp [5]=%d, [6]=%d, [7]=%d, [8]=%d, [9]=%d\n",
+			__func__,
 			ptr_tm_data->trip_temp[5], ptr_tm_data->trip_temp[6],
 			ptr_tm_data->trip_temp[7], ptr_tm_data->trip_temp[8],
 			ptr_tm_data->trip_temp[9]);
 
-		wmt_tm_dprintk("[wmt_tm_write] polling time=%d\n",
+		wmt_tm_dprintk("[%s] polling time=%d\n", __func__,
 							p_linux_if->interval);
 
 		/* p_linux_if->thz_dev->polling_delay
@@ -1769,7 +1773,7 @@ struct file *filp, const char __user *buf, size_t count, loff_t *data)
 						p_linux_if->interval);
 		up(&sem_mutex);
 
-		wmt_tm_dprintk("[wmt_tm_write] time_ms=%d\n",
+		wmt_tm_dprintk("[%s] time_ms=%d\n", __func__,
 						p_linux_if->interval);
 
 		kfree(ptr_tm_data);
@@ -1860,7 +1864,7 @@ static int wmt_tm_proc_register(void)
 
 	if (!wmt_thro_proc_dir) {
 		wmt_tm_printk(
-			"[wmt_tm_proc_register]: mkdir /proc/wmt_tm failed\n");
+			"[%s]: mkdir /proc/wmt_tm failed\n", __func__);
 	} else {
 		proc_create("tx_thro", 0644, wmt_thro_proc_dir, &_tx_thro_fops);
 		proc_create("tx_thro_limit", 0644, wmt_thro_proc_dir,
@@ -1877,7 +1881,7 @@ static int wmt_tm_proc_register(void)
 		if (entry)
 			proc_set_user(entry, uid, gid);
 
-		entry = proc_create("clwmtx_pid", 0660, wmt_tm_proc_dir,
+		entry = proc_create("clwmt_pid", 0660, wmt_tm_proc_dir,
 								&_tm_pid_fops);
 
 		if (entry)
@@ -1946,21 +1950,19 @@ static int __init wmt_tm_init(void)
 {
 	int err = 0;
 
-	wmt_tm_printk("[wmt_tm_init] start -->\n");
+	wmt_tm_printk("[%s] start -->\n", __func__);
 
 	err = wmt_tm_proc_register();
 	if (err)
 		return err;
-
-	/* init a timer for stats tx bytes */
+/* init a timer for stats tx bytes */
 	wmt_stats_info.pre_time = 0;
 	wmt_stats_info.pre_tx_bytes = 0;
 
-	init_timer_deferrable(&wmt_stats_timer);
-	wmt_stats_timer.function = &wmt_cal_stats;
-	wmt_stats_timer.data = (unsigned long)&wmt_stats_info;
+	timer_setup(&wmt_stats_timer, wmt_cal_stats, TIMER_DEFERRABLE);
 	wmt_stats_timer.expires = jiffies + 1 * HZ;
 	add_timer(&wmt_stats_timer);
+
 
 	err = wmt_tm_thz_cl_register();
 	if (err)
@@ -1969,7 +1971,7 @@ static int __init wmt_tm_init(void)
 	mtkTTimer_register("mtktswmt", mtkts_wmt_start_thermal_timer,
 					mtkts_wmt_cancel_thermal_timer);
 
-	wmt_tm_printk("[wmt_tm_init] end <--\n");
+	wmt_tm_printk("[%s] end <--\n", __func__);
 
 	return 0;
 }

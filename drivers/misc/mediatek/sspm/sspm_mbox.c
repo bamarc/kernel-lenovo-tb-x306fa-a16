@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/spinlock.h>
@@ -17,7 +9,6 @@
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/io.h>
-#include <mt-plat/sync_write.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
@@ -25,7 +16,8 @@
 #include <linux/delay.h>
 #include "sspm_define.h"
 #include "sspm_mbox.h"
-#include "sspm_helper.h"
+
+#include "sspm_common.h"
 
 struct sspm_mbox {
 	int id;
@@ -67,6 +59,7 @@ int sspm_mbox_read(unsigned int mbox, unsigned int slot, void *data,
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(sspm_mbox_read);
 
 int sspm_mbox_write(unsigned int mbox, unsigned int slot, void *data,
 	unsigned int len)
@@ -79,6 +72,7 @@ int sspm_mbox_write(unsigned int mbox, unsigned int slot, void *data,
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(sspm_mbox_write);
 
 int sspm_mbox_polling(unsigned int mbox, unsigned int irq, unsigned int slot,
 	unsigned int *retdata, unsigned int retlen, unsigned int retries)
@@ -95,18 +89,7 @@ int sspm_mbox_polling(unsigned int mbox, unsigned int irq, unsigned int slot,
 	out_irq = desc->in_out + MBOX_OUT_IRQ_OFS;
 
 	spin_lock_irqsave(&lock_mbox[mbox], flags);
-#if 0
-	while (retries-- > 0) {
-		irqs = readl(out_irq);
-
-		if (irqs & irq)
-			break;
-
-		udelay(1);
-	}
-#else
 	irqs = readl(out_irq);
-#endif
 
 	if (irqs & irq) {
 		writel(irq, out_irq);
@@ -211,8 +194,13 @@ static int sspm_mbox_group_activate(int mbox, unsigned int is64d,
 		snprintf(name, sizeof(name), "mbox%d_base", mbox);
 		res = platform_get_resource_byname(sspm_pdev,
 						IORESOURCE_MEM, name);
-		desc->base = devm_ioremap_resource(dev, res);
+		if (!res) {
+			pr_err("[SSPM] mbox%d_base IO resource not found\n",
+					mbox);
+			goto fail;
+		}
 
+		desc->base = devm_ioremap_resource(dev, res);
 		if (IS_ERR((void const *) desc->base)) {
 			pr_err("[SSPM] MBOX %d can't remap BASE\n", mbox);
 			goto fail;
@@ -221,6 +209,12 @@ static int sspm_mbox_group_activate(int mbox, unsigned int is64d,
 		snprintf(name, sizeof(name), "mbox%d_ctrl", mbox);
 		res = platform_get_resource_byname(sspm_pdev, IORESOURCE_MEM,
 						name);
+		if (!res) {
+			pr_err("[SSPM] mbox%d_ctrl IO resource not found\n",
+					mbox);
+			goto fail;
+		}
+
 		desc->in_out = devm_ioremap_resource(dev, res);
 		if (IS_ERR((void const *) desc->in_out)) {
 			pr_err("[SSPM] MBOX %d can't find IN_OUT_IRQ\n", mbox);

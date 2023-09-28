@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __LINUX_TCPC_CONFIG_H
@@ -27,8 +19,8 @@
 #define CONFIG_TYPEC_CAP_CUSTOM_SRC
 #define CONFIG_TYPEC_CAP_NORP_SRC
 #define CONFIG_COMPATIBLE_APPLE_TA
-
-#define CONFIG_RECV_BAT_ABSENT_NOTIFY
+/* FIXME : skip build error */
+/* #define CONFIG_RECV_BAT_ABSENT_NOTIFY */
 
 /* #define CONFIG_TYPEC_ATTACHED_SRC_SAFE0V_DELAY */
 #define CONFIG_TYPEC_ATTACHED_SRC_SAFE0V_TIMEOUT
@@ -104,6 +96,8 @@
 #define CONFIG_TCPC_SHUTDOWN_VBUS_DISABLE
 
 #define CONFIG_TCPC_NOTIFIER_LATE_SYNC
+
+#define CONFIG_TCPC_NOTIFICATION_NON_BLOCKING
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 
@@ -253,7 +247,7 @@
 #define CONFIG_USB_PD_RANDOM_FLOW_DELAY
 
 #define CONFIG_USB_PD_DFP_FLOW_DELAY
-/* #define CONFIG_USB_PD_DFP_FLOW_DELAY_STARTUP */
+#define CONFIG_USB_PD_DFP_FLOW_DELAY_STARTUP
 #define CONFIG_USB_PD_DFP_FLOW_DELAY_DRSWAP
 #define CONFIG_USB_PD_DFP_FLOW_DELAY_RESET
 
@@ -382,6 +376,9 @@
 #define CONFIG_USB_PD_PPS_REQUEST_INTERVAL	7000
 #endif	/* CONFIG_USB_PD_PPS_REQUEST_INTERVAL */
 
+#ifdef CONFIG_MTK_CHARGER
+#define CONFIG_TYPEC_WAIT_BC12
+#endif /* CONFIG_MTK_CHARGER */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
 /* debug config */
@@ -415,7 +412,8 @@
 #define CONFIG_WD_POLLING_ONLY
 #endif /* CONFIG_WD_SBU_POLLING */
 
-#define CONFIG_CABLE_TYPE_DETECTION
+ /* FIXME : skip build error */
+/* #define CONFIG_CABLE_TYPE_DETECTION */
 
 #endif /* CONFIG_TCPC_CLASS */
 #endif /* __LINUX_TCPC_CONFIG_H */

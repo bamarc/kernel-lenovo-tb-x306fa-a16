@@ -39,7 +39,11 @@ struct dbmdx_spi_private {
 	struct spi_device		*client;
 	struct chip_interface		chip;
 #ifdef CONFIG_PM_WAKELOCKS
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	struct wakeup_source		*ps_nosuspend_wl;
+#else
 	struct wakeup_source		ps_nosuspend_wl;
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #endif
 	u16				post_pll_div;
 	u32				interface_enabled;

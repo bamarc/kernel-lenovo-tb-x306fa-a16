@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef _MUSB_QMU_H_
@@ -35,6 +27,6 @@ extern void mtk_qmu_enable(struct musb *musb, u8 EP_Num, u8 isRx);
 extern void __iomem *qmu_base;
 extern int mtk_kick_CmdQ(struct musb *musb,
 				int isRx, struct musb_qh *qh, struct urb *urb);
-extern void musb_host_active_dev_add(int addr);
+extern void musb_host_active_dev_add(unsigned int addr);
 #endif
 #endif

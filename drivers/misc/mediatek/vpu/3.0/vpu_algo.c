@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/slab.h>
@@ -94,10 +87,11 @@ int vpu_add_algo_to_user_pool(struct vpu_algo *algo, struct vpu_user *user)
 	return 0;
 }
 
-int vpu_free_algo_from_user_pool(int core, vpu_id_t id, struct vpu_user *user)
+int vpu_free_algo_from_user_pool(int core_s, vpu_id_t id, struct vpu_user *user)
 {
 	struct list_head *head, *temp;
 	struct vpu_algo *algo_tmp;
+	unsigned int core = (unsigned int)core_s;
 
 	LOG_DBG("[vpu] %s +\n", __func__);
 	list_for_each_safe(head, temp, &user->algo_list) {
@@ -112,11 +106,12 @@ int vpu_free_algo_from_user_pool(int core, vpu_id_t id, struct vpu_user *user)
 	return 0;
 }
 
-int vpu_find_algo_by_id_from_user(int core, vpu_id_t id,
+int vpu_find_algo_by_id_from_user(int core_s, vpu_id_t id,
 	struct vpu_algo **ralgo, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
 	struct list_head *head;
+	unsigned int core = (unsigned int)core_s;
 
 	list_for_each(head, &user->algo_list)
 	{
@@ -131,11 +126,12 @@ int vpu_find_algo_by_id_from_user(int core, vpu_id_t id,
 	return -ENOENT;
 }
 
-int vpu_find_algo_by_name_from_user(int core, char *name,
+int vpu_find_algo_by_name_from_user(int core_s, char *name,
 	struct vpu_algo **ralgo, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
 	struct list_head *head;
+	unsigned int core = (unsigned int)core_s;
 
 	list_for_each(head, &user->algo_list)
 	{
@@ -150,12 +146,13 @@ int vpu_find_algo_by_name_from_user(int core, char *name,
 	return -ENOENT;
 }
 
-int vpu_find_algo_by_id(int core, vpu_id_t id,
+int vpu_find_algo_by_id(int core_s, vpu_id_t id,
 	struct vpu_algo **ralgo, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
 	struct list_head *head;
 	char *name;
+	unsigned int core = (unsigned int)core_s;
 
 	if (id < 1)
 		goto err;
@@ -188,11 +185,12 @@ err:
 	return -ENOENT;
 }
 
-int vpu_find_algo_by_name(int core, char *name,
+int vpu_find_algo_by_name(int core_s, char *name,
 	struct vpu_algo **ralgo, bool needload, struct vpu_user *user)
 {
 	struct vpu_algo *algo;
 	struct list_head *head;
+	unsigned int core = (unsigned int)core_s;
 
 	LOG_DBG("[vpu] %s +\n", __func__);
 
@@ -223,11 +221,12 @@ err:
 	return -ENOENT;
 }
 
-int vpu_get_algo_id_by_name(int core, char *name, struct vpu_user *user)
+int vpu_get_algo_id_by_name(int core_s, char *name, struct vpu_user *user)
 {
 	struct vpu_algo *algo = NULL;
 	int algo_id = -1;
 	int ret = 0;
+	unsigned int core = (unsigned int)core_s;
 
 	if (name == NULL)
 		goto out;
@@ -290,11 +289,12 @@ static int vpu_calc_prop_offset(struct vpu_prop_desc *descs,
 	return 0;
 }
 
-int vpu_create_algo(int core, char *name,
+int vpu_create_algo(int core_s, char *name,
 	struct vpu_algo **ralgo, bool needload)
 {
 	int ret, id, length;
 	unsigned int mva;
+	unsigned int core = (unsigned int)core_s;
 	struct vpu_algo *algo = NULL;
 
 	LOG_DBG("[vpu] %s + (%d)\n", __func__, needload);
@@ -400,7 +400,7 @@ out:
 int vpu_free_algo_from_user(struct vpu_user *user,
 	struct vpu_create_algo *create_algo)
 {
-	int core = (int)create_algo->core;
+	unsigned int core = create_algo->core;
 	struct vpu_algo *ralgo;
 	vpu_id_t id;
 
@@ -533,7 +533,7 @@ int vpu_dump_algo(struct seq_file *s)
 							prop_desc->offset);
 			memset(line_buffer, ' ', 24);
 			for (j = 0; j < data_length; j++, info_data++) {
-				int pos = j % 8;
+				unsigned int pos = j % 8;
 
 				if (j && pos == 0) {
 					vpu_print_seq(s,

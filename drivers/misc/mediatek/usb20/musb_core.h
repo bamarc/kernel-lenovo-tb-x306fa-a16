@@ -1,30 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * MUSB OTG driver defines
- *
- * Copyright 2005 Mentor Graphics Corporation
- * Copyright (C) 2005-2006 by Texas Instruments
- * Copyright (C) 2006-2007 Nokia Corporation
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- * THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
- * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN
- * NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
+ * Copyright (C) 2017 MediaTek Inc.
  */
 
 #ifndef __MUSB_CORE_H__
@@ -123,9 +99,7 @@ extern void musb_bug(void);
 #include "musb_host.h"
 
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 #include <linux/usb/class-dual-role.h>
-#endif
 #endif
 
 /* NOTE:  otg and peripheral-only state machines start at B_IDLE.
@@ -355,7 +329,7 @@ struct musb {
 	const struct musb_platform_ops *ops;
 	struct musb_context_registers context;
 
-	 irqreturn_t (*isr)(int, void *);
+	irqreturn_t (*isr)(int irq, void *private_data);
 	struct work_struct irq_work;
 	struct work_struct otg_notifier_work;
 	u16 hwvers;
@@ -393,6 +367,7 @@ struct musb {
 	struct list_head out_bulk;	/* of musb_qh */
 
 	struct timer_list otg_timer;
+	struct timer_list idle_timer;
 #if defined(CONFIG_USBIF_COMPLIANCE)
 	struct timer_list otg_vbus_polling_timer;
 #endif
@@ -414,6 +389,7 @@ struct musb {
 #endif
 
 	struct usb_phy *xceiv;
+	unsigned int efuse_val;
 	u8 xceiv_event;
 
 	int nIrq;
@@ -480,7 +456,7 @@ struct musb {
 	enum musb_g_ep0_state ep0_state;
 	struct usb_gadget g;	/* the gadget */
 	struct usb_gadget_driver *gadget_driver;	/* its driver */
-	struct wakeup_source usb_lock;
+	struct wakeup_source *usb_lock;
 
 	/*
 	 * FIXME: Remove this flag.
@@ -505,7 +481,7 @@ struct musb {
 	struct dentry *debugfs_root;
 #endif
 	bool power;
-	bool is_ready:1;
+	unsigned is_ready:1;
 	bool usb_if;
 	u16 fifo_addr;
 #if defined(CONFIG_USBIF_COMPLIANCE)
@@ -514,11 +490,11 @@ struct musb {
 #endif
 	struct workqueue_struct *st_wq;
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	struct dual_role_phy_instance *dr_usb;
-#endif
 #endif /* CONFIG_DUAL_ROLE_USB_INTF */
-        bool otg_enable;
+	struct power_supply *usb_psy;
+	struct notifier_block psy_nb;
+	bool otg_enable;
 };
 
 static inline struct musb *gadget_to_musb(struct usb_gadget *g)
@@ -664,12 +640,11 @@ static inline void musb_platform_unprepare_clk(struct musb *musb)
 }
 
 /* #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) */
-#if 1
 static inline const char *otg_state_string(enum usb_otg_state state)
 {
 	return usb_otg_state_string(state);
 }
-#endif
+
 enum {
 	USB_DPIDLE_ALLOWED = 0,
 	USB_DPIDLE_FORBIDDEN,

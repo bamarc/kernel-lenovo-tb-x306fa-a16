@@ -1,23 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "regulator.h"
-#include "upmu_common.h"
+//#include "upmu_common.h"
 
+#ifndef NO_OC
 #include <mt-plat/aee.h>
-#include <asm/siginfo.h>
+#endif
+
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
+#include <linux/notifier.h>
+#include <linux/regulator/consumer.h>
+#include <linux/sched/signal.h>
+
+struct reg_oc_debug_t {
+	const char *name;
+	struct notifier_block nb;
+	unsigned int times;
+	unsigned int md_reg_idx;
+	bool is_md_reg;
+};
+
+static struct reg_oc_debug_t reg_oc_debug[REGULATOR_TYPE_MAX_NUM];
 
 static const int regulator_voltage[] = {
 	REGULATOR_VOLTAGE_0,
@@ -39,55 +46,29 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcamio"},
 };
 
-static const int int_oc_type[REGULATOR_TYPE_MAX_NUM] = {
-	INT_VCAMA_OC,
-	INT_VCAMD_OC,
-	INT_VCAMIO_OC,
-};
-
-
 static struct REGULATOR reg_instance;
 
-static void imgsensor_oc_handler1(void)
+static int regulator_oc_notify(
+	struct notifier_block *nb, unsigned long event, void *data)
 {
-	pr_debug("[regulator]%s enter vcama oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1 &&
-		pid_task(find_get_pid(reg_instance.pid), PIDTYPE_PID) != NULL)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
+		struct reg_oc_debug_t *reg_oc_dbg =
+			container_of(nb, struct reg_oc_debug_t, nb);
 
-}
-static void imgsensor_oc_handler2(void)
-{
-	pr_debug("[regulator]%s enter vcamd oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1 &&
-		pid_task(find_get_pid(reg_instance.pid), PIDTYPE_PID) != NULL)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
-}
-static void imgsensor_oc_handler3(void)
-{
-	pr_debug("[regulator]%s enter vcamio oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1 &&
-		pid_task(find_get_pid(reg_instance.pid), PIDTYPE_PID) != NULL)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
+		if (event != REGULATOR_EVENT_OVER_CURRENT)
+			return NOTIFY_OK;
 
+		/* Do OC handling */
+		pr_info("notify regulator: %s OC\n", reg_oc_dbg->name);
+
+		gimgsensor.status.oc = 1;
+		aee_kernel_warning("Imgsensor OC", "Over current");
+		if (reg_instance.pid != -1 &&
+		pid_task(find_get_pid(reg_instance.pid), PIDTYPE_PID) != NULL) {
+			force_sig(SIGKILL,
+				pid_task(find_get_pid(reg_instance.pid),
+				PIDTYPE_PID));
+		}
+		return NOTIFY_OK;
 }
 
 #define OC_MODULE "camera"
@@ -97,28 +78,48 @@ enum IMGSENSOR_RETURN imgsensor_oc_interrupt(
 	struct regulator *preg = NULL;
 	struct device *pdevice = gimgsensor_device;
 	char str_regulator_name[LENGTH_FOR_SNPRINTF];
-	int i = 0;
+	unsigned int i = 0;
+
+	int ret = 0;
+
 	gimgsensor.status.oc = 0;
 
 	if (enable) {
 		mdelay(5);
 		for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++) {
-			snprintf(str_regulator_name,
+			ret = snprintf(str_regulator_name,
 					sizeof(str_regulator_name),
 					"cam%d_%s",
 					sensor_idx,
 					regulator_control[i].pregulator_type);
-			preg = regulator_get(pdevice, str_regulator_name);
+			if (ret < 0) {
+				pr_info(
+				"[regulator]%s error, ret = %d", __func__, ret);
+				return IMGSENSOR_RETURN_ERROR;
+			}
+			preg = regulator_get_optional(
+					pdevice, str_regulator_name);
+			if (IS_ERR(preg))
+				preg = NULL;
 			if (preg && regulator_is_enabled(preg)) {
-				pmic_enable_interrupt(
-					int_oc_type[i], 1, OC_MODULE);
-				regulator_put(preg);
-				pr_debug(
-					"[regulator] %s idx=%d %s enable=%d\n",
-					__func__,
-					sensor_idx,
-					regulator_control[i].pregulator_type,
-					enable);
+				/* oc notifier callback function */
+				reg_oc_debug[i].nb.notifier_call =
+				regulator_oc_notify;
+#ifndef NO_OC
+			ret = devm_regulator_register_notifier(preg,
+				&reg_oc_debug[i].nb);
+
+			if (ret) {
+				pr_info(
+				"regulator notifier request error\n");
+			}
+#endif
+			pr_debug(
+				"[regulator] %s idx=%d %s enable=%d\n",
+				__func__,
+				sensor_idx,
+				regulator_control[i].pregulator_type,
+				enable);
 			}
 		}
 		rcu_read_lock();
@@ -127,24 +128,29 @@ enum IMGSENSOR_RETURN imgsensor_oc_interrupt(
 	} else {
 		reg_instance.pid = -1;
 		/* Disable interrupt before power off */
-
+		pr_debug("Unregister OC notifier");
 		for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++) {
-			snprintf(str_regulator_name,
+			ret = snprintf(str_regulator_name,
 					sizeof(str_regulator_name),
 					"cam%d_%s",
 					sensor_idx,
 					regulator_control[i].pregulator_type);
-			preg = regulator_get(pdevice, str_regulator_name);
-			if (preg) {
-				pmic_enable_interrupt(
-					int_oc_type[i], 0, OC_MODULE);
-				regulator_put(preg);
-				pr_debug("[regulator] %s idx=%d %s enable=%d\n",
-					__func__,
-					sensor_idx,
-					regulator_control[i].pregulator_type,
-					enable);
+			if (ret < 0) {
+				pr_info(
+				"[regulator]%s error, ret = %d", __func__, ret);
+				return IMGSENSOR_RETURN_ERROR;
 			}
+			preg = regulator_get_optional(
+					pdevice, str_regulator_name);
+			if (IS_ERR(preg))
+				preg = NULL;
+#ifndef NO_OC
+			if (preg) {
+				/* oc notifier callback function */
+				devm_regulator_unregister_notifier(preg,
+				&reg_oc_debug[i].nb);
+			}
+#endif
 		}
 
 	}
@@ -155,9 +161,6 @@ enum IMGSENSOR_RETURN imgsensor_oc_interrupt(
 enum IMGSENSOR_RETURN imgsensor_oc_init(void)
 {
 	/* Register your interrupt handler of OC interrupt at first */
-	pmic_register_interrupt_callback(INT_VCAMA_OC, imgsensor_oc_handler1);
-	pmic_register_interrupt_callback(INT_VCAMD_OC, imgsensor_oc_handler2);
-	pmic_register_interrupt_callback(INT_VCAMIO_OC, imgsensor_oc_handler3);
 
 	gimgsensor.status.oc  = 0;
 	gimgsensor.imgsensor_oc_irq_enable = imgsensor_oc_interrupt;
@@ -166,21 +169,22 @@ enum IMGSENSOR_RETURN imgsensor_oc_init(void)
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
+
 static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 {
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
 	struct device            *pdevice;
 	struct device_node       *pof_node;
-	int j, i;
+	unsigned int j, i;
 	char str_regulator_name[LENGTH_FOR_SNPRINTF];
-
+	int ret = 0;
 	pdevice  = gimgsensor_device;
 	pof_node = pdevice->of_node;
 	pdevice->of_node =
 		of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
 
 	if (pdevice->of_node == NULL) {
-		pr_err("regulator get cust camera node failed!\n");
+		pr_info("regulator get cust camera node failed!\n");
 		pdevice->of_node = pof_node;
 		return IMGSENSOR_RETURN_ERROR;
 	}
@@ -189,29 +193,38 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 		j < IMGSENSOR_SENSOR_IDX_MAX_NUM;
 		j++) {
 		for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++) {
-			snprintf(str_regulator_name,
+			ret = snprintf(str_regulator_name,
 					sizeof(str_regulator_name),
 					"cam%d_%s",
 					j,
 					regulator_control[i].pregulator_type);
+			if (ret < 0) {
+				pr_info(
+				"[regulator]%s error, ret = %d", __func__, ret);
+				return IMGSENSOR_RETURN_ERROR;
+			}
 			preg->pregulator[j][i] =
-			    regulator_get(pdevice, str_regulator_name);
-
+			    regulator_get_optional(
+				pdevice, str_regulator_name);
+			if (IS_ERR(preg->pregulator[j][i]))
+				preg->pregulator[j][i] = NULL;
 			if (preg->pregulator[j][i] == NULL)
-				pr_err("regulator[%d][%d]  %s fail!\n",
+				pr_info("regulator[%d][%d]  %s fail!\n",
 					j, i, str_regulator_name);
 
 			atomic_set(&preg->enable_cnt[j][i], 0);
 		}
 	}
 	pdevice->of_node = pof_node;
+#ifndef NO_OC
 	imgsensor_oc_init();
+#endif
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 static enum IMGSENSOR_RETURN regulator_release(void *pinstance)
 {
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
-	int type, idx;
+	unsigned int type, idx;
 	struct regulator *pregulator = NULL;
 	atomic_t *enable_cnt = NULL;
 
@@ -241,22 +254,23 @@ static enum IMGSENSOR_RETURN regulator_set(
 {
 	struct regulator     *pregulator;
 	struct REGULATOR     *preg = (struct REGULATOR *)pinstance;
-	int reg_type_offset;
+	unsigned int reg_type_offset;
 	atomic_t             *enable_cnt;
 
 
 	if (pin > IMGSENSOR_HW_PIN_DOVDD   ||
 		pin < IMGSENSOR_HW_PIN_AVDD    ||
 		pin_state < IMGSENSOR_HW_PIN_STATE_LEVEL_0 ||
-		pin_state >= IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH)
+		pin_state >= IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH ||
+		sensor_idx < 0)
 		return IMGSENSOR_RETURN_ERROR;
 
 	reg_type_offset = REGULATOR_TYPE_VCAMA;
 
-	pregulator = preg->pregulator[sensor_idx][
+	pregulator = preg->pregulator[(unsigned int)sensor_idx][
 		reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD];
 
-	enable_cnt = &preg->enable_cnt[sensor_idx][
+	enable_cnt = &preg->enable_cnt[(unsigned int)sensor_idx][
 		reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD];
 
 	if (pregulator) {
@@ -269,14 +283,14 @@ static enum IMGSENSOR_RETURN regulator_set(
 				regulator_voltage[
 				 pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0])) {
 
-				pr_err(
+				pr_info(
 				    "[regulator]fail to regulator_set_voltage, powertype:%d powerId:%d\n",
 				    pin,
 				    regulator_voltage[
 				   pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
 			}
 			if (regulator_enable(pregulator)) {
-				pr_err(
+				pr_info(
 				    "[regulator]fail to regulator_enable, powertype:%d powerId:%d\n",
 				    pin,
 				    regulator_voltage[
@@ -290,7 +304,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 				/*pr_debug("[regulator]%d is enabled\n", pin);*/
 
 				if (regulator_disable(pregulator)) {
-					pr_err(
+					pr_info(
 					    "[regulator]fail to regulator_disable, powertype: %d\n",
 					    pin);
 					return IMGSENSOR_RETURN_ERROR;
@@ -299,7 +313,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 			atomic_dec(enable_cnt);
 		}
 	} else {
-		pr_err("regulator == NULL %d %d %d\n",
+		pr_info("regulator == NULL %d %d %d\n",
 		    reg_type_offset,
 		    pin,
 		    IMGSENSOR_HW_PIN_AVDD);

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -36,6 +28,7 @@
 #include <linux/mutex.h>
 #include <linux/i2c.h>
 #include <linux/leds.h>
+#include <linux/pinctrl/consumer.h>
 
 
 #include "flashlight-core.h"
@@ -161,7 +154,6 @@ static int aw3644_flash_read(struct i2c_client *client, u8 reg)
 /******************************************************************************
  * aw3644 operations
  *****************************************************************************/
-#if 1
 /* i2c wrapper function */
 static int aw3644_flash_write(struct i2c_client *client, u8 reg, u8 val)
 {
@@ -179,25 +171,6 @@ static int aw3644_flash_write(struct i2c_client *client, u8 reg, u8 val)
 	return ret;
 
 }
-#else
-static int aw3644_flash_write(struct i2c_client *client, u8 reg, u8 val)
-{
-	int ret = 0;
-	char buf[2] = {0};
-
-	buf[0] = reg;
-	buf[1] = val;
-	ret = i2c_master_send(client, buf, 2);
-	if (ret < 0) {
-		pr_info("I2C send failed!!!\n");
-		return -1;
-	}
-	return ret;
-
-}
-#endif
-
-
 
 /******************************************************************************
  * Pinctrl configuration
@@ -213,6 +186,7 @@ static int aw3644_pinctrl_init(struct platform_device *pdev)
 	if (IS_ERR(aw3644_pinctrl)) {
 		pr_info("Failed to get flashlight pinctrl.\n");
 		ret = PTR_ERR(aw3644_pinctrl);
+		return ret;
 	}
 
 	/* Flashlight HWEN pin initialization */
@@ -285,13 +259,13 @@ static int aw3644_set_torch_brightness(int channel, int regval)
 				AW3644_REG_TORCH_LEVEL_LED1);
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_TORCH_LEVEL_LED1, (0x7f&led1regval));
-		} else{
+		} else {
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_TORCH_LEVEL_LED1, 0);
 		}
 		aw3644_flash_write(AW3644_i2c_client,
 			AW3644_REG_TORCH_LEVEL_LED2, regval);
-	} else{
+	} else {
 		pr_info("Error channel\n");
 		return -1;
 	}
@@ -312,13 +286,13 @@ static int aw3644_set_strobe_brightness(int channel, int regval)
 				AW3644_REG_FLASH_LEVEL_LED1);
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_FLASH_LEVEL_LED1, (0x7f&led1regval));
-		} else{
+		} else {
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_FLASH_LEVEL_LED1, 0);
 		}
 		aw3644_flash_write(AW3644_i2c_client,
 			AW3644_REG_FLASH_LEVEL_LED2, regval);
-	} else{
+	} else {
 		pr_info("Error channel\n");
 		return -1;
 	}
@@ -468,30 +442,30 @@ static int aw3644_enable(int channel)
 		if (aw3644_en_ch1 == AW3644_ENABLE_FLASH) {
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_ENABLE, 0x0D);
-		} else{
+		} else {
 			if (aw3644_keepstate_decouple_mode == 1) {//360 torch
 				enableregval =
 					aw3644_flash_read(AW3644_i2c_client,
 						AW3644_REG_ENABLE);
 				aw3644_flash_write(AW3644_i2c_client,
 					AW3644_REG_ENABLE, (0x09|enableregval));
-			} else{
+			} else {
 				aw3644_flash_write(AW3644_i2c_client,
 					AW3644_REG_ENABLE, 0x09);
 			}
 		}
-	} else{
+	} else {
 		if (aw3644_en_ch2 == AW3644_ENABLE_FLASH) {
 			aw3644_flash_write(AW3644_i2c_client,
 				AW3644_REG_ENABLE, 0x0E);
-		} else{
+		} else {
 			if (aw3644_keepstate_decouple_mode == 1) {//360 torch
 				enableregval =
 					aw3644_flash_read(AW3644_i2c_client,
 						AW3644_REG_ENABLE);
 				aw3644_flash_write(AW3644_i2c_client,
 					AW3644_REG_ENABLE, (0x0A|enableregval));
-			} else{
+			} else {
 				aw3644_flash_write(AW3644_i2c_client,
 					AW3644_REG_ENABLE, 0x0A);
 			}
@@ -520,7 +494,7 @@ static int aw3644_set_level(int channel, int lel)
 		if (!aw3644_is_torch(channel, level)) {
 			aw3644_set_torch_brightness(
 				channel, aw3644_torch_level[level]);
-		} else{
+		} else {
 			aw3644_set_strobe_brightness(
 				channel, aw3644_strobe_level[level]);
 		}
@@ -529,7 +503,7 @@ static int aw3644_set_level(int channel, int lel)
 		if (!aw3644_is_torch(channel, level)) {
 			aw3644_set_torch_brightness(
 				channel, aw3644_led2_torch_level[level]);
-		} else{
+		} else {
 			aw3644_set_strobe_brightness(
 				channel, aw3644_led2_strobe_level[level]);
 		}
@@ -859,7 +833,6 @@ static int aw3644_i2c_probe(struct i2c_client *client,
 
 	/* init platform data */
 	if (!pdata) {
-		pr_debug("Platform data does not exist\n");
 		pdata = kzalloc(sizeof(struct aw3644_platform_data),
 			GFP_KERNEL);
 		chip->no_pdata = 1;
@@ -1048,7 +1021,7 @@ static void __exit flashlight_aw3644_exit(void)
 	pr_debug("Exit done.\n");
 }
 
-module_init(flashlight_aw3644_init);
+late_initcall(flashlight_aw3644_init);
 module_exit(flashlight_aw3644_exit);
 
 MODULE_LICENSE("GPL");

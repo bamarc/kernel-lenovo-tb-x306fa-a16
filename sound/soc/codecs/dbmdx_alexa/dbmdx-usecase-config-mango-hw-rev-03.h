@@ -15,6 +15,34 @@
 #include "dbmdx-interface.h"
 #include "dbmdx-usecase-config-def.h"
 
+/* #define DBMDX_MANGO_OPTIMIZED			1 */
+#define NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO	122000000
+
+int mango_uc_lp_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
+int mango_uc_nr_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
+int mango_uc_bargein_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
+int mango_uc_vc_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
+int mango_uc_production_model_config(struct dbmdx_private *p,
+				struct usecase_config *uc);
+
+int uc_load_models_general(struct dbmdx_private *p,
+					struct usecase_config *uc);
+
+int uc_load_models_unload_all(struct dbmdx_private *p,
+					struct usecase_config *uc);
+
+int uc_stop_all_models(struct dbmdx_private *p,
+					struct usecase_config *uc);
+
+
 static struct usecase_config config_uc_mango_idle = {
 	.usecase_name = "uc_mango_idle",
 	.id	= (DBMDX_USECASE_ID_UC_IDX_FF |
@@ -29,7 +57,7 @@ static struct usecase_config config_uc_mango_idle = {
 	.tdm_clock_freq = TDM_CLK_FREQ_48,
 	.number_of_bits = 16,
 	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
-	.clock_op_va_ve = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
 	.clock_config_va = {
 			.wanted_pll = 0,
 			.wanted_tl3_clk = 73000000,
@@ -37,13 +65,6 @@ static struct usecase_config config_uc_mango_idle = {
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
 		},
-	.clock_config_va_ve = {
-			.wanted_pll = 0,
-			.wanted_tl3_clk = 73000000,
-			.wanted_ahb_clk = 0,
-			.wanted_apb_clk = 0,
-			.use_pll_post_div = false,
-	},
 	.usecase_requires_amodel = false,
 	.usecase_sets_detection_mode = false,
 	.usecase_supports_us_buffering = false,
@@ -53,7 +74,6 @@ static struct usecase_config config_uc_mango_idle = {
 
 	.num_of_va_cfg_values = 0,
 	.num_of_va_ve_cfg_values = 0,
-	.num_of_tdm_configs = 0,
 	.va_start_cmd_type = START_CMD_TYPE_OPMODE,
 	.va_start_cmd = (DBMDX_IDLE),
 	.va_ve_start_cmd_type = START_CMD_TYPE_OPMODE,
@@ -61,7 +81,7 @@ static struct usecase_config config_uc_mango_idle = {
 	.va_ve_start_cmd = (DBMDX_IDLE),
 };
 
-/* Mango NR Usecase*/
+/* Mango Low Power Mode Usecase */
 static struct usecase_config config_uc_mango_low_power_hw_rev_03 = {
 	.usecase_name = "uc_mango_low_power",
 	.id	= (DBMDX_USECASE_ID_UC_IDX_00 |
@@ -72,73 +92,89 @@ static struct usecase_config config_uc_mango_low_power_hw_rev_03 = {
 	.va_asrp_params_file_name = "",
 	.send_va_ve_asrp_parms = false,
 	.va_ve_asrp_params_file_name = "",
-	.change_clock_src = false,
-#ifdef REF_SRATE_16KHZ
+	.change_clock_src = true,
+#ifdef DBMDX_MANGO_SRATE_16000
 	.tdm_clock_freq = TDM_CLK_FREQ_16,
 #else
 	.tdm_clock_freq = TDM_CLK_FREQ_48,
 #endif
 	.number_of_bits = 16,
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
+	.clock_config_va = {
+			.wanted_pll = 0,
+#ifndef DBMDX_MANGO_OPTIMIZED
+			.wanted_tl3_clk = 98000000,
+#else
+			.wanted_tl3_clk = 27000000,
+#endif
+			.wanted_tl3_clk_debug = 98000000,
+			.wanted_ahb_clk = 0,
+			.wanted_apb_clk = 0,
+			.use_pll_post_div = false,
+		},
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
 	.usecase_requires_amodel = true,
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = true,
-	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN |
-					ASRP_VCPF_OUT_GAIN |
-					ASRP_RX_OUT_GAIN),
+	.asrp_output_gain_type = 0,
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = mango_uc_lp_model_config,
 
 	.va_cfg_values = (u32 []){
-		(DBMDX_REGN_GENERAL_CONFIG_2 |
-			DBMDX_REGV_MIC_SAMPLE_RATE_16K),
-		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
-			DBMDX_REGV_VT_CP0 |
-			DBMDX_REGV_VT_PROC_EN),
-		(DBMDX_VA_USLEEP | 0x3B00),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
+		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
+			DBMDX_REGV_USE_PHRASE_LEN_FROM_WWE |
+			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
 		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
 			DBMDX_REGV_NO_STREAM_CH_4 |
 			DBMDX_REGV_NO_STREAM_CH_3 |
 			DBMDX_REGV_NO_STREAM_CH_2 |
 			DBMDX_REGV_STREAM_CH_1_CP_0),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_USER_CONFIG_PHRASE_LEN_500_MS |
-			DBMDX_REGV_USE_PHRASE_LEN_CONFIG_BY_HOST |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#else
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
 #ifndef DBMDX_MIC_TYPE_IS_DIGITAL
 		(DBMDX_REGN_MICROPHONE_ANALOG_GAIN |
 			DBMDX_REGV_SAR_GAIN_EN |
-			DBMDX_REGV_SAR_GAIN_22_9_DB),
+			DBMDX_REGV_SAR_GAIN_31_8_DB),
+#else
+		(DBMDX_REGN_DIGITAL_GAIN |
+			DBMDX_REGV_GAIN_AFFECTS_ALL_MICS |
+			DBMDX_REGV_DIGITAL_GAIN_3_DB),
 #endif
 		},
-#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
-	.num_of_va_cfg_values = 6,
-#else
-	.num_of_va_cfg_values = 5,
-#endif
+	.num_of_va_cfg_values = 7,
 	.config_mics = MIC_CONFIG_BY_USECASE,
 	.mic_config = {
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
-		 DBMDX_REGV_DM_CLK_FREQ_1024_1040_SR_16KHz_32KHz_48KHz |
+		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SD_DDF_DM1),
 #else
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
-		DBMDX_REGV_SAR_IIR_FILTER_128 |
-		DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
+		 DBMDX_REGV_SAR_IIR_FILTER_128 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 #endif
 		0x0000,
 		0x0000,
 		0x0000},
+#ifdef DBMDX_MIC_TYPE_IS_DIGITAL
+	.mic_freq = { 1536000, 0, 0, 0 },
+#else
+	.mic_freq = { 384000, 0, 0, 0 },
+#endif
 
 	.num_of_va_ve_cfg_values = 0,
 
@@ -153,7 +189,85 @@ static struct usecase_config config_uc_mango_low_power_hw_rev_03 = {
 		DBMDX_UNDEFINED_REGISTER,
 		DBMDX_UNDEFINED_REGISTER,},
 
-	.num_of_tdm_configs = 0,
+	.tdm_configs_va = {
+		/* DBMD4 TDM0_TX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+
+	},
+	.tdm_configs_va_ve = {
+		/* DBMD2 TDM0_TX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_TX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_RX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_TX is disabled */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_RX is disabled */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+
+	},
+
 	.va_start_cmd_type = START_CMD_TYPE_OPMODE,
 	.send_va_start_cmd = true,
 	.va_start_cmd = (DBMDX_DETECTION),
@@ -177,15 +291,15 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 	.va_asrp_params_file_name = "",
 	.send_va_ve_asrp_parms = true,
 	.va_ve_asrp_params_file_name = "asrp_params_nr.bin",
-#if (defined(DBMDX_I2S_STREAMING_SUPPORTED) ||\
-		defined(DBMDX_I2S_BUFFERING_SUPPORTED)) &&\
-			!defined(VA_VE_TDM_RX_MASTER)
-
+	.va_ve_asrp_mem_loc = DBMDX_MEM_LOC_DCTM,
 	.change_clock_src = true,
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) && !defined(VA_VE_I2S_MASTER)
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
 #else
-	.change_clock_src = false,
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
 #endif
-#ifdef REF_SRATE_16KHZ
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
+#ifdef DBMDX_MANGO_SRATE_16000
 	.tdm_clock_freq = TDM_CLK_FREQ_16,
 #else
 	.tdm_clock_freq = TDM_CLK_FREQ_48,
@@ -195,101 +309,121 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 #else
 	.number_of_bits = 16,
 #endif
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-	.usecase_requires_amodel = false,
-	.usecase_amodel_mode = 1,
-	.usecase_sets_detection_mode = false,
-	.usecase_supports_us_buffering = false,
+#ifdef VA_VE_I2S_MASTER
+	.i2s_master_clock_va = true,
+#endif
+	.clock_config_va = {
+		.wanted_pll = 0,
+#ifndef DBMDX_MANGO_OPTIMIZED
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
 #else
+		.wanted_tl3_clk = 75000000,
+#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+		.wanted_ahb_clk = 0,
+		.wanted_apb_clk = 0,
+		.use_pll_post_div = false,
+	},
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
 	.usecase_requires_amodel = true,
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+#else
+	.usecase_requires_amodel = false,
+	.usecase_amodel_mode = 1,
+	.usecase_sets_detection_mode = false,
+	.usecase_supports_us_buffering = false,
 #endif
+	.model_cp = 4,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
 	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
+	.asrp_tx_out_gain = 0x059f,
+
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = mango_uc_nr_model_config,
+
 	.va_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
+			DBMDX_REGV_USE_PHRASE_LEN_FROM_WWE |
+			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
+#endif
 		(DBMDX_REGN_GENERAL_CONFIG_2 |
 			DBMDX_REGV_MIC_SAMPLE_RATE_16K |
 			DBMDX_REGV_FW_VAD_TYPE_NO_VAD),
-
-		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-			DBMDX_REGV_I2S_CATCHUP_MODE_DISABLED),
-#else
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			DBMDX_REGV_EN_COPY_HIST |
-#endif
-			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
-			DBMDX_REGV_VT_CP4 |
-			DBMDX_REGV_VT_PROC_EN |
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && \
-			defined(DBMDX_I2S_CATCHUP_SUPPORTED)
-			DBMDX_REGV_I2S_CATCHUP_MODE_ENABLED),
-#else /* DBMDX_I2S_BUFFERING_SUPPORTED && DBMDX_I2S_CATCHUP_SUPPORTED */
-			DBMDX_REGV_I2S_CATCHUP_MODE_DISABLED),
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED && DBMDX_I2S_CATCHUP_SUPPORTED */
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
-
-		(DBMDX_VA_USLEEP | 0x1500),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_USER_CONFIG_PHRASE_LEN_500_MS |
-			DBMDX_REGV_USE_PHRASE_LEN_CONFIG_BY_HOST |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#else
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#endif
 		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
 			DBMDX_REGV_NO_STREAM_CH_4 |
 			DBMDX_REGV_NO_STREAM_CH_3 |
 			DBMDX_REGV_NO_STREAM_CH_2 |
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-			DBMDX_REGV_NO_STREAM_CH_1)},
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+			DBMDX_REGV_STREAM_CH_1_CP_4),
 #else
-			DBMDX_REGV_STREAM_CH_1_CP_4)},
+			DBMDX_REGV_NO_STREAM_CH_1),
+#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGN_MICROPHONE_ANALOG_GAIN |
+			DBMDX_REGV_SAR_GAIN_EN |
+			DBMDX_REGV_SAR_GAIN_31_8_DB),
+#endif
+		(DBMDX_REGN_DIGITAL_GAIN |
+			DBMDX_REGV_GAIN_AFFECTS_ALL_MICS |
+			DBMDX_REGV_DIGITAL_GAIN_3_DB),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_TX),
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_RX),
 #endif
 
+},
 
-	.num_of_va_cfg_values = 5,
 
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_post_tdm_cfg_values = (u32 []){
-		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
-#ifdef AEC_REF_32_TO_16_BIT
-#ifdef REF_SRATE_16KHZ
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 11,
 #else
-			DBMDX_REGV_TDM_SYNC_DELAY_6_CLKS_CYCLES |
+	.num_of_va_cfg_values = 10,
 #endif
 #else
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 7,
+#else
+	.num_of_va_cfg_values = 6,
 #endif
-			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
-			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM0) },
-	.num_of_va_post_tdm_cfg_values = 1,
-	.usecase_supports_i2s_buffering = true,
-
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
+#endif
 
 	.config_mics = MIC_CONFIG_BY_USECASE,
 	.mic_config = {
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_SAR_IIR_FILTER_128 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
+#else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SD_DDF_DM1),
+#endif
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
+#ifdef DBMDX_MANGO_BARGEIN_USES_2_MICS
 		0x0000,
 #else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
@@ -301,33 +435,68 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 #endif
 		0x0000},
 
+#ifdef DBMDX_MIC_TYPE_IS_DIGITAL
+	.mic_freq = { 1536000, 0, 0, 0 },
+#else
+	.mic_freq = { 1536000, 384000, 0, 0 },
+#endif
+
 	.va_ve_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
+		(DBMDX_REGN_LOAD_NEW_ACOUSTIC_MODEL |
+			DBMDX_REGV_LOAD_ENGINE_TYPE_ASRP |
+			DBMDX_REGV_OP_TYPE_LOAD_FILE |
+			DBMDX_REGV_INIT_KILL_SET |
+			DBMDX_REGV_BLK_START_NUM_0 |
+			DBMDX_REGV_LOAD_MODEL_TO_DTCM |
+			DBMDX_REGV_ASRP_2ND_INIT),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
 		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
 			DBMDX_REGV_ASRP_OUTPUT_SRC_BFPF_1 |
 			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN),
 		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
 			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
-		(DBMDX_VA_USLEEP | 0x1500) },
-
-	.num_of_va_ve_cfg_values = 3,
-
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-	.va_ve_post_tdm_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x1500),
+		(DBMDX_UC_SEQ_CMD_SET_AUDIO_ROUTING),
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_TX),
+#if !defined(VA_VE_I2S_MASTER)
 		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
+#if !defined(DBMDX_MANGO_SRATE_16000) && defined(AEC_REF_32_TO_16_BIT)
+			DBMDX_REGV_TDM_SYNC_DELAY_5_CLKS_CYCLES |
+#else
+			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#endif
 			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
 			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM3 |
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES) },
-	.num_of_va_ve_post_tdm_cfg_values = 1,
+			DBMDX_REGV_MUSIC_IN_TDM3),
 #endif
+#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_RX),
+#if !defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_TX),
+#endif
+
+	},
+
+#ifdef VA_VE_I2S_MASTER
+	.num_of_va_ve_cfg_values = 11,
+#else
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+	.num_of_va_ve_cfg_values = 11,
+#else
+	.num_of_va_ve_cfg_values = 10,
+#endif
+#endif
+
 
 	.audio_routing_config = {
 		(DBMDX_REGV_IO_SET_0 |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-			DBMDX_REGV_IO_3N_2_NO_CP |
-#else
 			DBMDX_REGV_IO_3N_2_CP_2 |
-#endif
 			DBMDX_REGV_IO_3N_1_CP_1 |
 			DBMDX_REGV_IO_3N_0_CP_0),
 		(DBMDX_REGV_IO_SET_1 |
@@ -349,7 +518,7 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 		(DBMDX_REGV_IO_SET_5 |
 			DBMDX_REGV_IO_3N_2_NO_CP |
 			DBMDX_REGV_IO_3N_1_NO_CP |
-			DBMDX_REGV_IO_3N_0_CP_3),
+			DBMDX_REGV_IO_3N_0_CP_0),
 		(DBMDX_REGV_IO_SET_6 |
 			DBMDX_REGV_IO_3N_2_NO_CP |
 			DBMDX_REGV_IO_3N_1_NO_CP |
@@ -363,139 +532,42 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 			DBMDX_REGV_IO_3N_1_NO_CP |
 			DBMDX_REGV_IO_3N_0_NO_CP) },
 
-	.tdm_configs = {
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-		/* DBMD2 TDM3_TX is connected to Host Codec */
-		{	.tdm_index	= 0x3,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-#ifdef REF_SRATE_16KHZ
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-			 DBMDX_REGV_HW_BLOCK_EN |
-			 DBMDX_REGV_RX_TX_CP3),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-						.value = 0x00441044
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
-
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-		/* DBMD4 TDM0_TX is connected to Host Codec */
+	.tdm_configs_va = {
+		/* DBMD4 TDM0_TX is disabled */
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-#ifdef REF_SRATE_16KHZ
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-#else
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-#ifdef DBMDX_I2S_CATCHUP_SUPPORTED
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else /* DBMDX_I2S_CATCHUP_SUPPORTED */
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif /* DBMDX_I2S_CATCHUP_SUPPORTED */
-#endif
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-			 DBMDX_REGV_HW_BLOCK_EN |
-			 DBMDX_REGV_RX_TX_CP3),
 			.tdm_interface	= TDM_INTERFACE_VA,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
+			.enabled	= false,
 		},
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
+		/* DBMD4 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
 		/* DBMD4 TDM1_TX is connected to DBMD2 TDM#_RX */
 		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= true,
 			.tdm_reg_config	=
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
 				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
 				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
 				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_TX_FULL_OPERATION |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD4_TDM_1_TX_ADDR,
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+						.value = 0x00800015
+#else
 						.value = 0x00800010
+#endif
 				},
 				{		.addr = DBMD4_TDM_1_TX_ADDR + 4,
 						.value = 0x00073007
@@ -504,21 +576,26 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#ifndef DBMDX_I2S_STREAMING_SUPPORTED
-		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX */
+		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX (No I2S Stream */
 		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+			.enabled	= false,
+#else
+			.enabled	= true,
+#endif
 			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
 				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP4),
-			.tdm_interface	= TDM_INTERFACE_VA,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD4_TDM_1_RX_ADDR,
@@ -531,11 +608,63 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
+
+	},
+
+	.tdm_configs_va_ve = {
+		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#if !defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_DISABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) && defined(VA_VE_I2S_MASTER)
+				DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+#else
+				DBMDX_REGV_TX_FULL_OPERATION |
+#endif
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800010
+#else
+						.value = 0x00800015
+#endif
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00073007
+#else
+						.value = 0x00072007
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
 		/* DBMD2 TDM0_RX is connected to DBMD4 TDM1_TX */
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
 			.tdm_reg_config	=
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
@@ -545,7 +674,6 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD2_TDM_0_RX_ADDR,
@@ -558,45 +686,121 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#ifndef DBMDX_I2S_STREAMING_SUPPORTED
-		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
-		{	.tdm_index	= 0x0,
+		/* DBMD2 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_TX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_RX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_TX is connected to Host Codec  I2S Streaming */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
 			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP3),
-			.tdm_interface = TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 3,
+			(DBMDX_REGV_DEMUX_MUX_DISABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+#ifdef DBMDX_MANGO_SRATE_16000
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
+			 DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+			 DBMDX_REGV_TX_FULL_OPERATION |
+#else
+			 DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+#endif
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 4,
+#ifdef AEC_REF_32_TO_16_BIT
 			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_0_TX_ADDR,
-						.value = 0x00800015
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
 				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
-						.value = 0x00072007
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00641064
+#else
+						.value = 0x00000064
+#endif
+
 				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
 						.value = 0x101F003F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00000055
+#else
+						.value = 0x00000005
+#endif
 				}
 			},
+#else
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+						.value = 0x00241044
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x100F001F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+						.value = 0x0000000F
+				}
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
 		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
+
+		/* DBMD2 TDM3_RX is disabled */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+
 	},
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.num_of_tdm_configs = 5,
-#else
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-	.num_of_tdm_configs = 3,
-#else
-	.num_of_tdm_configs = 4,
-#endif
-#endif
+
 	.va_start_cmd_type = START_CMD_TYPE_TDM,
 	.send_va_start_cmd = true,
 	/* Enable:
@@ -615,31 +819,25 @@ static struct usecase_config config_uc_mango_nr_hw_rev_03 = {
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
 #endif
 
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
-					DBMDX_REGV_TDM1_TX_EN |
-					DBMDX_REGV_TDM1_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#endif
 	.send_va_ve_start_cmd = true,
 	.va_ve_start_cmd_type = START_CMD_TYPE_TDM,
 	/* Enable:
 #ifdef DBMDX_I2S_STREAMING_SUPPORTED
 			TDM3_TX (D2<=>HOST)
-#else DBMDX_I2S_STREAMING_SUPPORTED
-			TDM0_RX (D4<=>D2)
-#endif
+#if !defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			TDM0_TX (D4 ==>D2)
+
 			TDM0_RX (D4<=>D2)
 	*/
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-	.va_ve_start_cmd = (DBMDX_REGV_TDM3_TX_EN |
-				DBMDX_REGV_TDM0_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#else
-	.va_ve_start_cmd = (DBMDX_REGV_TDM0_TX_EN |
-				DBMDX_REGV_TDM0_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
+	.va_ve_start_cmd = (
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+				DBMDX_REGV_TDM3_TX_EN |
 #endif
+#if !defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+				DBMDX_REGV_TDM0_TX_EN |
+#endif
+				DBMDX_REGV_TDM0_RX_EN |
+				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
 };
 
 
@@ -658,21 +856,39 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 	.va_asrp_params_file_name = "",
 	.send_va_ve_asrp_parms = true,
 	.va_ve_asrp_params_file_name = "asrp_params_aecnr.bin",
-#ifndef VA_VE_TDM_RX_MASTER
+	.va_ve_asrp_mem_loc = DBMDX_MEM_LOC_DCTM,
 	.change_clock_src = true,
+#ifndef VA_VE_I2S_MASTER
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
+#else
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
 #endif
-
-#ifdef REF_SRATE_16KHZ
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
+#ifdef DBMDX_MANGO_SRATE_16000
 	.tdm_clock_freq = TDM_CLK_FREQ_16,
 #else
 	.tdm_clock_freq = TDM_CLK_FREQ_48,
 #endif
-
 #ifdef AEC_REF_32_TO_16_BIT
 	.number_of_bits = 32,
 #else
 	.number_of_bits = 16,
 #endif
+#ifdef VA_VE_I2S_MASTER
+	.i2s_master_clock_va = true,
+#endif
+	.clock_config_va = {
+		.wanted_pll = 0,
+#ifndef DBMDX_MANGO_OPTIMIZED
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+#else
+		.wanted_tl3_clk = 75000000,
+#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+		.wanted_ahb_clk = 0,
+		.wanted_apb_clk = 0,
+		.use_pll_post_div = false,
+	},
 #ifdef DBMDX_I2S_STREAMING_SUPPORTED
 	.usecase_requires_amodel = false,
 	.usecase_amodel_mode = 1,
@@ -684,120 +900,97 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
 #endif
+	.model_cp = 4,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
-#ifdef USE_VCPF_OUTPUT
-	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN |
-					ASRP_VCPF_OUT_GAIN),
-#else
 	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
-#endif
+	.asrp_tx_out_gain = 0x059f,
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = mango_uc_bargein_model_config,
 
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
 	.num_of_output_channels = 2,
 #else
 	.num_of_output_channels = 1,
 #endif
 	.va_cfg_values = (u32 []){
-#ifdef VA_VE_I2S_MASTER
-		(DBMDX_REGN_DSP_CLOCK_CONFIG |
-			DBMDX_REGV_USE_PLL_STEP_FROM_REG_0x1E |
-			DBMDX_REGV_TL3_DIV_1 |
-			DBMDX_REGV_APB_DIV_1 |
-			DBMDX_REGV_AHB_DIV_1),
-		(DBMDX_VA_USLEEP | 0x2710),
-		(DBMDX_REGN_DSP_CLOCK_CONFIG_EXTENSION |
-			DBMDX_REGV_CLK_EXT_PLL_STEP_16),
-		(DBMDX_VA_MSLEEP | 0x64),
+		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
+			DBMDX_REGV_USE_PHRASE_LEN_FROM_WWE |
+			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
 #endif
 		(DBMDX_REGN_GENERAL_CONFIG_2 |
 			DBMDX_REGV_MIC_SAMPLE_RATE_16K |
 			DBMDX_REGV_FW_VAD_TYPE_NO_VAD),
-
-
-		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-			DBMDX_REGV_I2S_CATCHUP_MODE_DISABLED),
-#else
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			DBMDX_REGV_EN_COPY_HIST |
-#endif
-			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-			DBMDX_REGV_VT_CP2 |
-#else
-			DBMDX_REGV_VT_CP4 |
-			DBMDX_REGV_VT_PROC_EN |
-#endif
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && \
-			defined(DBMDX_I2S_CATCHUP_SUPPORTED)
-			DBMDX_REGV_I2S_CATCHUP_MODE_ENABLED),
-#else /* DBMDX_I2S_BUFFERING_SUPPORTED && DBMDX_I2S_CATCHUP_SUPPORTED */
-			DBMDX_REGV_I2S_CATCHUP_MODE_DISABLED),
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED && DBMDX_I2S_CATCHUP_SUPPORTED */
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
-
-		(DBMDX_VA_USLEEP | 0x1500),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_USER_CONFIG_PHRASE_LEN_500_MS |
-			DBMDX_REGV_USE_PHRASE_LEN_CONFIG_BY_HOST |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#else
-		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
-			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
-#endif
 		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
 			DBMDX_REGV_NO_STREAM_CH_4 |
 			DBMDX_REGV_NO_STREAM_CH_3 |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-			DBMDX_REGV_STREAM_CH_2_CP_3 |
-#else
 			DBMDX_REGV_NO_STREAM_CH_2 |
-#endif
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-			DBMDX_REGV_NO_STREAM_CH_1)},
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+			DBMDX_REGV_STREAM_CH_1_CP_4),
 #else
-			DBMDX_REGV_STREAM_CH_1_CP_4)},
+			DBMDX_REGV_NO_STREAM_CH_1),
 #endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGN_MICROPHONE_ANALOG_GAIN |
+			DBMDX_REGV_SAR_GAIN_EN |
+			DBMDX_REGV_SAR_GAIN_31_8_DB),
+#endif
+		(DBMDX_REGN_DIGITAL_GAIN |
+			DBMDX_REGV_GAIN_AFFECTS_ALL_MICS |
+			DBMDX_REGV_DIGITAL_GAIN_3_DB),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_TX),
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_RX),
+#endif
+	},
 
-#ifdef VA_VE_I2S_MASTER
-	.num_of_va_cfg_values = 9,
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 11,
 #else
-	.num_of_va_cfg_values = 5,
+	.num_of_va_cfg_values = 10,
 #endif
-
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_post_tdm_cfg_values = (u32 []){
-		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
-#ifdef AEC_REF_32_TO_16_BIT
-			DBMDX_REGV_TDM_SYNC_DELAY_6_CLKS_CYCLES |
-#else /* AEC_REF_32_TO_16_BIT */
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
-#endif/* AEC_REF_32_TO_16_BIT */
-			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
-			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM0) },
-	.num_of_va_post_tdm_cfg_values = 1,
-	.usecase_supports_i2s_buffering = true,
-
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
+#else
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 7,
+#else
+	.num_of_va_cfg_values = 6,
+#endif
+#endif
 
 	.config_mics = MIC_CONFIG_BY_USECASE,
 	.mic_config = {
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_SAR_IIR_FILTER_128 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
+#else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SD_DDF_DM1),
+#endif
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
+#ifdef DBMDX_MANGO_BARGEIN_USES_2_MICS
 		0x0000,
 #else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
@@ -809,49 +1002,67 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 #endif
 		0x0000},
 
-	.va_ve_cfg_values = (u32 []){
-		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-#ifdef USE_VCPF_OUTPUT
-			DBMDX_REGV_ASRP_OUTPUT_SRC_VCPF_1 |
+#ifdef DBMDX_MIC_TYPE_IS_DIGITAL
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-			DBMDX_REGV_ASRP_OUTPUT_SRC_BFPF_1 |
-#endif
-			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-			DBMDX_REGV_ASRP_OUTPUT_SRC_AEC_1 |
-			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_2),
-		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-			DBMDX_REGV_ASRP_OUTPUT_SRC_AEC_2 |
-			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_3),
-#endif
-		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-			DBMDX_REGV_EN_48_EC_REF_DECIM |
-			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
-		(DBMDX_VA_USLEEP | 0x1500) },
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-	.num_of_va_ve_cfg_values = 5,
-#else
-	.num_of_va_ve_cfg_values = 3,
+	.mic_freq = { 1536000, 384000, 0, 0 },
 #endif
 
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED
-	.va_ve_post_tdm_cfg_values = (u32 []){
+	.va_ve_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
+		(DBMDX_REGN_LOAD_NEW_ACOUSTIC_MODEL |
+			DBMDX_REGV_LOAD_ENGINE_TYPE_ASRP |
+			DBMDX_REGV_OP_TYPE_LOAD_FILE |
+			DBMDX_REGV_INIT_KILL_SET |
+			DBMDX_REGV_BLK_START_NUM_0 |
+			DBMDX_REGV_LOAD_MODEL_TO_DTCM |
+			DBMDX_REGV_ASRP_2ND_INIT),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
+		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
+			DBMDX_REGV_ASRP_OUTPUT_SRC_BFPF_1 |
+			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_DELAY),
+		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
+			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
+		(DBMDX_UC_SEQ_CMD_SET_AUDIO_ROUTING),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_RX),
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_TX),
+#if !defined(VA_VE_I2S_MASTER)
 		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
+#if !defined(DBMDX_MANGO_SRATE_16000) && defined(AEC_REF_32_TO_16_BIT)
+			DBMDX_REGV_TDM_SYNC_DELAY_5_CLKS_CYCLES |
+#else
+			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#endif
 			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
 			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM3 |
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES) },
-	.num_of_va_ve_post_tdm_cfg_values = 1,
+			DBMDX_REGV_MUSIC_IN_TDM3),
+#endif
+#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_RX),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_TX),
+
+	},
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+#if !defined(VA_VE_I2S_MASTER)
+	.num_of_va_ve_cfg_values = 14,
+#else
+	.num_of_va_ve_cfg_values = 13,
+#endif
+#else
+	.num_of_va_ve_cfg_values = 12,
 #endif
 
 	.audio_routing_config = {
 		(DBMDX_REGV_IO_SET_0 |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-			DBMDX_REGV_IO_3N_2_NO_CP |
-#else
 			DBMDX_REGV_IO_3N_2_CP_2 |
-#endif
 			DBMDX_REGV_IO_3N_1_CP_1 |
 			DBMDX_REGV_IO_3N_0_CP_0),
 		(DBMDX_REGV_IO_SET_1 |
@@ -871,15 +1082,9 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 			DBMDX_REGV_IO_3N_1_NO_CP |
 			DBMDX_REGV_IO_3N_0_NO_CP),
 		(DBMDX_REGV_IO_SET_5 |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-			DBMDX_REGV_IO_3N_2_CP_2 |
-			DBMDX_REGV_IO_3N_1_CP_1 |
-			DBMDX_REGV_IO_3N_0_CP_0),
-#else
 			DBMDX_REGV_IO_3N_2_NO_CP |
 			DBMDX_REGV_IO_3N_1_NO_CP |
-			DBMDX_REGV_IO_3N_0_CP_3),
-#endif
+			DBMDX_REGV_IO_3N_0_CP_0),
 		(DBMDX_REGV_IO_SET_6 |
 			DBMDX_REGV_IO_3N_2_NO_CP |
 			DBMDX_REGV_IO_3N_1_NO_CP |
@@ -893,186 +1098,34 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 			DBMDX_REGV_IO_3N_1_NO_CP |
 			DBMDX_REGV_IO_3N_0_NO_CP) },
 
-	.tdm_configs = {
-		/* DBMD2 TDM3_RX is connected to the Host Codec */
-		{	.tdm_index	= 0x3,
-			.tdm_type	= TDM_TYPE_RX,
-			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP4),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-#ifdef AEC_REF_32_TO_16_BIT
-			.num_of_io_reg_configs = 4,
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_RX_ADDR,
-						.value = 0x0080405D,
-				},
-				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
-						.value = 0x00002064
-				},
-				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
-						.value = 0x103F003F
-				},
-				{		.addr = DBMD2_TDM_3_RX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.num_of_io_reg_configs = 3,
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_RX_ADDR,
-						.value = 0x00800015,
-				},
-				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
-						.value = 0x00000007
-				},
-				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
-						.value = 0x100F001F
-						/*.value = 0x101F003F 32bit */
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_TDM_RX_MASTER) ||\
-		defined(VA_VE_I2S_MASTER)
-		/* DBMD2 TDM3_TX is connected to Host Codec */
-		{	.tdm_index	= 0x3,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-			 DBMDX_REGV_HW_BLOCK_EN |
-			 DBMDX_REGV_RX_TX_CP3),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-						.value = 0x00804052
-#else
-						.value = 0x00804053
-#endif
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-						.value = 0x00441044
-#else
-						.value = 0x00000064
-#endif
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-						.value = 0x0000000F
-#else
-						.value = 0x00000005
-#endif
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-						.value = 0x00804052
-#else
-						.value = 0x00804053
-#endif
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-						.value = 0x00441044
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED) || VA_VE_TDM_RX_MASTER */
-
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-		/* DBMD4 TDM0_TX is connected to Host Codec */
+	.tdm_configs_va = {
+		/* DBMD4 TDM0_TX is disabled */
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-#ifdef DBMDX_I2S_CATCHUP_SUPPORTED
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else /* DBMDX_I2S_CATCHUP_SUPPORTED */
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif /* DBMDX_I2S_CATCHUP_SUPPORTED */
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-			 DBMDX_REGV_HW_BLOCK_EN |
-			 DBMDX_REGV_RX_TX_CP3),
 			.tdm_interface	= TDM_INTERFACE_VA,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
+			.enabled	= false,
 		},
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
+		/* DBMD4 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
 		/* DBMD4 TDM1_TX is connected to DBMD2 TDM#_RX */
 		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= true,
 			.tdm_reg_config	=
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
 				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
 				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
 				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_TX_FULL_OPERATION |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD4_TDM_1_TX_ADDR,
@@ -1089,53 +1142,95 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#ifndef DBMDX_I2S_STREAMING_SUPPORTED
-		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX */
+		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX (No I2S Stream */
 		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+			.enabled	= false,
+#else
+			.enabled	= true,
+#endif
 			.tdm_reg_config	=
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
 				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
 				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP2),
-#else
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP4),
-#endif
-			.tdm_interface	= TDM_INTERFACE_VA,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD4_TDM_1_RX_ADDR,
 						.value = 0x00800015
 				},
 				{		.addr = DBMD4_TDM_1_RX_ADDR + 4,
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-						.value = 0x00000027
-#else
-						.value = 0x00000007
-#endif
+						.value = 0x7
 				},
 				{		.addr = DBMD4_TDM_1_RX_ADDR + 6,
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
+
+	},
+
+	.tdm_configs_va_ve = {
+		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#if !defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_DISABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) && defined(VA_VE_I2S_MASTER)
+				DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+#else
+				DBMDX_REGV_TX_FULL_OPERATION |
+#endif
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800010
+#else
+						.value = 0x00800015
+#endif
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00073007
+#else
+						.value = 0x00072007
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
 		/* DBMD2 TDM0_RX is connected to DBMD4 TDM1_TX */
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
 			.tdm_reg_config	=
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
@@ -1145,7 +1240,6 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
 			.num_of_io_reg_configs = 3,
 			.io_reg_configs	= {
 				{		.addr = DBMD2_TDM_0_RX_ADDR,
@@ -1158,93 +1252,177 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 						.value = 0x101F003F
 				}
 			},
+
 		},
-#ifndef DBMDX_I2S_STREAMING_SUPPORTED
-		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
-		{	.tdm_index	= 0x0,
+		/* DBMD2 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP0),
-#elif defined(VA_VE_I2S_MASTER)
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP3),
-#else
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP3),
-#endif
 			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 3,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_TX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_RX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_TX is connected to Host Codec  I2S Streaming */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+			(DBMDX_REGV_DEMUX_MUX_DISABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+#ifdef DBMDX_MANGO_SRATE_16000
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED
+				DBMDX_REGV_TX_FULL_OPERATION |
+#else
+				DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
+			 DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP3),
+			.num_of_io_reg_configs = 4,
+#ifdef AEC_REF_32_TO_16_BIT
 			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_0_TX_ADDR,
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
 #ifdef VA_VE_I2S_MASTER
-						.value = 0x00800010
+						.value = 0x00804052
 #else
-						.value = 0x00800015
+						.value = 0x00804053
 #endif
 				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
-#if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(OKG_2_CH_AEC_ONLY_AUDIO_BUF)
-						.value = 0x00000027
-#elif defined(VA_VE_I2S_MASTER)
-						.value = 0x00073007
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00641064
 #else
-						.value = 0x00072007
+						.value = 0x00000064
 #endif
+
 				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
 						.value = 0x101F003F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00000055
+#else
+						.value = 0x00000005
+#endif
 				}
 			},
+#else
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+						.value = 0x00241044
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x100F001F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+						.value = 0x0000000F
+				}
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
 		},
-#endif /* DBMDX_I2S_STREAMING_SUPPORTED */
+
+		/* DBMD2 TDM3_RX is disabled */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+			(DBMDX_REGV_DEMUX_MUX_ENABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+#ifdef DBMDX_MANGO_SRATE_16000
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
+			 DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP4),
+
+#ifdef AEC_REF_32_TO_16_BIT
+			.num_of_io_reg_configs = 4,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_RX_ADDR,
+						.value = 0x0080405D
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
+						.value = 0x00002064
+
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
+						.value = 0x103F003F
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR+0xA,
+						.value = 0x00000005
+				}
+			},
+#else
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
+						.value = 0x00000007
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
+						.value = 0x100F001F
+				},
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
+		},
+
 	},
-
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-	.num_of_tdm_configs = 7,
-#else /* !(#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)) */
-	.num_of_tdm_configs = 6,
-#endif /* !(#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)) */
-
-#else /* DBMDX_I2S_BUFFERING_SUPPORTED */
-
-#if defined(VA_VE_TDM_RX_MASTER) || defined(VA_VE_I2S_MASTER)
-	.num_of_tdm_configs = 6,
-#elif defined(DBMDX_I2S_STREAMING_SUPPORTED)
-	.num_of_tdm_configs = 4,
-#else /* !DBMDX_I2S_STREAMING_SUPPORTED && !VA_VE_TDM_RX_MASTER */
-	.num_of_tdm_configs = 5,
-#endif /* !DBMDX_I2S_STREAMING_SUPPORTED && !VA_VE_TDM_RX_MASTER */
-
-#endif/*  DBMDX_I2S_BUFFERING_SUPPORTED */
 
 	.va_start_cmd_type = START_CMD_TYPE_TDM,
 	.send_va_start_cmd = true,
 	/* Enable:
 			TDM1_TX (D4<=>D2)
+#ifndef DBMDX_I2S_STREAMING_SUPPORTED
 			TDM1_RX (D4<=>D2)
+#endif
 	*/
+
 #ifdef DBMDX_I2S_STREAMING_SUPPORTED
 	.va_start_cmd = (DBMDX_REGV_TDM1_TX_EN |
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
@@ -1253,17 +1431,13 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 			DBMDX_REGV_TDM1_RX_EN |
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
 #endif
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
-					DBMDX_REGV_TDM1_TX_EN |
-					DBMDX_REGV_TDM1_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#endif
+
+
 	.va_ve_start_cmd_type = START_CMD_TYPE_TDM,
 	.send_va_ve_start_cmd = true,
 	/* Enable:
 			TDM3_RX (codec=>D2)
-#ifdef DBMDX_I2S_STREAMING_SUPPORTED || VA_VE_TDM_RX_MASTER
+#ifdef DBMDX_I2S_STREAMING_SUPPORTED || VA_VE_I2S_MASTER
 			TDM3_TX (D2=>Host Codec)
 #endif
 #ifndef DBMDX_I2S_STREAMING_SUPPORTED
@@ -1272,13 +1446,13 @@ static struct usecase_config config_uc_mango_barge_in_48k_16b_32b_hw_rev_03 = {
 			TDM0_RX (D4<=>D2)
 	*/
 	.va_ve_start_cmd = (DBMDX_REGV_TDM3_RX_EN |
-#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_TDM_RX_MASTER) ||\
-		defined(VA_VE_I2S_MASTER)
+#if defined(DBMDX_I2S_STREAMING_SUPPORTED) || defined(VA_VE_I2S_MASTER)
 				DBMDX_REGV_TDM3_TX_EN |
 #endif
 #ifndef DBMDX_I2S_STREAMING_SUPPORTED
 				DBMDX_REGV_TDM0_TX_EN |
 #endif
+				DBMDX_REGV_TDM3_RX_EN |
 				DBMDX_REGV_TDM0_RX_EN |
 				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
 };
@@ -1306,13 +1480,19 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 	.send_va_asrp_parms = false,
 	.va_asrp_params_file_name = "",
 	.send_va_ve_asrp_parms = true,
-#ifdef VT_WHILE_VC_SUPPORTED
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
 	.va_ve_asrp_params_file_name = "asrp_params_vc_with_vt.bin",
 #else
 	.va_ve_asrp_params_file_name = "asrp_params_vc.bin",
 #endif
-
+	.va_ve_asrp_mem_loc = DBMDX_MEM_LOC_DCTM,
 	.change_clock_src = true,
+#ifndef VA_VE_I2S_MASTER
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
+#else
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
+#endif
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
 #ifdef VC_SRATE_16KHZ
 	.tdm_clock_freq = TDM_CLK_FREQ_16,
 #else
@@ -1323,101 +1503,125 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 #else
 	.number_of_bits = 16,
 #endif
+#ifdef VA_VE_I2S_MASTER
+	.i2s_master_clock_va = true,
+#endif
+	.clock_config_va = {
+		.wanted_pll = 0,
+#ifndef DBMDX_MANGO_OPTIMIZED
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+#else
+		.wanted_tl3_clk = 75000000,
+#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+		.wanted_ahb_clk = 0,
+		.wanted_apb_clk = 0,
+		.use_pll_post_div = false,
+	},
 
-#ifdef VT_WHILE_VC_SUPPORTED
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
 	.usecase_requires_amodel = true,
+	.usecase_sets_detection_mode = true,
 #else
 	.usecase_requires_amodel = false,
+	.usecase_sets_detection_mode = false,
 #endif
+	.model_cp = 4,
 	.usecase_amodel_mode = 1,
-#ifdef VT_WHILE_VC_SUPPORTED
-	.usecase_sets_detection_mode = true,
-#endif
 	.usecase_supports_us_buffering = true,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
+	.asrp_tx_out_gain = 0x03fb,
+#if defined(VC_RX_PROCESS_SUPPORTED) && \
+	(defined(VT_LOCAL_WHILE_VC_SUPPORTED) || \
+			defined(VT_CLOUD_WHILE_VC_SUPPORTED))
+	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
+#else
 	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN |
-					ASRP_VCPF_OUT_GAIN |
 					ASRP_RX_OUT_GAIN),
+	.asrp_rx_out_gain = 0x0169,
+#endif
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = mango_uc_vc_model_config,
 
 	.va_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE |
+			DBMDX_REGV_USE_PHRASE_LEN_FROM_WWE |
+			DBMDX_REGV_NORMALIZE_TO_MINUS_6dB),
+#endif
 		(DBMDX_REGN_GENERAL_CONFIG_2 |
 			DBMDX_REGV_MIC_SAMPLE_RATE_16K |
 			DBMDX_REGV_FW_VAD_TYPE_NO_VAD),
-
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) || defined(VT_WHILE_VC_SUPPORTED)
-		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			DBMDX_REGV_EN_COPY_HIST |
-#endif
-			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
-			DBMDX_REGV_VT_CP4 |
-#ifdef VT_WHILE_VC_SUPPORTED
-			DBMDX_REGV_VT_PROC_EN |
-#endif
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && \
-	defined(DBMDX_I2S_CATCHUP_SUPPORTED) && defined(VT_WHILE_VC_SUPPORTED)
-			DBMDX_REGV_I2S_CATCHUP_MODE_ENABLED),
-#else
-			DBMDX_REGV_I2S_CATCHUP_MODE_DISABLED),
-#endif
-
-		(DBMDX_VA_USLEEP | 0x1500),
-#endif
 		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
 			DBMDX_REGV_NO_STREAM_CH_4 |
 			DBMDX_REGV_NO_STREAM_CH_3 |
 			DBMDX_REGV_NO_STREAM_CH_2 |
-#ifdef VT_WHILE_VC_SUPPORTED
-			DBMDX_REGV_STREAM_CH_1_CP_4)},
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+			DBMDX_REGV_STREAM_CH_1_CP_4),
 #else
-			DBMDX_REGV_NO_STREAM_CH_1)},
+			DBMDX_REGV_NO_STREAM_CH_1),
 #endif
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) || defined(VT_WHILE_VC_SUPPORTED)
-	.num_of_va_cfg_values = 4,
-#else
-	.num_of_va_cfg_values = 2,
+		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGN_MICROPHONE_ANALOG_GAIN |
+			DBMDX_REGV_SAR_GAIN_EN |
+			DBMDX_REGV_SAR_GAIN_31_8_DB),
 #endif
+		(DBMDX_REGN_DIGITAL_GAIN |
+			DBMDX_REGV_GAIN_AFFECTS_ALL_MICS |
+			DBMDX_REGV_DIGITAL_GAIN_3_DB),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_TX),
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_RX),
+#endif
+	},
 
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_post_tdm_cfg_values = (u32 []){
-		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
-#ifdef AEC_REF_32_TO_16_BIT
-#ifdef VC_SRATE_16KHZ
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 11,
 #else
-			DBMDX_REGV_TDM_SYNC_DELAY_6_CLKS_CYCLES |
+	.num_of_va_cfg_values = 10,
 #endif
 #else
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 7,
+#else
+	.num_of_va_cfg_values = 6,
 #endif
-			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
-			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-#if defined(DBMDX_I2S_CATCHUP_SUPPORTED) && defined(VC_RX_PROCESS_SUPPORTED)
-			DBMDX_REGV_EN_RX_PROCESS |
 #endif
-			DBMDX_REGV_MUSIC_IN_TDM0) },
-	.num_of_va_post_tdm_cfg_values = 1,
-	.usecase_supports_i2s_buffering = true,
-
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
 
 	.config_mics = MIC_CONFIG_BY_USECASE,
 	.mic_config = {
-#ifndef USE_EVBS_CONFIG
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_SAR_IIR_FILTER_128 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
+#else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SD_DDF_DM1),
+#endif
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
 		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
+#ifdef DBMDX_MANGO_VC_USES_2_MICS
 		0x0000,
 #else
 		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
@@ -1425,80 +1629,108 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
 		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
 		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
-		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF1_DM0),
 #endif
+		0x0000},
+
+#ifdef DBMDX_MIC_TYPE_IS_DIGITAL
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
-		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
-		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
-		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
-		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
-		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
-		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
-		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
-		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
-		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
-		 DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
-		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM1),
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-		0x0000,
-#else
-		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
-		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
-		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
-		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
-		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
-		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF1_DM1),
+	.mic_freq = { 1536000, 384000, 0, 0 },
 #endif
-#endif
-	0x0000},
 
 	.va_ve_cfg_values = (u32 []){
-#ifdef VT_WHILE_VC_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
+		(DBMDX_REGN_LOAD_NEW_ACOUSTIC_MODEL |
+			DBMDX_REGV_LOAD_ENGINE_TYPE_ASRP |
+			DBMDX_REGV_OP_TYPE_LOAD_FILE |
+			DBMDX_REGV_INIT_KILL_SET |
+			DBMDX_REGV_BLK_START_NUM_0 |
+			DBMDX_REGV_LOAD_MODEL_TO_DTCM |
+			DBMDX_REGV_ASRP_2ND_INIT),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
 		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-#ifdef USE_VCPF_OUTPUT
 			DBMDX_REGV_ASRP_OUTPUT_SRC_VCPF_1 |
-#else
+			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
+#if defined(VT_LOCAL_WHILE_VC_SUPPORTED) || defined(VT_CLOUD_WHILE_VC_SUPPORTED)
+		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
 			DBMDX_REGV_ASRP_OUTPUT_SRC_BFPF_1 |
-#endif
-			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
-		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-			DBMDX_REGV_ASRP_OUTPUT_SRC_VCPF_1 |
 			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_2),
-#else /* VT_WHILE_VC_SUPPORTED */
-		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
-			DBMDX_REGV_ASRP_OUTPUT_SRC_VCPF_1 |
-			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
-#endif /* VT_WHILE_VC_SUPPORTED */
+#endif
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_DELAY),
 		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
-#ifndef VC_SRATE_16KHZ
-			DBMDX_REGV_EN_48_EC_REF_DECIM |
-#endif
 			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
-		(DBMDX_VA_USLEEP | 0x1500) },
-#if defined(VT_WHILE_VC_SUPPORTED)
-	.num_of_va_ve_cfg_values = 4,
-#else
-	.num_of_va_ve_cfg_values = 3,
-#endif
-
-#ifdef DBMDX_VC_I2S_STREAMING_SUPPORTED
-	.va_ve_post_tdm_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
+		(DBMDX_UC_SEQ_CMD_SET_AUDIO_ROUTING),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_RX),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_TX),
+#if !defined(VA_VE_I2S_MASTER)
 		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
+#if !defined(VC_SRATE_16KHZ) && defined(AEC_REF_32_TO_16_BIT)
+			DBMDX_REGV_TDM_SYNC_DELAY_5_CLKS_CYCLES |
+#else
+			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES |
+#endif
 			DBMDX_REGV_TDM_SYNC_RIGHT_CH |
 			DBMDX_REGV_USE_TDM_MUSIC_TO_SYNC |
-			DBMDX_REGV_MUSIC_IN_TDM3 |
-			DBMDX_REGV_TDM_SYNC_DELAY_4_CLKS_CYCLES) },
-	.num_of_va_ve_post_tdm_cfg_values = 1,
+			DBMDX_REGV_MUSIC_IN_TDM3),
+#endif
+#ifdef VC_RX_PROCESS_SUPPORTED
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM2_VA_VE_TX),
+#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_RX),
+#if defined(VT_LOCAL_WHILE_VC_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_TX),
+#endif
+	},
+
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+
+#ifdef VA_VE_I2S_MASTER
+
+#ifdef VC_RX_PROCESS_SUPPORTED
+	.num_of_va_ve_cfg_values = 15,
+#else
+	.num_of_va_ve_cfg_values = 14,
 #endif
 
+#else /* VA_VE_I2S_MASTER */
+
+#ifdef VC_RX_PROCESS_SUPPORTED
+	.num_of_va_ve_cfg_values = 16,
+#else
+	.num_of_va_ve_cfg_values = 15,
+#endif
+
+#endif /* VA_VE_I2S_MASTER */
+
+#else /* VT_LOCAL_WHILE_VC_SUPPORTED */
+
+#ifdef VT_CLOUD_WHILE_VC_SUPPORTED
+#ifdef VC_RX_PROCESS_SUPPORTED
+	.num_of_va_ve_cfg_values = 15,
+#else
+	.num_of_va_ve_cfg_values = 14,
+#endif
+#else /* VT_CLOUD_WHILE_VC_SUPPORTED */
+#ifdef VC_RX_PROCESS_SUPPORTED
+	.num_of_va_ve_cfg_values = 14,
+#else
+	.num_of_va_ve_cfg_values = 13,
+#endif
+
+#endif /* VT_CLOUD_WHILE_VC_SUPPORTED */
+
+#endif /* VT_LOCAL_WHILE_VC_SUPPORTED */
 	.audio_routing_config = {
 		(DBMDX_REGV_IO_SET_0 |
-#if defined(DMBDX_OKG_AMODEL_SUPPORT)
-			DBMDX_REGV_IO_3N_2_NO_CP |
-#else
 			DBMDX_REGV_IO_3N_2_CP_2 |
-#endif
 			DBMDX_REGV_IO_3N_1_CP_1 |
 			DBMDX_REGV_IO_3N_0_CP_0),
 		(DBMDX_REGV_IO_SET_1 |
@@ -1519,7 +1751,7 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 			DBMDX_REGV_IO_3N_0_NO_CP),
 		(DBMDX_REGV_IO_SET_5 |
 			DBMDX_REGV_IO_3N_2_NO_CP |
-#if defined(VT_WHILE_VC_SUPPORTED)
+#if defined(VT_LOCAL_WHILE_VC_SUPPORTED) || defined(VT_CLOUD_WHILE_VC_SUPPORTED)
 			DBMDX_REGV_IO_3N_1_CP_1 |
 #else
 			DBMDX_REGV_IO_3N_1_NO_CP |
@@ -1531,39 +1763,353 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 			DBMDX_REGV_IO_3N_1_NO_CP |
 			DBMDX_REGV_IO_3N_0_NO_CP),
 		(DBMDX_REGV_IO_SET_7 |
-#if defined(VC_RX_PROCESS_SUPPORTED) && defined(VT_WHILE_VC_SUPPORTED)
-			DBMDX_REGV_IO_3N_2_CP_2 |
-#elif defined(VC_RX_PROCESS_SUPPORTED)
-			DBMDX_REGV_IO_3N_2_CP_1 |
-#else
 			DBMDX_REGV_IO_3N_2_NO_CP |
-#endif
 			DBMDX_REGV_IO_3N_1_NO_CP |
-			DBMDX_REGV_IO_3N_0_NO_CP),
+			DBMDX_REGV_IO_3N_0_CP_4),
 		(DBMDX_REGV_IO_SET_8 |
 			DBMDX_REGV_IO_3N_2_NO_CP |
 			DBMDX_REGV_IO_3N_1_NO_CP |
 			DBMDX_REGV_IO_3N_0_NO_CP) },
 
-	.tdm_configs = {
-		/* DBMD2 TDM3_RX is connected to the Host Codec */
-		{	.tdm_index	= 0x3,
+	.tdm_configs_va = {
+		/* DBMD4 TDM0_TX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM1_TX is connected to DBMD2 TDM#_RX */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_TX_FULL_OPERATION |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD4_TDM_1_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800015
+#else
+						.value = 0x00800010
+#endif
+				},
+				{		.addr = DBMD4_TDM_1_TX_ADDR + 4,
+						.value = 0x00073007
+				},
+				{		.addr = DBMD4_TDM_1_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX for Local Det */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
 			.tdm_reg_config	=
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
 				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
-#ifdef VC_SRATE_16KHZ
 				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-#else
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-#endif
 				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
 				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
 				DBMDX_REGV_HW_BLOCK_EN |
 				DBMDX_REGV_RX_TX_CP4),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD4_TDM_1_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD4_TDM_1_RX_ADDR + 4,
+						.value = 0x7
+				},
+				{		.addr = DBMD4_TDM_1_RX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+
+	},
+
+	.tdm_configs_va_ve = {
+		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
 			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#if defined(VT_LOCAL_WHILE_VC_SUPPORTED) || defined(VA_VE_I2S_MASTER)
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+#ifdef VA_VE_I2S_MASTER
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_STEREO |
+#else
+				(DBMDX_REGV_DEMUX_MUX_DISABLE |
+				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+#endif
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
+				DBMDX_REGV_TX_FULL_OPERATION |
+#else
+				DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+#endif
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP1),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800010
+#else
+						.value = 0x00800015
+#endif
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00073007
+#else
+						.value = 0x00072007
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD2 TDM0_RX is connected to DBMD4 TDM1_TX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD2_TDM_0_RX_ADDR + 4,
+						.value = 0x00073007
+				},
+				{		.addr = DBMD2_TDM_0_RX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD2 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_TX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#ifdef VC_RX_PROCESS_SUPPORTED
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_DISABLE |
+					DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+					DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+#ifdef VC_SRATE_16KHZ
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
+			 DBMDX_REGV_TX_FULL_OPERATION |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP4),
+			.num_of_io_reg_configs = 4,
+#ifdef AEC_REF_32_TO_16_BIT
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_2_TX_ADDR,
+						.value = 0x00804052
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR + 4,
+						.value = 0x00641064
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR + 6,
+						.value = 0x101F003F
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR+0xA,
+						.value = 0x00000055
+				}
+			},
+#else
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_2_TX_ADDR,
+						.value = 0x00804052
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR + 4,
+						.value = 0x00241024
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR + 6,
+						.value = 0x100F001F
+				},
+				{		.addr = DBMD2_TDM_2_TX_ADDR+0xA,
+						.value = 0x0000000F
+				}
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
+		},
+		/* DBMD2 TDM2_RX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_TX is connected to Host Codec  I2S Streaming */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+
+			.tdm_reg_config	=
+#ifdef VT_CLOUD_WHILE_VC_SUPPORTED
+			(DBMDX_REGV_DEMUX_MUX_ENABLE |
+			 DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+			 DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+#else
+			(DBMDX_REGV_DEMUX_MUX_DISABLE |
+		DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+#endif
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+#ifdef VC_SRATE_16KHZ
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_TX_FULL_OPERATION |
+			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 4,
+#ifdef AEC_REF_32_TO_16_BIT
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00641064
+#else
+						.value = 0x00000064
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x101F003F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00000055
+#else
+						.value = 0x00000005
+#endif
+				}
+			},
+#else
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+						.value = 0x00241044
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x100F001F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+						.value = 0x0000000F
+				}
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
+		},
+
+		/* DBMD2 TDM3_RX is is connected to Host Codec  */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+			(DBMDX_REGV_DEMUX_MUX_ENABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+#ifdef VC_SRATE_16KHZ
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
+			 DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP4),
+
 #ifdef AEC_REF_32_TO_16_BIT
 			.num_of_io_reg_configs = 4,
 			.io_reg_configs	= {
@@ -1572,6 +2118,7 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 				},
 				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
 						.value = 0x00002064
+
 				},
 				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
 						.value = 0x103F003F
@@ -1591,374 +2138,12 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
 				},
 				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
 						.value = 0x100F001F
-				}
+				},
 			},
 #endif /* AEC_REF_32_TO_16_BIT */
 		},
-#ifdef DBMDX_VC_I2S_STREAMING_SUPPORTED
 
-#ifdef VC_RX_PROCESS_SUPPORTED
-		/* DBMD2 TDM2_TX is connected to SPEAKER */
-		{	.tdm_index	= 0x2,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-#ifdef VC_SRATE_16KHZ
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif
-			 DBMDX_REGV_HW_BLOCK_EN |
-#if defined(VT_WHILE_VC_SUPPORTED)
-			 DBMDX_REGV_RX_TX_CP2),
-#else
-			 DBMDX_REGV_RX_TX_CP1),
-#endif
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_2_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_2_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD2_TDM_2_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#endif /* VC_RX_PROCESS_SUPPORTED */
-
-		/* DBMD2 TDM3_TX is connected to Host Codec */
-		{	.tdm_index	= 0x3,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-#ifdef VC_SRATE_16KHZ
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif
-			 DBMDX_REGV_HW_BLOCK_EN |
-#if defined(VT_WHILE_VC_SUPPORTED)
-			 DBMDX_REGV_RX_TX_CP1),
-#else
-			 DBMDX_REGV_RX_TX_CP0),
-#endif
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_3_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#endif /* DBMDX_VC_I2S_STREAMING_SUPPORTED */
-
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-		/* DBMD4 TDM0_TX is connected to Host Codec */
-		{	.tdm_index	= 0x0,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-#if defined(DBMDX_I2S_CATCHUP_SUPPORTED) || \
-		defined(VC_RX_PROCESS_SUPPORTED) || \
-		defined(VT_WHILE_VC_SUPPORTED)
-			(DBMDX_REGV_DEMUX_MUX_ENABLE |
-			 DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
-			 DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-#else
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-		DBMDX_REGV_RX_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
-#endif
-#ifdef VC_SRATE_16KHZ
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-#else
-			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
-#endif
-#if defined(DBMDX_I2S_CATCHUP_SUPPORTED) || defined(VC_SRATE_16KHZ)
-			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-#else
-			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
-#endif
-#ifdef VC_SRATE_16KHZ
-			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
-#else
-			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
-#endif
-			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-			 DBMDX_REGV_HW_BLOCK_EN |
-			 DBMDX_REGV_RX_TX_CP4),
-			.tdm_interface	= TDM_INTERFACE_VA,
-			.num_of_io_reg_configs = 4,
-#ifdef AEC_REF_32_TO_16_BIT
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00000064
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x101F003F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x00000005
-				}
-			},
-#else
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_0_TX_ADDR,
-						.value = 0x00804053
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 4,
-						.value = 0x00241024
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR + 6,
-						.value = 0x100F001F
-				},
-				{		.addr = DBMD4_TDM_0_TX_ADDR+0xA,
-						.value = 0x0000000F
-				}
-			},
-#endif /* AEC_REF_32_TO_16_BIT */
-		},
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED */
-		/* DBMD4 TDM1_TX is connected to DBMD2 TDM#_RX */
-		{	.tdm_index	= 0x1,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA,
-			.num_of_io_reg_configs = 3,
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_1_TX_ADDR,
-						.value = 0x00800010
-				},
-				{		.addr = DBMD4_TDM_1_TX_ADDR + 4,
-						.value = 0x00073007
-				},
-				{		.addr = DBMD4_TDM_1_TX_ADDR + 6,
-						.value = 0x101F003F
-				}
-			},
-		},
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) ||\
-	(defined(DBMDX_VC_I2S_STREAMING_SUPPORTED) &&\
-		defined(VT_WHILE_VC_SUPPORTED))
-		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX */
-		{	.tdm_index	= 0x1,
-			.tdm_type	= TDM_TYPE_RX,
-			.tdm_reg_config	=
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-#else
-			(DBMDX_REGV_DEMUX_MUX_DISABLE |
-#endif
-#if defined(DBMDX_VC_I2S_STREAMING_SUPPORTED)
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-#elif defined(VT_WHILE_VC_SUPPORTED) && defined(VC_RX_PROCESS_SUPPORTED)
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-#else
-				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
-#endif
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO	 |
-#else
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
-#endif
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP4),
-			.tdm_interface	= TDM_INTERFACE_VA,
-			.num_of_io_reg_configs = 3,
-			.io_reg_configs	= {
-				{		.addr = DBMD4_TDM_1_RX_ADDR,
-						.value = 0x00800015
-				},
-				{		.addr = DBMD4_TDM_1_RX_ADDR + 4,
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) && defined(VT_WHILE_VC_SUPPORTED) &&\
-		defined(VC_RX_PROCESS_SUPPORTED)
-						.value = 0x00000027
-#else
-						.value = 0x00000007
-#endif
-				},
-				{		.addr = DBMD4_TDM_1_RX_ADDR + 6,
-						.value = 0x101F003F
-				}
-			},
-		},
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED) ||
-	* (DBMDX_VC_I2S_STREAMING_SUPPORTED) && (VT_WHILE_VC_SUPPORTED))
-	*/
-
-		/* DBMD2 TDM0_RX is connected to DBMD4 TDM1_TX */
-		{	.tdm_index	= 0x0,
-			.tdm_type	= TDM_TYPE_RX,
-			.tdm_reg_config	=
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 3,
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_0_RX_ADDR,
-						.value = 0x00800015
-				},
-				{		.addr = DBMD2_TDM_0_RX_ADDR + 4,
-						.value = 0x00073007
-				},
-				{		.addr = DBMD2_TDM_0_RX_ADDR + 6,
-						.value = 0x101F003F
-				}
-			},
-		},
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) ||\
-	(defined(DBMDX_VC_I2S_STREAMING_SUPPORTED) &&\
-		defined(VT_WHILE_VC_SUPPORTED))
-		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
-		{	.tdm_index	= 0x0,
-			.tdm_type	= TDM_TYPE_TX,
-			.tdm_reg_config	=
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-				(DBMDX_REGV_DEMUX_MUX_ENABLE |
-#else
-				(DBMDX_REGV_DEMUX_MUX_DISABLE |
-#endif
-#if defined(DBMDX_VC_I2S_STREAMING_SUPPORTED)
-				DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
-#elif defined(VT_WHILE_VC_SUPPORTED) && defined(VC_RX_PROCESS_SUPPORTED)
-				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
-#else
-				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
-#endif
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO	 |
-#else
-				DBMDX_REGV_RX_TX_I2S_CH_USE_LOW_WORD_ONLY |
-#endif
-				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
-				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
-				DBMDX_REGV_HW_BLOCK_EN |
-				DBMDX_REGV_RX_TX_CP0),
-			.tdm_interface	= TDM_INTERFACE_VA_VE,
-			.num_of_io_reg_configs = 3,
-			.io_reg_configs	= {
-				{		.addr = DBMD2_TDM_0_TX_ADDR,
-						.value = 0x00800015
-				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
-#if defined(DBMDX_VC_I2S_STREAMING_SUPPORTED)
-						.value = 0x00072007
-#elif defined(VT_WHILE_VC_SUPPORTED) && defined(VC_RX_PROCESS_SUPPORTED)
-						.value = 0x00000027
-#else
-						.value = 0x00000007
-#endif
-				},
-				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
-						.value = 0x101F003F
-				}
-			},
-		},
-#endif /* DBMDX_I2S_BUFFERING_SUPPORTED) ||
-	* (DBMDX_VC_I2S_STREAMING_SUPPORTED) && (VT_WHILE_VC_SUPPORTED))
-	*/
 	},
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.num_of_tdm_configs = 6,
-
-#elif defined(DBMDX_VC_I2S_STREAMING_SUPPORTED)
-
-#if defined(VT_WHILE_VC_SUPPORTED) && defined(VC_RX_PROCESS_SUPPORTED)
-	.num_of_tdm_configs = 7,
-#elif defined(VT_WHILE_VC_SUPPORTED)
-	.num_of_tdm_configs = 6,
-#elif defined(VC_RX_PROCESS_SUPPORTED)
-	.num_of_tdm_configs = 5,
-#else
-	.num_of_tdm_configs = 4,
-#endif
-#else /* DBMDX_VC_I2S_STREAMING_SUPPORTED */
-	.num_of_tdm_configs = 4,
-#endif/*  DBMDX_I2S_BUFFERING_SUPPORTED */
 
 	.va_start_cmd_type = START_CMD_TYPE_TDM,
 	.send_va_start_cmd = true,
@@ -1968,24 +2153,13 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
  *		TDM0_TX (D4=>CODEC)
  */
 	.va_start_cmd = (DBMDX_REGV_TDM1_TX_EN |
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-			 DBMDX_REGV_TDM0_TX_EN |
-#endif
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) || defined(VT_WHILE_VC_SUPPORTED)
+#if defined(VT_LOCAL_WHILE_VC_SUPPORTED)
 			 DBMDX_REGV_TDM1_RX_EN |
-#endif
-#ifdef VT_WHILE_VC_SUPPORTED
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
 #else
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
 #endif
 
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
-	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
-					DBMDX_REGV_TDM1_TX_EN |
-					DBMDX_REGV_TDM1_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
-#endif
 	.va_ve_start_cmd_type = START_CMD_TYPE_TDM,
 	.send_va_ve_start_cmd = true,
 /* TDM Lines Description:
@@ -1998,20 +2172,566 @@ static struct usecase_config config_uc_mango_vc_48k_16b_32b_hw_rev_03 = {
  */
 	.va_ve_start_cmd = (DBMDX_REGV_TDM3_RX_EN |
 				DBMDX_REGV_TDM0_RX_EN |
-#ifdef DBMDX_VC_I2S_STREAMING_SUPPORTED
 				DBMDX_REGV_TDM3_TX_EN |
 #ifdef VC_RX_PROCESS_SUPPORTED
 				DBMDX_REGV_TDM2_TX_EN |
 #endif
-#ifdef VT_WHILE_VC_SUPPORTED
-				DBMDX_REGV_TDM0_TX_EN |
-#endif
-#else /*  DBMDX_VC_I2S_STREAMING_SUPPORTED */
+#ifdef VT_LOCAL_WHILE_VC_SUPPORTED
 				DBMDX_REGV_TDM0_TX_EN |
 #endif
 				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
 };
 
+
+
+/* Mango Production Usecase*/
+static struct usecase_config config_uc_mango_production = {
+
+	.usecase_name = "uc_mango_production",
+	.id	= (DBMDX_USECASE_ID_UC_IDX_08 |
+			DBMDX_USECASE_ID_PRJ_MANGO |
+			DBMDX_USECASE_ID_HWREV_03),
+	.hw_rev = 3,
+	.send_va_asrp_parms = false,
+	.va_asrp_params_file_name = "",
+	.send_va_ve_asrp_parms = true,
+	.va_ve_asrp_params_file_name = "asrp_params_aecnr.bin",
+	.va_ve_asrp_mem_loc = DBMDX_MEM_LOC_DCTM,
+	.change_clock_src = true,
+#ifndef VA_VE_I2S_MASTER
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_TDM_CLOCK,
+#else
+	.clock_op_va = DBMDX_CLOCK_OP_SWITCH_TO_MASTER_CLOCK,
+#endif
+	.clock_op_va_ve = DBMDX_CLOCK_OP_DO_NOT_CONFIG,
+#ifdef DBMDX_MANGO_SRATE_16000
+	.tdm_clock_freq = TDM_CLK_FREQ_16,
+#else
+	.tdm_clock_freq = TDM_CLK_FREQ_48,
+#endif
+#ifdef AEC_REF_32_TO_16_BIT
+	.number_of_bits = 32,
+#else
+	.number_of_bits = 16,
+#endif
+#ifdef VA_VE_I2S_MASTER
+	.i2s_master_clock_va = true,
+#endif
+	.clock_config_va = {
+		.wanted_pll = 0,
+#ifndef DBMDX_MANGO_OPTIMIZED
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+#else
+		.wanted_tl3_clk = 75000000,
+#endif
+		.wanted_tl3_clk_debug = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MANGO,
+		.wanted_ahb_clk = 0,
+		.wanted_apb_clk = 0,
+		.use_pll_post_div = false,
+	},
+	.usecase_requires_amodel = true,
+	.usecase_amodel_mode = 1,
+	.usecase_sets_detection_mode = true,
+	.usecase_supports_us_buffering = true,
+	.model_cp = 4,
+	.va_chip_low_power_mode = false,
+	.va_ve_chip_low_power_mode = false,
+	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
+	.asrp_tx_out_gain = 0x059f,
+	.complex_clb_1 = uc_load_models_general,
+	.complex_clb_2 = mango_uc_production_model_config,
+
+	.num_of_output_channels = 1,
+
+	.va_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
+		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_2),
+		(DBMDX_REGN_VT_AUDIO_HISTORY_CFG |
+			DBMDX_REGV_SELECT_VT_EN_GLOBAL |
+			DBMDX_REGV_HIST_POINT_IS_SWITCH_TO_BUFFER),
+		(DBMDX_REGN_BUFFERING_NORMAL_AMPLITUDE | 0),
+		(DBMDX_REGN_GENERAL_CONFIG_2 |
+			DBMDX_REGV_MIC_SAMPLE_RATE_16K |
+			DBMDX_REGV_FW_VAD_TYPE_NO_VAD),
+		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
+			DBMDX_REGV_STREAM_CH_4_CP_5 |
+			DBMDX_REGV_STREAM_CH_3_CP_4 |
+			DBMDX_REGV_STREAM_CH_2_CP_1 |
+			DBMDX_REGV_STREAM_CH_1_CP_0),
+		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGN_MICROPHONE_ANALOG_GAIN |
+			DBMDX_REGV_SAR_GAIN_EN |
+			DBMDX_REGV_SAR_GAIN_31_8_DB),
+#endif
+		(DBMDX_REGN_DIGITAL_GAIN |
+			DBMDX_REGV_GAIN_AFFECTS_ALL_MICS |
+			DBMDX_REGV_DIGITAL_GAIN_3_DB),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_TX),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM1_VA_RX),
+	},
+
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+	.num_of_va_cfg_values = 12,
+#else
+	.num_of_va_cfg_values = 11,
+#endif
+
+	.config_mics = MIC_CONFIG_BY_USECASE,
+	.mic_config = {
+#ifndef DBMDX_MIC_TYPE_IS_DIGITAL
+		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_SAR_IIR_FILTER_128 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
+#else
+		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO6_DM1_GPIO12 |
+		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO5_DM1_GPIO11 |
+		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
+		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_SD_DDF_DM1),
+#endif
+		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
+		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
+		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
+		 DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF0_DM0),
+#ifdef DBMDX_MANGO_BARGEIN_USES_2_MICS
+		0x0000,
+#else
+		(DBMDX_REGV_DM_CLOCK_SRC_DM0_GPIO8_DM1_GPIO14 |
+		 DBMDX_REGV_DM_DATA_SRC_DM0_GPIO9_DM1_GPIO13 |
+		 DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+		 DBMDX_REGV_DM_CLK_FREQ_1536_1200_SR_8KHz_16KHz_32KHz_48KHz |
+		 DBMDX_REGV_CLOCK_POLARITY_FALLING_EDGE |
+		 DBMDX_REGV_DDF_AND_DM_CONFIG_DDF1_DM0),
+#endif
+		0x0000},
+
+#ifdef DBMDX_MIC_TYPE_IS_DIGITAL
+	.mic_freq = { 1536000, 0, 0, 0 },
+#else
+	.mic_freq = { 1536000, 384000, 0, 0 },
+#endif
+
+	.va_ve_cfg_values = (u32 []){
+		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
+		(DBMDX_REGN_LOAD_NEW_ACOUSTIC_MODEL |
+			DBMDX_REGV_LOAD_ENGINE_TYPE_ASRP |
+			DBMDX_REGV_OP_TYPE_LOAD_FILE |
+			DBMDX_REGV_INIT_KILL_SET |
+			DBMDX_REGV_BLK_START_NUM_0 |
+			DBMDX_REGV_LOAD_MODEL_TO_DTCM |
+			DBMDX_REGV_ASRP_2ND_INIT),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
+		(DBMDX_REGN_ASRP_OUTPUT_ROUTING |
+			DBMDX_REGV_ASRP_OUTPUT_SRC_BFPF_1 |
+			DBMDX_REGV_ASRP_OUTPUT_DEST_TX_1),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_GAIN),
+		(DBMDX_UC_SEQ_CMD_SET_ASRP_DELAY),
+		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
+			DBMDX_REGV_ALGO1_EN_FW_MODE_2_ONLY),
+		(DBMDX_UC_SEQ_CMD_USLEEP | 0x2710),
+		(DBMDX_UC_SEQ_CMD_SET_AUDIO_ROUTING),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_RX),
+#if defined(VA_VE_I2S_MASTER)
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM3_VA_VE_TX),
+#endif
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_RX),
+		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
+			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_VE_TX),
+
+	},
+#if defined(VA_VE_I2S_MASTER)
+	.num_of_va_ve_cfg_values = 13,
+#else
+	.num_of_va_ve_cfg_values = 12,
+#endif
+
+	.audio_routing_config = {
+		(DBMDX_REGV_IO_SET_0 |
+			DBMDX_REGV_IO_3N_2_CP_2 |
+			DBMDX_REGV_IO_3N_1_CP_1 |
+			DBMDX_REGV_IO_3N_0_CP_0),
+		(DBMDX_REGV_IO_SET_1 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP),
+		(DBMDX_REGV_IO_SET_2 |
+			DBMDX_REGV_IO_3N_2_CP_4 |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP),
+		(DBMDX_REGV_IO_SET_3 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_CP_5),
+		(DBMDX_REGV_IO_SET_4 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP),
+		(DBMDX_REGV_IO_SET_5 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_CP_0),
+		(DBMDX_REGV_IO_SET_6 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP),
+		(DBMDX_REGV_IO_SET_7 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP),
+		(DBMDX_REGV_IO_SET_8 |
+			DBMDX_REGV_IO_3N_2_NO_CP |
+			DBMDX_REGV_IO_3N_1_NO_CP |
+			DBMDX_REGV_IO_3N_0_NO_CP) },
+
+	.tdm_configs_va = {
+		/* DBMD4 TDM0_TX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM0_RX is disabled */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= false,
+		},
+		/* DBMD4 TDM1_TX is connected to DBMD2 TDM#_RX */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_TX_FULL_OPERATION |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD4_TDM_1_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800015
+#else
+						.value = 0x00800010
+#endif
+				},
+				{		.addr = DBMD4_TDM_1_TX_ADDR + 4,
+						.value = 0x00073007
+				},
+				{		.addr = DBMD4_TDM_1_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD4 TDM1_RX is connected to DBMD2 TDM#_TX (No I2S Stream */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP4),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD4_TDM_1_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD4_TDM_1_RX_ADDR + 4,
+						.value = 0x7
+				},
+				{		.addr = DBMD4_TDM_1_RX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+
+	},
+
+	.tdm_configs_va_ve = {
+		/* DBMD2 TDM0_TX is connected to DBMD4 TDM1_RX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_TX_FULL_OPERATION |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP4),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00800010
+#else
+						.value = 0x00800015
+#endif
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00073007
+#else
+						.value = 0x00000007
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_0_TX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD2 TDM0_RX is connected to DBMD4 TDM1_TX */
+		{	.tdm_index	= 0x0,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+				(DBMDX_REGV_DEMUX_MUX_ENABLE |
+				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+				DBMDX_REGV_NUM_OF_CHANNELS_4_CH |
+				DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+				DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+				DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+				DBMDX_REGV_HW_BLOCK_EN |
+				DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_0_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD2_TDM_0_RX_ADDR + 4,
+						.value = 0x00073007
+				},
+				{		.addr = DBMD2_TDM_0_RX_ADDR + 6,
+						.value = 0x101F003F
+				}
+			},
+
+		},
+		/* DBMD2 TDM1_TX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM1_RX is disabled */
+		{	.tdm_index	= 0x1,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_TX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM2_RX is disabled */
+		{	.tdm_index	= 0x2,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= false,
+		},
+		/* DBMD2 TDM3_TX is connected to Host Codec  I2S Streaming */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_TX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+#ifdef VA_VE_I2S_MASTER
+			.enabled	= true,
+#else
+			.enabled	= false,
+#endif
+			.tdm_reg_config	=
+			(DBMDX_REGV_DEMUX_MUX_DISABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_1_CH |
+#ifdef DBMDX_MANGO_SRATE_16000
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
+			 DBMDX_REGV_RESAMPLE_TYPE_INTERPOLATION |
+			 DBMDX_REGV_TX_I2S_CH_SUM_HIGH_AND_LOW_INTO_ONE_SAMPLE |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP0),
+			.num_of_io_reg_configs = 4,
+#ifdef AEC_REF_32_TO_16_BIT
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00641064
+#else
+						.value = 0x00000064
+#endif
+
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x101F003F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00000055
+#else
+						.value = 0x00000005
+#endif
+				}
+			},
+#else
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_TX_ADDR,
+#ifdef VA_VE_I2S_MASTER
+						.value = 0x00804052
+#else
+						.value = 0x00804053
+#endif
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 4,
+						.value = 0x00241044
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR + 6,
+						.value = 0x100F001F
+				},
+				{		.addr = DBMD2_TDM_3_TX_ADDR+0xA,
+						.value = 0x0000000F
+				}
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
+		},
+
+		/* DBMD2 TDM3_RX is disabled */
+		{	.tdm_index	= 0x3,
+			.tdm_type	= TDM_TYPE_RX,
+			.tdm_interface	= TDM_INTERFACE_VA_VE,
+			.enabled	= true,
+			.tdm_reg_config	=
+			(DBMDX_REGV_DEMUX_MUX_ENABLE |
+			 DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
+			 DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
+#ifdef DBMDX_MANGO_SRATE_16000
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_16_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_NO_RESAMPLING |
+#else
+			 DBMDX_REGV_INPUT_OUTPUT_SAMPLE_RATE_48_KHz |
+			 DBMDX_REGV_RESAMPLE_RATIO_3_1 |
+#endif
+			 DBMDX_REGV_RESAMPLE_TYPE_DECIMATION |
+			 DBMDX_REGV_RX_TX_I2S_CH_USE_I2S_STEREO |
+			 DBMDX_REGV_HW_BLOCK_EN |
+			 DBMDX_REGV_RX_TX_CP4),
+
+#ifdef AEC_REF_32_TO_16_BIT
+			.num_of_io_reg_configs = 4,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_RX_ADDR,
+						.value = 0x0080405D
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
+						.value = 0x00002064
+
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
+						.value = 0x103F003F
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR+0xA,
+						.value = 0x00000005
+				}
+			},
+#else
+			.num_of_io_reg_configs = 3,
+			.io_reg_configs	= {
+				{		.addr = DBMD2_TDM_3_RX_ADDR,
+						.value = 0x00800015
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 4,
+						.value = 0x00000007
+				},
+				{		.addr = DBMD2_TDM_3_RX_ADDR + 6,
+						.value = 0x100F001F
+				},
+			},
+#endif /* AEC_REF_32_TO_16_BIT */
+		},
+
+	},
+
+	.va_start_cmd_type = START_CMD_TYPE_TDM,
+	.send_va_start_cmd = true,
+	/* Enable:
+	 *		TDM1_TX (D4<=>D2)
+	 * #ifndef DBMDX_I2S_STREAMING_SUPPORTED
+	 *		TDM1_RX (D4<=>D2)
+	 * #endif
+	 */
+
+	.va_start_cmd = (DBMDX_REGV_TDM1_TX_EN |
+			DBMDX_REGV_TDM1_RX_EN |
+			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
+
+	.va_ve_start_cmd_type = START_CMD_TYPE_TDM,
+	.send_va_ve_start_cmd = true,
+	/* Enable:
+	 *		TDM3_RX (codec=>D2)
+	 * #ifdef DBMDX_I2S_STREAMING_SUPPORTED || VA_VE_I2S_MASTER
+	 *		TDM3_TX (D2=>Host Codec)
+	 * #endif
+	 * #ifndef DBMDX_I2S_STREAMING_SUPPORTED
+	 *		TDM0_TX (D4<=>D2)
+	 * #endif
+	 *		TDM0_RX (D4<=>D2)
+	 */
+	.va_ve_start_cmd = (DBMDX_REGV_TDM3_RX_EN |
+#if defined(VA_VE_I2S_MASTER)
+				DBMDX_REGV_TDM3_TX_EN |
+#endif
+				DBMDX_REGV_TDM0_TX_EN |
+				DBMDX_REGV_TDM3_RX_EN |
+				DBMDX_REGV_TDM0_RX_EN |
+				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
+};
 
 
 #endif /* _DBMDX_USECASE_CONFIG_MANGO_HW_REV_03_H */

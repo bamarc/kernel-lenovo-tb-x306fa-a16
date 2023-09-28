@@ -31,7 +31,7 @@ static DEFINE_MUTEX(adsp_wakelock_lock);
 
 #define IPIMSG_SHARE_MEM (1024)
 static int adsp_wakelock_count;
-static struct wakeup_source adsp_audio_wakelock;
+static struct wakeup_source *adsp_audio_wakelock;
 static int ktv_status;
 
 //#define DEBUG_VERBOSE
@@ -218,6 +218,27 @@ static int dsp_ktv_default_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static int dsp_capture_raw_default_set(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	set_task_attr(AUDIO_TASK_CAPTURE_RAW_ID, ADSP_TASK_ATTR_DEFAULT, val);
+	return 0;
+}
+
+static int dsp_capture_raw_default_get(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	int val = get_task_attr(AUDIO_TASK_CAPTURE_RAW_ID,
+				ADSP_TASK_ATTR_DEFAULT);
+	if (val > 0)
+		ucontrol->value.integer.value[0] = 1;
+	else
+		ucontrol->value.integer.value[0] = 0;
+	return 0;
+}
+
 static int dsp_primary_runtime_set(struct snd_kcontrol *kcontrol,
 					  struct snd_ctl_elem_value *ucontrol)
 {
@@ -380,6 +401,78 @@ static int dsp_ktv_runtime_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+static int dsp_capture_raw_runtime_set(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	set_task_attr(AUDIO_TASK_CAPTURE_RAW_ID, ADSP_TASK_ATTR_RUMTIME, val);
+	return 0;
+}
+
+static int dsp_capture_raw_runtime_get(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	int val = get_task_attr(AUDIO_TASK_CAPTURE_RAW_ID,
+				ADSP_TASK_ATTR_RUMTIME);
+	if (val > 0)
+		ucontrol->value.integer.value[0] = 1;
+	else
+		ucontrol->value.integer.value[0] = 0;
+	return 0;
+}
+
+static int dsp_captureul1_ref_runtime_set(struct snd_kcontrol *kcontrol,
+					  struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	set_task_attr(AUDIO_TASK_CAPTURE_UL1_ID, ADSP_TASK_ATTR_REF_RUNTIME, val);
+	return 0;
+}
+
+static int dsp_captureul1_ref_runtime_get(struct snd_kcontrol *kcontrol,
+					  struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] =
+		get_task_attr(AUDIO_TASK_CAPTURE_UL1_ID, ADSP_TASK_ATTR_REF_RUNTIME);
+	return 0;
+}
+
+static int dsp_playback_ref_runtime_set(struct snd_kcontrol *kcontrol,
+					struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	set_task_attr(AUDIO_TASK_PLAYBACK_ID, ADSP_TASK_ATTR_REF_RUNTIME, val);
+	return 0;
+}
+
+static int dsp_playback_ref_runtime_get(struct snd_kcontrol *kcontrol,
+					struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] =
+		get_task_attr(AUDIO_TASK_PLAYBACK_ID, ADSP_TASK_ATTR_REF_RUNTIME);
+	return 0;
+}
+
+static int dsp_call_final_ref_runtime_set(struct snd_kcontrol *kcontrol,
+					  struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	set_task_attr(AUDIO_TASK_CALL_FINAL_ID, ADSP_TASK_ATTR_REF_RUNTIME, val);
+	return 0;
+}
+
+static int dsp_call_final_ref_runtime_get(struct snd_kcontrol *kcontrol,
+					  struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] =
+		get_task_attr(AUDIO_TASK_CALL_FINAL_ID, ADSP_TASK_ATTR_REF_RUNTIME);
+	return 0;
+}
+
 static int dsp_wakelock_set(struct snd_kcontrol *kcontrol,
 					 struct snd_ctl_elem_value *ucontrol)
 {
@@ -389,11 +482,11 @@ static int dsp_wakelock_set(struct snd_kcontrol *kcontrol,
 	if (val) {
 		adsp_wakelock_count++;
 		if (adsp_wakelock_count == 1)
-			aud_wake_lock(&adsp_audio_wakelock);
+			aud_wake_lock(adsp_audio_wakelock);
 	} else {
 		adsp_wakelock_count--;
 		if (adsp_wakelock_count == 0)
-			aud_wake_unlock(&adsp_audio_wakelock);
+			aud_wake_unlock(adsp_audio_wakelock);
 		if (adsp_wakelock_count < 0) {
 			pr_info("%s not paired", __func__);
 			adsp_wakelock_count = 0;
@@ -483,10 +576,13 @@ static const struct snd_kcontrol_new dsp_platform_kcontrols[] = {
 	SOC_SINGLE_EXT("dsp_dataprovider_default_en", SND_SOC_NOPM, 0, 0x1, 0,
 		       dsp_dataprovider_default_get,
 		       dsp_dataprovider_default_set),
-	SOC_SINGLE_EXT("dsp_call_final_default_en", SND_SOC_NOPM, 0, 0x1, 0,
+	SOC_SINGLE_EXT("dsp_call_final_default_en", SND_SOC_NOPM, 0, 0xff, 0,
 		       dsp_call_final_default_get, dsp_call_final_default_set),
 	SOC_SINGLE_EXT("dsp_ktv_default_en", SND_SOC_NOPM, 0, 0x1, 0,
 		       dsp_ktv_default_get, dsp_ktv_default_set),
+	SOC_SINGLE_EXT("dsp_captureraw_default_en", SND_SOC_NOPM, 0, 0x1, 0,
+		       dsp_capture_raw_default_get,
+		       dsp_capture_raw_default_set),
 	SOC_SINGLE_EXT("dsp_primary_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
 		       dsp_primary_runtime_get, dsp_primary_runtime_set),
 	SOC_SINGLE_EXT("dsp_deepbuf_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
@@ -510,7 +606,16 @@ static const struct snd_kcontrol_new dsp_platform_kcontrols[] = {
 		       dsp_call_final_runtime_get, dsp_call_final_runtime_set),
 	SOC_SINGLE_EXT("dsp_ktv_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
 		       dsp_ktv_runtime_get, dsp_ktv_runtime_set),
-	SOC_SINGLE_EXT("swdsp_smartpa_process_enable", SND_SOC_NOPM, 0, 0x1, 0,
+	SOC_SINGLE_EXT("dsp_captureul1_ref_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
+		       dsp_captureul1_ref_runtime_get, dsp_captureul1_ref_runtime_set),
+	SOC_SINGLE_EXT("dsp_playback_ref_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
+		       dsp_playback_ref_runtime_get, dsp_playback_ref_runtime_set),
+	SOC_SINGLE_EXT("dsp_call_final_ref_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
+		       dsp_call_final_ref_runtime_get, dsp_call_final_ref_runtime_set),
+	SOC_SINGLE_EXT("dsp_captureraw_runtime_en", SND_SOC_NOPM, 0, 0x1, 0,
+		       dsp_capture_raw_runtime_get,
+		       dsp_capture_raw_runtime_set),
+	SOC_SINGLE_EXT("swdsp_smartpa_process_enable", SND_SOC_NOPM, 0, 0xff, 0,
 		       smartpa_swdsp_process_enable_get,
 		       smartpa_swdsp_process_enable_set),
 	SOC_SINGLE_EXT("ktv_status", SND_SOC_NOPM, 0, 0x1, 0,
@@ -544,7 +649,9 @@ static snd_pcm_uframes_t mtk_dsphw_pcm_pointer_ul
 
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	int id = rtd->cpu_dai->id;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	struct mtk_base_dsp_mem *dsp_mem = &dsp->dsp_mem[id];
 	int ptr_bytes;
 
@@ -563,7 +670,9 @@ static snd_pcm_uframes_t mtk_dsphw_pcm_pointer_dl
 
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	int id = rtd->cpu_dai->id;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	struct mtk_base_dsp_mem *dsp_mem = &dsp->dsp_mem[id];
 	struct mtk_base_afe *afe = get_afe_base();
 	struct mtk_base_afe_memif *memif =
@@ -671,6 +780,11 @@ static void mtk_dsp_ul_handler(struct mtk_base_dsp *dsp,
 	void *ipi_audio_buf;
 	unsigned long flags;
 
+	if (dsp->dsp_mem[id].substream == NULL) {
+		pr_info("%s = substream == NULL\n", __func__);
+		goto DSP_IRQ_HANDLER_ERR;
+	}
+
 	if (dsp->dsp_mem[id].substream->runtime->status->state
 	    != SNDRV_PCM_STATE_RUNNING) {
 		pr_info("%s = state[%d]\n", __func__,
@@ -747,36 +861,15 @@ static void mtk_dsp_pcm_ipi_recv(struct ipi_msg_t *ipi_msg)
 	}
 }
 
-
-#if 0
-static snd_pcm_uframes_t
-mtk_dsp_pcm_pointer(struct snd_pcm_substream *substream)
-{
-	int pcm_ptr_bytes = 0;
-
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
-	int id = rtd->cpu_dai->id;
-
-	struct RingBuf *audio_buf = &(dsp->dsp_mem[id].ring_buf);
-
-#ifdef DEBUG_VERBOSE
-	dump_rbuf_s(__func__, &dsp->dsp_mem[id].ring_buf);
-#endif
-
-	pcm_ptr_bytes = audio_buf->pRead - audio_buf->pBufBase;
-	pcm_ptr_bytes = dsp_word_size_align(pcm_ptr_bytes);
-
-	return bytes_to_frames(substream->runtime, pcm_ptr_bytes);
-}
-#endif
-
 static int mtk_dsp_pcm_open(struct snd_pcm_substream *substream)
 {
 	int ret = 0;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
+
 	int id = rtd->cpu_dai->id;
 	int dsp_feature_id = get_featureid_by_dsp_daiid(id);
 
@@ -802,7 +895,9 @@ static int mtk_dsp_pcm_close(struct snd_pcm_substream *substream)
 {
 	int ret = 0;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	int id = rtd->cpu_dai->id;
 	int dsp_feature_id = get_featureid_by_dsp_daiid(id);
 
@@ -824,7 +919,9 @@ static int mtk_dsp_pcm_hw_params(struct snd_pcm_substream *substream,
 				 struct snd_pcm_hw_params *params)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	int id = rtd->cpu_dai->id;
 	void *ipi_audio_buf; /* dsp <-> audio data struct*/
 	int ret = 0;
@@ -916,7 +1013,9 @@ static int mtk_dsp_pcm_hw_free(struct snd_pcm_substream *substream)
 {
 	int ret = 0;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	int id = rtd->cpu_dai->id;
 	struct gen_pool *gen_pool_dsp;
 
@@ -946,7 +1045,10 @@ static int mtk_dsp_pcm_hw_prepare(struct snd_pcm_substream *substream)
 {
 	int ret = 0;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
+
 	int id = rtd->cpu_dai->id;
 	void *ipi_audio_buf; /* dsp <-> audio data struct */
 	struct mtk_base_dsp_mem *dsp_memif = &dsp->dsp_mem[id];
@@ -956,7 +1058,7 @@ static int mtk_dsp_pcm_hw_prepare(struct snd_pcm_substream *substream)
 
 	ret = set_audiobuffer_threshold(&dsp->dsp_mem[id].adsp_buf, substream);
 	if (ret < 0)
-		pr_warn("%s set_audiobuffer_attribute err\n", __func__);
+		pr_info("%s set_audiobuffer_attribute err\n", __func__);
 
 	/* send audio_hw_buffer to SCP side */
 	ipi_audio_buf = (void *)dsp->dsp_mem[id].msg_atod_share_buf.va_addr;
@@ -1002,7 +1104,9 @@ static int mtk_dsp_stop(struct snd_pcm_substream *substream)
 static int mtk_dsp_pcm_hw_trigger(struct snd_pcm_substream *substream, int cmd)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 
 	dev_info(dsp->dev, "%s cmd %d id = %d\n",
 		 __func__, cmd, rtd->cpu_dai->id);
@@ -1033,6 +1137,8 @@ static int mtk_dsp_pcm_copy_dl(struct snd_pcm_substream *substream,
 
 
 #ifdef DEBUG_VERBOSE
+	pr_info("%s copy_size = %d availsize = %d\n", __func__,
+		 copy_size, RingBuf_getFreeSpace(ringbuf));
 	dump_rbuf_s(__func__, &dsp_mem->ring_buf);
 	dump_rbuf_bridge_s(__func__,
 			   &dsp_mem->adsp_buf.aud_buffer.buf_bridge);
@@ -1067,7 +1173,7 @@ static int mtk_dsp_pcm_copy_dl(struct snd_pcm_substream *substream,
 #ifdef DEBUG_VERBOSE
 	dump_rbuf_s(__func__, &dsp_mem->ring_buf);
 	dump_rbuf_bridge_s(__func__,
-			   dsp_mem->adsp_buf.aud_buffer.buf_bridge);
+			   &dsp_mem->adsp_buf.aud_buffer.buf_bridge);
 #endif
 	ret = mtk_scp_ipi_send(
 			get_dspscene_by_dspdaiid(id), AUDIO_IPI_PAYLOAD,
@@ -1139,23 +1245,20 @@ static int mtk_dsp_pcm_copy_ul(struct snd_pcm_substream *substream,
 
 static int mtk_dsp_pcm_copy(struct snd_pcm_substream *substream, int channel,
 			    snd_pcm_uframes_t pos, void __user *buf,
-			    snd_pcm_uframes_t count)
+			    unsigned long bytes)
 {
-	struct snd_pcm_runtime *runtimestream = substream->runtime;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	int id = rtd->cpu_dai->id;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component =
+		snd_soc_rtdcom_lookup(rtd, AFE_DSP_NAME);
+	struct mtk_base_dsp *dsp = snd_soc_component_get_drvdata(component);
 	struct mtk_base_dsp_mem *dsp_mem = &dsp->dsp_mem[id];
-	int copy_size, ret = 0;
+	int ret = 0;
 
-	copy_size = snd_pcm_format_size(runtimestream->format,
-					runtimestream->channels) *
-					count;
-
-	if (copy_size <= 0) {
+	if (bytes <= 0) {
 		pr_info(
-			"error %s channel = %d pos = %lu count = %lu copy_size = %d\n",
-			__func__, channel, pos, count, copy_size);
+			"error %s channel = %d pos = %lu count = %lu bytes = %d\n",
+			__func__, channel, pos, bytes, bytes);
 		return -1;
 	}
 
@@ -1166,13 +1269,13 @@ static int mtk_dsp_pcm_copy(struct snd_pcm_substream *substream, int channel,
 
 #ifdef DEBUG_VERBOSE
 	pr_info(
-		"+%s channel = %d pos = %lu count = %lu copy_size = %d\n",
-		__func__, channel, pos, count, copy_size);
+		"+%s channel = %d pos = %lu count = %lu bytes = %d\n",
+		__func__, channel, pos, bytes, bytes);
 #endif
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		ret = mtk_dsp_pcm_copy_dl(substream, copy_size, dsp_mem, buf);
+		ret = mtk_dsp_pcm_copy_dl(substream, bytes, dsp_mem, buf);
 	else
-		ret = mtk_dsp_pcm_copy_ul(substream, copy_size, dsp_mem, buf);
+		ret = mtk_dsp_pcm_copy_ul(substream, bytes, dsp_mem, buf);
 
 	return ret;
 }
@@ -1180,32 +1283,28 @@ static int mtk_dsp_pcm_copy(struct snd_pcm_substream *substream, int channel,
 static int mtk_dsp_pcm_new(struct snd_soc_pcm_runtime *rtd)
 {
 	int ret = 0;
-	size_t size;
-	int id = 0;
-	struct mtk_base_dsp *dsp = snd_soc_platform_get_drvdata(rtd->platform);
+	return ret;
+}
 
-	size = dsp->mtk_dsp_hardware->buffer_bytes_max;
+static int mtk_dsp_probe(struct snd_soc_component *component)
+{
+	int ret = 0, id = 0;
 
-	snd_soc_add_platform_controls(rtd->platform,
+	pr_info("%s\n", __func__);
+	adsp_audio_wakelock = aud_wake_lock_init(NULL, "adsp_audio_wakelock");
+
+	if (adsp_audio_wakelock == NULL)
+		pr_info("%s init adsp_audio_wakelock error\n", __func__);
+
+	ret = snd_soc_add_component_controls(component,
 				      dsp_platform_kcontrols,
 				      ARRAY_SIZE(dsp_platform_kcontrols));
+	if (!ret)
+		pr_info("%s add_component err ret = %d\n", __func__, ret);
 
 	for (id = 0; id < AUDIO_TASK_DAI_NUM; id++)
 		ret = audio_task_register_callback(get_dspscene_by_dspdaiid(id),
 						   mtk_dsp_pcm_ipi_recv, NULL);
-
-	if (ret < 0)
-		return ret;
-
-	return ret;
-}
-
-static int mtk_dsp_probe(struct snd_soc_platform *platform)
-{
-	int ret = 0;
-
-	pr_info("%s\n", __func__);
-	aud_wake_lock_init(&adsp_audio_wakelock, "adsp_audio_wakelock");
 	return ret;
 }
 
@@ -1219,10 +1318,11 @@ static const struct snd_pcm_ops mtk_dsp_pcm_ops = {
 	.trigger = mtk_dsp_pcm_hw_trigger,
 	.ioctl = snd_pcm_lib_ioctl,
 	.pointer = mtk_dsphw_pcm_pointer,
-	.copy = mtk_dsp_pcm_copy,
+	.copy_user = mtk_dsp_pcm_copy,
 };
 
-const struct snd_soc_platform_driver mtk_dsp_pcm_platform = {
+const struct snd_soc_component_driver mtk_dsp_pcm_platform = {
+	.name = AFE_DSP_NAME,
 	.probe = mtk_dsp_probe,
 	.ops = &mtk_dsp_pcm_ops,
 	.pcm_new = mtk_dsp_pcm_new,

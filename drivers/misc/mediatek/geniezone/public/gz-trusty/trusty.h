@@ -1,16 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2013 Google, Inc.
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 #ifndef __LINUX_TRUSTY_TRUSTY_H
 #define __LINUX_TRUSTY_TRUSTY_H
 
@@ -19,12 +11,10 @@
 #include <linux/device.h>
 #include <linux/pagemap.h>
 
-#ifdef CONFIG_GZ_TRUSTY_INTERRUPT_MAP
 extern void handle_trusty_ipi(int ipinr);
-#endif	/* CONFIG_GZ_TRUSTY_INTERRUPT_MAP */
 s32 trusty_std_call32(struct device *dev, u32 smcnr, u32 a0, u32 a1, u32 a2);
 s32 trusty_fast_call32(struct device *dev, u32 smcnr, u32 a0, u32 a1, u32 a2);
-#ifdef CONFIG_64BIT
+#if IS_ENABLED(CONFIG_64BIT)
 s64 trusty_fast_call64(struct device *dev, u64 smcnr, u64 a0, u64 a1, u64 a2);
 #endif	/* CONFIG_64BIT */
 
@@ -38,6 +28,30 @@ int trusty_call_notifier_unregister(struct device *dev,
 				    struct notifier_block *n);
 const char *trusty_version_str_get(struct device *dev);
 u32 trusty_get_api_version(struct device *dev);
+
+int trusty_callback_notifier_register(struct device *dev,
+				struct notifier_block *n);
+int trusty_callback_notifier_unregister(struct device *dev,
+				struct notifier_block *n);
+enum {
+	TRUSTY_TASK_KICK_ID,
+	TRUSTY_TASK_CHK_ID,
+	TRUSTY_TASK_MAX_ID,
+};
+
+struct trusty_task_attr {
+	uint32_t mask[TRUSTY_TASK_MAX_ID];
+	int pri[TRUSTY_TASK_MAX_ID];
+};
+int trusty_adjust_task_attr(struct device *dev,
+		struct trusty_task_attr *manual_task_attr);
+enum {
+	TRUSTY_CALLBACK_VIRTIO_WQ_ATTR = 1,
+	TRUSTY_CALLBACK_SYSTRACE,
+};
+
+#define ENABLE_GZ_TRACE_DUMP (IS_ENABLED(CONFIG_FTRACE) & 0)
+int trusty_dump_systrace(struct device *dev, void *data);
 
 struct ns_mem_page_info {
 	uint64_t attr;
@@ -114,6 +128,7 @@ struct trusty_work {
 struct trusty_state {
 	struct mutex smc_lock;
 	struct atomic_notifier_head notifier;
+	struct blocking_notifier_head callback;
 	struct completion cpu_idle_completion;
 	char *version_str;
 	u32 api_version;
@@ -125,7 +140,7 @@ struct trusty_state {
 	enum tee_id_t tee_id;
 };
 
-#ifdef CONFIG_MT_GZ_TRUSTY_DEBUGFS
+#if IS_ENABLED(CONFIG_MT_GZ_TRUSTY_DEBUGFS)
 void mtee_create_debugfs(struct trusty_state *s, struct device *dev);
 #endif
 

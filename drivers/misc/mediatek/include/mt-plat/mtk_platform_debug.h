@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef __MTK_PLATFORM_DEBUG_H__
@@ -28,7 +20,10 @@ extern int set_sram_flag_etb_user(unsigned int etb_id, unsigned int user_id);
 #endif
 
 #ifdef CONFIG_MTK_DFD_INTERNAL_DUMP
-extern int dfd_setup(void);
+#define DFD_BASIC_DUMP          0
+#define DFD_EXTENDED_DUMP       1
+
+extern int dfd_setup(int version);
 #endif
 
 #endif /* __MTK_PLATFORM_DEBUG_H__ */

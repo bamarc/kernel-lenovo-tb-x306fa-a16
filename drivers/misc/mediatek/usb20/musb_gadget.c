@@ -1,31 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * MUSB OTG driver peripheral support
- *
- * Copyright 2005 Mentor Graphics Corporation
- * Copyright (C) 2005-2006 by Texas Instruments
- * Copyright (C) 2006-2007 Nokia Corporation
- * Copyright (C) 2009 MontaVista Software, Inc. <source@mvista.com>
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- * THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
- * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN
- * NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -576,7 +551,7 @@ void musb_g_tx(struct musb *musb, u8 epnum)
 		}
 
 		if (request->actual == request->length) {
-#if 0
+#ifdef NEVER
 			if (ep_in == &(musb_ep->end_point)) {
 				adbCmdLog(request->buf, request->actual,
 					musb_ep->is_in, "musb_g_tx");
@@ -708,7 +683,7 @@ static void rxstate(struct musb *musb, struct musb_request *req)
 	if (csr & MUSB_RXCSR_RXPKTRDY) {
 		fifo_count = musb_readw(epio, MUSB_RXCOUNT);
 
-		DBG(1, "rxstate epnum %d len %d\n ", epnum, len);
+		DBG(1, "%s epnum %d len %d\n ", __func__, epnum, len);
 		/*
 		 * Enable Mode 1 on RX transfers only when short_not_ok flag
 		 * is set. Currently short_not_ok flag is set only from
@@ -1441,8 +1416,8 @@ static int musb_gadget_enable
 		goto fail;
 
 	/* REVISIT this rules out high bandwidth periodic transfers */
-	tmp = usb_endpoint_maxp(desc);
-	if (tmp & ~0x07ff) {
+	tmp = usb_endpoint_maxp_mult(desc) - 1;
+	if (tmp) {
 		int ok;
 
 		if (usb_endpoint_dir_in(desc))
@@ -1454,12 +1429,12 @@ static int musb_gadget_enable
 			DBG(2, "no support for high bandwidth ISO\n");
 			goto fail;
 		}
-		musb_ep->hb_mult = (tmp >> 11) & 3;
+		musb_ep->hb_mult = tmp;
 	} else {
 		musb_ep->hb_mult = 0;
 	}
 
-	musb_ep->packet_sz = tmp & 0x7ff;
+	musb_ep->packet_sz = usb_endpoint_maxp(desc) & 0x7ff;
 	tmp = musb_ep->packet_sz * (musb_ep->hb_mult + 1);
 
 	/* enable the interrupts for the endpoint, set the endpoint
@@ -1545,7 +1520,7 @@ static int musb_gadget_enable
 		 * here will lost those packets. We will flush fifo during
 		 * disabe ep
 		 */
-#if 0
+#ifdef NEVER
 		csr = MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_CLRDATATOG;
 		if (musb_ep->type == USB_ENDPOINT_XFER_ISOC)
 			csr |= MUSB_RXCSR_P_ISO;
@@ -1705,7 +1680,7 @@ struct free_record {
 void musb_ep_restart(struct musb *musb, struct musb_request *req)
 {
 #ifdef CONFIG_MTK_MUSB_QMU_SUPPORT
-	/* limit debug mechanism to avoid printk too much */
+	/* limit debug mechanism to avoid too much log */
 	static DEFINE_RATELIMIT_STATE(ratelimit, HZ, 10);
 
 	if (__ratelimit(&ratelimit))
@@ -2126,7 +2101,7 @@ static void musb_gadget_suspend_control(struct usb_ep *ep)
 	u8		epnum = musb_ep->current_epnum;
 	unsigned long	flags;
 
-	DBG(2, "musb_gadget_suspend_control : %s...", ep->name);
+	DBG(2, "%s : %s...", __func__, ep->name);
 
 	spin_lock_irqsave(&musb->lock, flags);
 
@@ -2170,7 +2145,7 @@ static void musb_gadget_resume_control(struct usb_ep *ep)
 	}
 
 	DBG(2,
-		"musb_gadget_resume_control : timeout_count: %d\n"
+		"%s : timeout_count: %d\n", __func__
 		, timeout_count);
 
 	if (int_md)
@@ -2334,7 +2309,7 @@ static void musb_pullup(struct musb *musb, int is_on, bool usb_in)
 	DBG(0, "MUSB: gadget pull up %d end\n", is_on);
 }
 
-#if 0
+#ifdef NEVER
 static int musb_gadget_vbus_session(struct usb_gadget *gadget, int is_active)
 {
 	DBG(2, "<= %s =>\n", __func__);
@@ -2372,6 +2347,7 @@ bool is_usb_rdy(void)
 	else
 		return false;
 }
+EXPORT_SYMBOL(is_usb_rdy);
 
 static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 {
@@ -2406,6 +2382,9 @@ static int musb_gadget_pullup(struct usb_gadget *gadget, int is_on)
 		if (musb_force_on) {
 			DBG(0, "mt_usb_connect() on is_ready begin\n");
 			mt_usb_connect();
+		} else {
+			DBG(0, "mt_usb_reconnect() on is_ready begin\n");
+			mt_usb_reconnect();
 		}
 	}
 
@@ -2550,15 +2529,16 @@ int musb_gadget_setup(struct musb *musb)
 	musb->is_active = 0;
 	musb_platform_try_idle(musb, 0);
 
-#ifdef CONFIG_OF
-	/*gadget device dma ops is null,so add musb controller dma ops*/
-	/* to gadget device dma ops, otherwise will go do dma dump ops.*/
-	if (musb->controller->archdata.dma_ops) {
+	/* Fix: gadget device dma ops is null,so add musb controller dma ops */
+	/* to gadget device dma ops, otherwise will go do dma dump ops. */
+#ifdef CONFIG_XEN
+	if (musb->controller->archdata.dev_dma_ops) {
 		DBG(0, "musb controller dma ops is non-null\n");
-		musb->g.dev.archdata.dma_ops =
-			musb->controller->archdata.dma_ops;
+		musb->g.dev.archdata.dev_dma_ops =
+			musb->controller->archdata.dev_dma_ops;
 	}
 #endif
+
 	status = usb_add_gadget_udc(musb->controller, &musb->g);
 	if (status)
 		goto err;
@@ -2596,7 +2576,7 @@ static int musb_gadget_start
 	enum usb_otg_state state = OTG_STATE_UNDEFINED;
 	unsigned int is_active = 0;
 
-	DBG(0, "musb_gadget_start\n");
+	DBG(0, "%s\n", __func__);
 
 	if (driver->max_speed < USB_SPEED_HIGH) {
 		retval = -EINVAL;
@@ -2766,7 +2746,7 @@ void musb_g_resume(struct musb *musb)
 		}
 		break;
 	default:
-		pr_warn("unhandled RESUME transition (%s)\n"
+		pr_notice("unhandled RESUME transition (%s)\n"
 			, otg_state_string(musb->xceiv->otg->state));
 	}
 }
@@ -2797,7 +2777,7 @@ void musb_g_suspend(struct musb *musb)
 		/* REVISIT if B_HOST, clear DEVCTL.HOSTREQ;
 		 * A_PERIPHERAL may need care too
 		 */
-		pr_warn("unhandled SUSPEND transition (%s)\n",
+		pr_notice("unhandled SUSPEND transition (%s)\n",
 			otg_state_string(musb->xceiv->otg->state));
 	}
 }
@@ -2917,10 +2897,9 @@ int polling_vbus_value(void *data)
 			devctl = musb_readb(mtk_musb->mregs, MUSB_DEVCTL);
 			DBG(0, "Sending SRP Done: devctl: %02x\n", devctl);
 
-			DBG(0,
-				"polling_vbus_value - before OTG_STATE_B_IDLE\n");
+			DBG(0, "before OTG_STATE_B_IDLE\n");
 			mtk_musb->xceiv->otg->state = OTG_STATE_B_IDLE;
-			DBG(0, "polling_vbus_value - after OTG_STATE_B_IDLE\n");
+			DBG(0, "%s - after OTG_STATE_B_IDLE\n", __func__);
 
 			vbus_polling_timeout = jiffies + 5 * HZ;
 
@@ -2977,11 +2956,11 @@ int polling_vbus_value(void *data)
 				polling_vbus = false;
 				mt_usb_disconnect();
 			}
-			DBG(0, "polling_vbus_value - Done - %s\n",
+			DBG(0, "%s - Done - %s\n", __func__,
 			    otg_state_string(mtk_musb->xceiv->otg->state));
 
 			break;
-#if 0
+#ifdef NEVER
 		case OTG_STATE_A_WAIT_BCON:
 		case OTG_STATE_A_IDLE:
 		case OTG_STATE_A_WAIT_VRISE:
@@ -3105,16 +3084,15 @@ void musb_g_reset(struct musb *musb)
 		musb_writeb(mbase, MUSB_DEVCTL, MUSB_DEVCTL_SESSION);
 
 	/* active wake lock */
-	if (!musb->usb_lock.active)
-		__pm_stay_awake(&musb->usb_lock);
+	if (!musb->usb_lock->active)
+		__pm_stay_awake(musb->usb_lock);
 
-	musb_platform_reset(musb);
-	musb_generic_disable(musb);
-
+	/* re-init interrupt setting */
+	musb->intrrxe = 0;
+	musb_writew(mbase, MUSB_INTRRXE, musb->intrrxe);
 	musb->intrtxe = 0x1;
-	musb_writew(mbase, MUSB_INTRTXE,
-					musb->intrtxe);
-		/* enable ep0 interrupt */
+	musb_writew(mbase, MUSB_INTRTXE, musb->intrtxe);
+
 	musb_writeb(mbase, MUSB_INTRUSBE,
 					MUSB_INTR_SUSPEND
 					| MUSB_INTR_RESUME

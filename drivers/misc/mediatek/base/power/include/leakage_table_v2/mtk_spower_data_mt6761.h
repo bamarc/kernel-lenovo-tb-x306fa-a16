@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #ifndef __MTK_SPOWER_DATA_MTK6761_H__
@@ -1513,20 +1505,6 @@ int cpull_cluster_leakage_data[][VSIZE*TSIZE+VSIZE+TSIZE] = {
 		CPU_LL_Cluster_2,
 };
 
-#if 0
-int cpull_leakage_data[][VSIZE*TSIZE+VSIZE+TSIZE] = {
-		CA7LL_Core_0,
-		CA7LL_Core_1,
-		CA7LL_Core_2,
-};
-
-int cpull_cluster_leakage_data[][VSIZE*TSIZE+VSIZE+TSIZE] = {
-		CA7LL_L2_0,
-		CA7LL_L2_1,
-		CA7LL_L2_2,
-};
-
-#endif
 int cci_leakage_data[][VSIZE*TSIZE+VSIZE+TSIZE] = {
 		MCUSYS_0,
 		MCUSYS_1,
@@ -1577,36 +1555,6 @@ int vsram_others_leakage_data[][VSIZE*TSIZE+VSIZE+TSIZE] = {
 
 
 struct spower_raw_t spower_raw[MTK_SPOWER_MAX] = {
-#if 0
-	{
-		.vsize = VSIZE,
-		.tsize = TSIZE,
-		.table_size = MAX_TABLE_SIZE,
-		.table = {
-			(int *)&cpul_leakage_data[0],
-			(int *)&cpul_leakage_data[1],
-			(int *)&cpul_leakage_data[2]
-		},
-		.devinfo_domain = L_DEVINFO_DOMAIN,
-		.leakage_id = MTK_L_LEAKAGE,
-		.instance = DEFAULT_CORE_INSTANCE,
-		.print_leakage = true,
-	},
-	{
-		.vsize = VSIZE,
-		.tsize = TSIZE,
-		.table_size = MAX_TABLE_SIZE,
-		.table = {
-			(int *)&cpul_cluster_leakage_data[0],
-			(int *)&cpul_cluster_leakage_data[1],
-			(int *)&cpul_cluster_leakage_data[2]
-		},
-		.devinfo_domain = L_DEVINFO_DOMAIN,
-		.leakage_id = MTK_L_LEAKAGE,
-		.instance = DEFAULT_INSTANCE,
-		.print_leakage = false,
-	},
-#endif
 	{
 		.vsize = VSIZE,
 		.tsize = TSIZE,

@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -65,7 +54,7 @@
 
 static int mtk_voice_md2_probe(struct platform_device *pdev);
 static int mtk_voice_md2_close(struct snd_pcm_substream *substream);
-static int mtk_voice_md2_platform_probe(struct snd_soc_platform *platform);
+static int mtk_voice_md2_component_probe(struct snd_soc_component *component);
 
 #define MAX_PCM_DEVICES 4
 #define MAX_PCM_SUBSTREAMS 128
@@ -230,15 +219,18 @@ static int mtk_voice_md2_trigger(struct snd_pcm_substream *substream, int cmd)
 }
 
 static int mtk_voice_md2_pcm_copy(struct snd_pcm_substream *substream,
-				  int channel, snd_pcm_uframes_t pos,
-				  void __user *dst, snd_pcm_uframes_t count)
+				  int channel,
+				  unsigned long pos,
+				  void __user *buf,
+				  unsigned long bytes)
 {
 	return 0;
 }
 
 static int mtk_voice_md2_pcm_silence(struct snd_pcm_substream *substream,
-				     int channel, snd_pcm_uframes_t pos,
-				     snd_pcm_uframes_t count)
+				     int channel,
+				     unsigned long pos,
+				     unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -340,30 +332,35 @@ static struct snd_pcm_ops mtk_voice_md2_ops = {
 	.hw_free = mtk_voice_md2_hw_free,
 	.prepare = mtk_voice1_ext_prepare,
 	.trigger = mtk_voice_md2_trigger,
-	.copy = mtk_voice_md2_pcm_copy,
-	.silence = mtk_voice_md2_pcm_silence,
+	.copy_user = mtk_voice_md2_pcm_copy,
+	.fill_silence = mtk_voice_md2_pcm_silence,
 	.page = mtk_pcm_page,
 };
 
-static struct snd_soc_platform_driver mtk_soc_voice_md2_platform = {
-	.ops = &mtk_voice_md2_ops, .probe = mtk_voice_md2_platform_probe,
+static struct snd_soc_component_driver mtk_soc_voice_md2_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_voice_md2_ops,
+	.probe = mtk_voice_md2_component_probe,
 };
 
 static int mtk_voice_md2_probe(struct platform_device *pdev)
 {
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_VOICE_MD2);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_debug("%s(), dev name %s\n", __func__, dev_name(&pdev->dev));
-	return snd_soc_register_platform(&pdev->dev,
-					 &mtk_soc_voice_md2_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_voice_md2_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_voice_md2_platform_probe(struct snd_soc_platform *platform)
+static int mtk_voice_md2_component_probe(struct snd_soc_component *component)
 {
 	pr_debug("%s()\n", __func__);
 	return 0;
@@ -371,7 +368,7 @@ static int mtk_voice_md2_platform_probe(struct snd_soc_platform *platform)
 
 static int mtk_voice_md2_remove(struct platform_device *pdev)
 {
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

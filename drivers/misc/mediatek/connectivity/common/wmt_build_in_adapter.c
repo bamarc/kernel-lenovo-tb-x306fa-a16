@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-/*#define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__*/
 #include <linux/kernel.h>
 
 #include "wmt_build_in_adapter.h"
@@ -30,11 +21,6 @@
 #define CONNADP_LOG_INFO    2
 #define CONNADP_LOG_WARN    1
 #define CONNADP_LOG_ERR     0
-
-#if defined(CONFIG_MACH_MT6779)
-#include <clk-mt6779-pg.h>
-#define DUMP_CLOCK_FAIL_CALLBACK 1
-#endif
 
 /*******************************************************************************
  * Connsys adaptation layer logging utility
@@ -73,18 +59,6 @@ do { \
  ******************************************************************************/
 static struct wmt_platform_bridge bridge;
 
-#ifdef DUMP_CLOCK_FAIL_CALLBACK
-static void wmt_clock_debug_dump(enum subsys_id sys)
-{
-	if (sys == SYS_CONN)
-		mtk_wcn_cmb_stub_clock_fail_dump();
-}
-
-static struct pg_callbacks wmt_clk_subsys_handle = {
-	.debug_dump = wmt_clock_debug_dump
-};
-#endif
-
 void wmt_export_platform_bridge_register(struct wmt_platform_bridge *cb)
 {
 	if (unlikely(!cb))
@@ -92,9 +66,6 @@ void wmt_export_platform_bridge_register(struct wmt_platform_bridge *cb)
 	bridge.thermal_query_cb = cb->thermal_query_cb;
 	bridge.trigger_assert_cb = cb->trigger_assert_cb;
 	bridge.clock_fail_dump_cb = cb->clock_fail_dump_cb;
-#ifdef DUMP_CLOCK_FAIL_CALLBACK
-	register_pg_callback(&wmt_clk_subsys_handle);
-#endif
 	CONNADP_INFO_FUNC("\n");
 }
 EXPORT_SYMBOL(wmt_export_platform_bridge_register);
@@ -270,4 +241,3 @@ void wmt_export_mtk_wcn_cmb_sdio_disable_eirq(void)
 	mtk_wcn_cmb_sdio_disable_eirq();
 }
 EXPORT_SYMBOL(wmt_export_mtk_wcn_cmb_sdio_disable_eirq);
-

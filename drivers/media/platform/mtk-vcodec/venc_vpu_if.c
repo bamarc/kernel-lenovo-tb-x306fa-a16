@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2016 MediaTek Inc.
- * Author: PoChun Lin <pochun.lin@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or
- * modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "mtk_vpu.h"
@@ -197,9 +187,10 @@ int vpu_enc_encode(struct venc_vpu_inst *vpu, unsigned int bs_mode,
 	out.vpu_inst_addr = vpu->inst_addr;
 	out.bs_mode = bs_mode;
 	if (frm_buf) {
-		if ((frm_buf->fb_addr[0].dma_addr % 16 == 0) &&
+		if ((vpu->ctx->enc_params.svp_mode) ||
+			((frm_buf->fb_addr[0].dma_addr % 16 == 0) &&
 			(frm_buf->fb_addr[1].dma_addr % 16 == 0) &&
-			(frm_buf->fb_addr[2].dma_addr % 16 == 0)) {
+			(frm_buf->fb_addr[2].dma_addr % 16 == 0))) {
 			out.input_addr[0] = frm_buf->fb_addr[0].dma_addr;
 			out.input_addr[1] = frm_buf->fb_addr[1].dma_addr;
 			out.input_addr[2] = frm_buf->fb_addr[2].dma_addr;

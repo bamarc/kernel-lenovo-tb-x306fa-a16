@@ -1,15 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2014 MediaTek Inc.
- * Author: Xudong.chen <xudong.chen@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -33,17 +24,12 @@
 #include <linux/of_irq.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/arm-smccc.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 
-#if 0
-#include <mtk_cpufreq_hybrid.h>
-#endif
 #ifdef CONFIG_MTK_GPU_SPM_DVFS_SUPPORT
 #include <mtk_kbase_spm.h>
 #endif
-#ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
-#include <scp_helper.h>
-#endif
-#include "mtk_secure_api.h"
 #include "i2c-mtk.h"
 
 static struct i2c_dma_info g_dma_regs[I2C_MAX_CHANNEL];
@@ -168,7 +154,7 @@ s32 map_dma_regs(void)
 
 void dump_dma_regs(void)
 {
-	int status;
+	unsigned int status;
 	int i;
 
 	if (!dma_base) {
@@ -190,12 +176,15 @@ void dump_dma_regs(void)
 
 static inline void i2c_writel_dma(u32 value, struct mt_i2c *i2c, u8 offset)
 {
-	writel(value, i2c->pdmabase + i2c->ch_offset_dma + offset);
+	if (!i2c->fifo_only)
+		writel(value, i2c->pdmabase + i2c->ch_offset_dma + offset);
 }
 
 static inline u32 i2c_readl_dma(struct mt_i2c *i2c, u8 offset)
 {
-	return readl(i2c->pdmabase + i2c->ch_offset_dma + offset);
+	if (!i2c->fifo_only)
+		return readl(i2c->pdmabase + i2c->ch_offset_dma + offset);
+	return 0;
 }
 
 static void record_i2c_dma_info(struct mt_i2c *i2c)
@@ -236,7 +225,7 @@ static void record_i2c_dma_info(struct mt_i2c *i2c)
 
 static void record_i2c_info(struct mt_i2c *i2c, int tmo)
 {
-	int idx = i2c->rec_idx;
+	unsigned int idx = i2c->rec_idx;
 
 	i2c->rec_info[idx].slave_addr = i2c_readw(i2c, OFFSET_SLAVE_ADDR);
 	i2c->rec_info[idx].intr_stat = i2c->irq_stat;
@@ -254,7 +243,7 @@ static void record_i2c_info(struct mt_i2c *i2c, int tmo)
 static void dump_i2c_info(struct mt_i2c *i2c)
 {
 	int i;
-	int idx = i2c->rec_idx;
+	unsigned int idx = i2c->rec_idx;
 	unsigned long long endtime;
 	unsigned long ns;
 
@@ -363,23 +352,6 @@ static void mt_i2c_clock_disable(struct mt_i2c *i2c)
 
 static int i2c_get_semaphore(struct mt_i2c *i2c)
 {
-#if 0
-	int count = 100;
-#endif
-	#if 0
-	if (i2c->appm) {
-		if (cpuhvfs_get_dvfsp_semaphore(SEMA_I2C_DRV) != 0) {
-			dev_info(i2c->dev, "sema time out 2ms\n");
-			if (cpuhvfs_get_dvfsp_semaphore(SEMA_I2C_DRV) != 0) {
-				dev_info(i2c->dev, "sema time out 4ms\n");
-				i2c_dump_info(i2c);
-				WARN_ON(1);
-				return -EBUSY;
-			}
-		}
-	}
-	#endif
-
 #ifdef CONFIG_MTK_GPU_SPM_DVFS_SUPPORT
 	if (i2c->gpupm) {
 		if (dvfs_gpu_pm_spin_lock_for_vgpu() != 0) {
@@ -390,16 +362,6 @@ static int i2c_get_semaphore(struct mt_i2c *i2c)
 #endif
 
 	switch (i2c->id) {
-#if 0
-	case 0:
-		while ((get_scp_semaphore(SEMAPHORE_I2C0) != 1) && count > 0)
-			count--;
-		return count > 0 ? 0 : -EBUSY;
-	case 1:
-		while ((get_scp_semaphore(SEMAPHORE_I2C1) != 1) && count > 0)
-			count--;
-		return count > 0 ? 0 : -EBUSY;
-#endif
 	default:
 		return 0;
 	}
@@ -407,22 +369,12 @@ static int i2c_get_semaphore(struct mt_i2c *i2c)
 
 static int i2c_release_semaphore(struct mt_i2c *i2c)
 {
-	#if 0
-	if (i2c->appm)
-		cpuhvfs_release_dvfsp_semaphore(SEMA_I2C_DRV);
-	#endif
 #ifdef CONFIG_MTK_GPU_SPM_DVFS_SUPPORT
 	if (i2c->gpupm)
 		dvfs_gpu_pm_spin_unlock_for_vgpu();
 #endif
 
 	switch (i2c->id) {
-#if 0
-	case 0:
-		return release_scp_semaphore(SEMAPHORE_I2C0) == 1 ? 0 : -EBUSY;
-	case 1:
-		return release_scp_semaphore(SEMAPHORE_I2C1) == 1 ? 0 : -EBUSY;
-#endif
 	default:
 		return 0;
 	}
@@ -547,7 +499,7 @@ static int mtk_i2c_calculate_speed(struct mt_i2c *i2c,
 	if (sclk > khz) {
 		dev_dbg(i2c->dev, "%s mode: unsupported speed (%ldkhz)\n",
 			(speed_hz > MAX_FS_MODE_SPEED) ? "HS" : "ST/FT",
-			(long int)khz);
+			(long)khz);
 		return -ENOTSUPP;
 	}
 
@@ -581,7 +533,7 @@ static int i2c_set_speed(struct mt_i2c *i2c, unsigned int clk_src_in_hz)
 	else
 		speed_hz = i2c->speed_hz;
 
-	if (speed_hz > MAX_FS_MODE_SPEED && !i2c->hs_only) {
+	if (speed_hz > MAX_FS_PLUS_MODE_SPEED && !i2c->hs_only) {
 		/* Set the hign speed mode register */
 		ret = mtk_i2c_calculate_speed(i2c, clk_src_in_hz,
 			MAX_FS_MODE_SPEED, &l_step_cnt, &l_sample_cnt);
@@ -593,20 +545,22 @@ static int i2c_set_speed(struct mt_i2c *i2c, unsigned int clk_src_in_hz)
 		if (ret < 0)
 			return ret;
 
-		i2c->high_speed_reg = I2C_TIME_DEFAULT_VALUE |
+		i2c->high_speed_reg = I2C_HS_HOLD_TIME |
+			I2C_TIME_DEFAULT_VALUE | I2C_HS_SPEED |
 			(sample_cnt & I2C_TIMING_SAMPLE_COUNT_MASK) << 12 |
-			(step_cnt & I2C_TIMING_SAMPLE_COUNT_MASK) << 8;
+			((step_cnt - 1) & I2C_TIMING_SAMPLE_COUNT_MASK) << 8;
 
 		i2c->timing_reg =
 			(l_sample_cnt & I2C_TIMING_SAMPLE_COUNT_MASK) << 8 |
 			(l_step_cnt & I2C_TIMING_STEP_DIV_MASK) << 0;
 
 		if (i2c->dev_comp->set_ltiming) {
-			i2c->ltiming_reg = (l_sample_cnt << 6) |
-				(l_step_cnt << 0) |
+			i2c->ltiming_reg = I2C_HS_HOLD_SEL | (l_sample_cnt << 6)
+				| (l_step_cnt << 0) |
 				(sample_cnt &
 					I2C_TIMING_SAMPLE_COUNT_MASK) << 12 |
-				(step_cnt & I2C_TIMING_SAMPLE_COUNT_MASK) << 9;
+				((step_cnt + 1) &
+					I2C_TIMING_SAMPLE_COUNT_MASK) << 9;
 		}
 	} else {
 		if (speed_hz > I2C_DEFAUT_SPEED
@@ -692,7 +646,7 @@ void i2c_dump_info(struct mt_i2c *i2c)
 {
 	/* I2CFUC(); */
 	/* int val=0; */
-	pr_info_ratelimited("i2c_dump_info +++++++++++++++++++\n");
+	pr_info_ratelimited("%s +++++++++++++++++++\n", __func__);
 	pr_info_ratelimited("I2C structure:\n"
 	       I2CTAG "Clk=%ld,Id=%d,Op=0x%x,Irq_stat=0x%x,Total_len=0x%x\n"
 	       I2CTAG "Trans_len=0x%x,Trans_num=0x%x,Trans_auxlen=0x%x,\n"
@@ -775,7 +729,7 @@ void i2c_dump_info(struct mt_i2c *i2c)
 	       (i2c_readl_dma(i2c, OFFSET_DEBUG_STA)),
 	       (i2c_readl_dma(i2c, OFFSET_TX_MEM_ADDR2)),
 	       (i2c_readl_dma(i2c, OFFSET_RX_MEM_ADDR2)));
-	pr_info_ratelimited("i2c_dump_info -----------------------\n");
+	pr_info_ratelimited("%s -----------------------\n", __func__);
 
 	dump_i2c_info(i2c);
 	if (i2c->ccu_offset) {
@@ -816,6 +770,7 @@ void i2c_dump_info(struct mt_i2c *i2c)
 
 void i2c_gpio_dump_info(struct mt_i2c *i2c)
 {
+#ifndef CONFIG_MT_I2C_FPGA_ENABLE
 	if (i2c->gpiobase) {
 		dev_info(i2c->dev, "%s +++++++++++++++++++\n", __func__);
 		gpio_dump_regs_range(i2c->scl_gpio_id, i2c->sda_gpio_id);
@@ -826,9 +781,10 @@ void i2c_gpio_dump_info(struct mt_i2c *i2c)
 		       readl(i2c->gpiobase + i2c->offset_rsel_cfg));
 	} else
 		dev_info(i2c->dev, "i2c gpiobase is NULL\n");
+#endif
 }
 
-void dump_i2c_status(int id)
+void dump_i2c_status(unsigned int id)
 {
 	if (id >= I2C_MAX_CHANNEL) {
 		pr_info("error %s, id = %d\n", __func__, id);
@@ -864,8 +820,15 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 
 	i2c->trans_stop = false;
 	i2c->irq_stat = 0;
-	if (i2c->total_len > 8 || i2c->msg_aux_len > 8)
-		isDMA = true;
+	if (i2c->total_len > 8 || i2c->msg_aux_len > 8) {
+		if (!i2c->fifo_only) {
+			isDMA = true;
+		} else {
+			dev_info(i2c->dev, "i2c does not support dma mode\n");
+			return -EINVAL;
+		}
+	}
+
 	if (i2c->ext_data.isEnable && i2c->ext_data.timing)
 		speed_hz = i2c->ext_data.timing;
 	else
@@ -924,7 +887,11 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 	/* If use i2c pin from PMIC mt6397 side, need set PATH_DIR first */
 	if (i2c->have_pmic)
 		i2c_writew(I2C_CONTROL_WRAPPER, i2c, OFFSET_PATH_DIR);
-	control_reg = I2C_CONTROL_ACKERR_DET_EN | I2C_CONTROL_CLK_EXT_EN;
+	if (speed_hz > 400000)
+		control_reg = I2C_CONTROL_ACKERR_DET_EN;
+	else
+		control_reg = I2C_CONTROL_ACKERR_DET_EN |
+			I2C_CONTROL_CLK_EXT_EN;
 	if (isDMA == true) /* DMA */
 		control_reg |=
 			I2C_CONTROL_DMA_EN |
@@ -935,11 +902,16 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 		control_reg |= I2C_CONTROL_RS;
 	if (i2c->op == I2C_MASTER_WRRD)
 		control_reg |= I2C_CONTROL_DIR_CHANGE | I2C_CONTROL_RS;
+	if (i2c->dev_comp->control_irq_sel == 1)
+		control_reg |= I2C_CONTROL_IRQ_SEL;
 	i2c_writew(control_reg, i2c, OFFSET_CONTROL);
 
 	/* set start condition */
 	if (speed_hz <= 100000)
 		i2c_writew(I2C_ST_START_CON, i2c, OFFSET_EXT_CONF);
+	else if (speed_hz > MAX_FS_PLUS_MODE_SPEED) {
+		i2c_writew(I2C_FS_PLUS_START_CON, i2c, OFFSET_EXT_CONF);
+	}
 	else {
 		if (i2c->dev_comp->ext_time_config != 0)
 			i2c_writew(i2c->dev_comp->ext_time_config,
@@ -963,6 +935,15 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 	}
 	i2c_writew(ioconfig_reg, i2c, OFFSET_IO_CONFIG);
 
+	/* set i3c high speed master code */
+	i2c->i3c_en = (i2c_readw(i2c, OFFSET_DMA_FSM_DEBUG)) & I3C_EN;
+	if (i2c->i3c_en && (i2c->speed_hz > MAX_FS_PLUS_MODE_SPEED)
+		&& (!i2c->hs_only)) {
+		i2c_writew(I2C_HFIFO_ADDR_CLR, i2c, OFFSET_FIFO_ADDR_CLR);
+		i2c_writew(I3C_UNLOCK_HFIFO | I3C_NINTH_BIT | MASTER_CODE,
+			i2c, OFFSET_HFIFO_DATA);
+	}
+
 	if (i2c->dev_comp->ver != 0x2)
 		i2c_writew(i2c->timing_reg, i2c, OFFSET_TIMING);
 	else
@@ -983,7 +964,7 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 		  I2C_TRANSAC_COMP | I2C_ARB_LOST;
 	if (i2c->dev_comp->ver == 0x2)
 		int_reg |= I2C_BUS_ERR | I2C_TIMEOUT;
-	if (i2c->ch_offset)
+	if (i2c->ch_offset || (i2c->dev_comp->control_irq_sel == 1))
 		int_reg &= ~(I2C_HS_NACKERR | I2C_ACKERR);
 	/* Clear interrupt status */
 	i2c_writew(I2C_INTR_ALL, i2c, OFFSET_INTR_STAT);
@@ -1025,16 +1006,15 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 			udelay(5);
 		}
 
-#ifdef CONFIG_MTK_LM_MODE
-		if ((i2c->dev_comp->dma_support == 1) && (enable_4G())) {
-			i2c_writel_dma(0x1, i2c, OFFSET_TX_MEM_ADDR2);
-			i2c_writel_dma(0x1, i2c, OFFSET_RX_MEM_ADDR2);
-		}
-#endif
 		if (i2c->op == I2C_MASTER_RD) {
 			i2c_writel_dma(I2C_DMA_INT_FLAG_NONE,
 				i2c, OFFSET_INT_FLAG);
-			i2c_writel_dma(I2C_DMA_CON_RX, i2c, OFFSET_CON);
+			if (i2c->dev_comp->dma_ver == DMA_HW_VERSION1)
+				i2c_writel_dma(I2C_DMA_CON_RX |
+					I2C_DMA_SKIP_CONFIG |
+					I2C_DMA_ASYNC_MODE, i2c, OFFSET_CON);
+			else
+				i2c_writel_dma(I2C_DMA_CON_RX, i2c, OFFSET_CON);
 			i2c_writel_dma(
 				lower_32_bits(i2c->dma_buf.paddr),
 				i2c, OFFSET_RX_MEM_ADDR);
@@ -1047,7 +1027,12 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 				i2c->op == I2C_MASTER_MULTI_WR) {
 			i2c_writel_dma(I2C_DMA_INT_FLAG_NONE,
 				i2c, OFFSET_INT_FLAG);
-			i2c_writel_dma(I2C_DMA_CON_TX, i2c, OFFSET_CON);
+			if (i2c->dev_comp->dma_ver == DMA_HW_VERSION1)
+				i2c_writel_dma(I2C_DMA_CON_TX |
+					I2C_DMA_SKIP_CONFIG |
+					I2C_DMA_ASYNC_MODE, i2c, OFFSET_CON);
+			else
+				i2c_writel_dma(I2C_DMA_CON_TX, i2c, OFFSET_CON);
 			i2c_writel_dma(
 				lower_32_bits(i2c->dma_buf.paddr),
 				i2c, OFFSET_TX_MEM_ADDR);
@@ -1059,7 +1044,12 @@ static int mt_i2c_do_transfer(struct mt_i2c *i2c)
 			i2c_writel_dma(i2c->total_len, i2c, OFFSET_TX_LEN);
 		} else {
 			i2c_writel_dma(0x0000, i2c, OFFSET_INT_FLAG);
-			i2c_writel_dma(0x0000, i2c, OFFSET_CON);
+			if (i2c->dev_comp->dma_ver == DMA_HW_VERSION1)
+				i2c_writel_dma(0x0000 | I2C_DMA_SKIP_CONFIG |
+					I2C_DMA_ASYNC_MODE | I2C_DMA_DIR_CHANGE,
+					i2c, OFFSET_CON);
+			else
+				i2c_writel_dma(0x0000, i2c, OFFSET_CON);
 			i2c_writel_dma(lower_32_bits(i2c->dma_buf.paddr),
 				i2c, OFFSET_TX_MEM_ADDR);
 			i2c_writel_dma(lower_32_bits(i2c->dma_buf.paddr),
@@ -1369,7 +1359,8 @@ err_exit:
 	return ret;
 }
 
-#ifdef CONFIG_TRUSTONIC_TEE_SUPPORT
+#if (defined(CONFIG_TRUSTONIC_TEE_SUPPORT) || \
+	defined(CONFIG_MICROTRUST_TEE_SUPPORT))
 int i2c_tui_enable_clock(int id)
 {
 	struct i2c_adapter *adap;
@@ -1546,6 +1537,7 @@ EXPORT_SYMBOL(i2c_ccu_enable);
 int i2c_ccu_disable(struct i2c_adapter *adap)
 {
 	struct mt_i2c *i2c = i2c_get_adapdata(adap);
+
 	mt_i2c_wait_done(i2c, i2c->ccu_offset);
 	mt_i2c_clock_disable(i2c);
 	return 0;
@@ -1555,15 +1547,6 @@ EXPORT_SYMBOL(i2c_ccu_disable);
 static irqreturn_t mt_i2c_irq(int irqno, void *dev_id)
 {
 	struct mt_i2c *i2c = dev_id;
-
-	#if 0
-	/* Clear interrupt mask */
-	i2c_writew(~(I2C_HS_NACKERR | I2C_ACKERR | I2C_TRANSAC_COMP),
-		i2c, OFFSET_INTR_MASK);
-	i2c->irq_stat = i2c_readw(i2c, OFFSET_INTR_STAT);
-	i2c_writew(I2C_HS_NACKERR | I2C_ACKERR | I2C_TRANSAC_COMP,
-		i2c, OFFSET_INTR_STAT);
-	#endif
 
 	/* mask and clear all interrupt for i2c, need think of i3c~~ */
 	i2c_writew(~(I2C_INTR_ALL), i2c, OFFSET_INTR_MASK);
@@ -1576,7 +1559,6 @@ static irqreturn_t mt_i2c_irq(int irqno, void *dev_id)
 			dev_info(i2c->dev, "addr: 0x%x, irq stat 0\n",
 				i2c->addr);
 
-			i2c_dump_info(i2c);
 			#if defined(CONFIG_MTK_GIC_EXT)
 			mt_irq_dump_status(i2c->irqnr);
 			#endif
@@ -1585,34 +1567,6 @@ static irqreturn_t mt_i2c_irq(int irqno, void *dev_id)
 			if ((i2c->irq_stat & (I2C_IBI | I2C_BUS_ERR))) {
 				dev_info(i2c->dev, "[bxx]cg_cnt:%d,irq_stat:0x%x\n",
 					i2c->cg_cnt, i2c->irq_stat);
-				dev_info(i2c->dev, "0x84=0x%x\n",
-					i2c_readw(i2c, OFFSET_ERROR));
-
-				pr_info("[bxx]0xE0=0x%x,0x1E0=0x%x,0x2E0=0x%x\n",
-					_i2c_readw(i2c, 0xE0),
-					_i2c_readw(i2c, 0x1E0),
-					_i2c_readw(i2c, 0x2E0));
-				pr_info("[bxx]0xE4=0x%x,0x1E4=0x%x,0x2E4=0x%x\n",
-					_i2c_readw(i2c, 0xE4),
-					_i2c_readw(i2c, 0x1E4),
-					_i2c_readw(i2c, 0x2E4));
-				pr_info("[bxx]0xE8=0x%x,0x1E8=0x%x,0x2E8=0x%x\n",
-					_i2c_readw(i2c, 0xE8),
-					_i2c_readw(i2c, 0x1E8),
-					_i2c_readw(i2c, 0x2E8));
-				pr_info("[bxx]0xEC=0x%x,0x1EC=0x%x,0x2EC=0x%x\n",
-					_i2c_readw(i2c, 0xEC),
-					_i2c_readw(i2c, 0x1EC),
-					_i2c_readw(i2c, 0x2EC));
-				pr_info("[bxx]0x58=0x%x,0x158=0x%x,0x258=0x%x\n",
-					_i2c_readw(i2c, 0x58),
-					_i2c_readw(i2c, 0x158),
-					_i2c_readw(i2c, 0x258));
-				/* IBI triggered */
-				pr_info("[bxx]0x54=0x%x,0x154=0x%x,0x254=0x%x\n",
-					_i2c_readw(i2c, 0x54),
-					_i2c_readw(i2c, 0x154),
-					_i2c_readw(i2c, 0x254));
 				/* for bxx debug end */
 			}
 		}
@@ -1681,6 +1635,7 @@ static int mt_i2c_parse_dt(struct device_node *np, struct mt_i2c *i2c)
 		= of_property_read_bool(np, "mediatek,gpupm_used");
 	i2c->buffermode = of_property_read_bool(np, "mediatek,buffermode_used");
 	i2c->hs_only = of_property_read_bool(np, "mediatek,hs_only");
+	i2c->fifo_only = of_property_read_bool(np, "mediatek,fifo_only");
 	pr_info("[I2C]id:%d,freq:%d,div:%d,ch_offset:0x%x,offset_dma:0x%x,offset_ccu:0x%x\n",
 		i2c->id, i2c->speed_hz, i2c->clk_src_div,
 		i2c->ch_offset_default,
@@ -1727,8 +1682,12 @@ int mt_i2c_parse_comp_data(void)
 		(u32 *)&i2c_common_compat.arbit_offset);
 	of_property_read_u8(comp_node, "ver",
 		(u8 *)&i2c_common_compat.ver);
+	of_property_read_u8(comp_node, "dma_ver",
+		(u8 *)&i2c_common_compat.dma_ver);
 	of_property_read_u8(comp_node, "cnt_constraint",
 		(u8 *)&i2c_common_compat.cnt_constraint);
+	of_property_read_u8(comp_node, "control_irq_sel",
+		(u8 *)&i2c_common_compat.control_irq_sel);
 	return 0;
 }
 
@@ -1765,23 +1724,20 @@ static int mt_i2c_probe(struct platform_device *pdev)
 	if (i2c->id < I2C_MAX_CHANNEL)
 		g_mt_i2c[i2c->id] = i2c;
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (!i2c->fifo_only) {
+		res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 
-	i2c->pdmabase = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(i2c->pdmabase))
-		return PTR_ERR(i2c->pdmabase);
+		i2c->pdmabase = devm_ioremap_resource(&pdev->dev, res);
+		if (IS_ERR(i2c->pdmabase))
+			return PTR_ERR(i2c->pdmabase);
+	}
 
-	if (i2c->gpio_start == 0) {
+	i2c->gpiobase = devm_ioremap(&pdev->dev, i2c->gpio_start, i2c->mem_len);
+	if (IS_ERR(i2c->gpiobase)) {
 		i2c->gpiobase = NULL;
 		dev_info(&pdev->dev, "do not have gpio baseaddress node\n");
-	} else {
-		i2c->gpiobase = devm_ioremap(&pdev->dev, i2c->gpio_start,
-			i2c->mem_len);
-		if (IS_ERR(i2c->gpiobase)) {
-			i2c->gpiobase = NULL;
-			dev_info(&pdev->dev, "gpio baseaddress remap fail\n");
-		}
 	}
+
 	i2c->irqnr = platform_get_irq(pdev, 0);
 	if (i2c->irqnr <= 0)
 		return -EINVAL;
@@ -1807,15 +1763,15 @@ static int mt_i2c_probe(struct platform_device *pdev)
 	i2c->adap.algo_data = NULL;
 	i2c->adap.timeout = 2 * HZ;
 	i2c->adap.retries = 1;
-	i2c->adap.nr = i2c->id;
+	i2c->adap.nr = (int) i2c->id;
 	spin_lock_init(&i2c->cg_lock);
 
-	if (i2c->dev_comp->dma_support == 2) {
+	if (i2c->dev_comp->dma_support == MDA_SUPPORT_8G) {
 		if (dma_set_mask(&pdev->dev, DMA_BIT_MASK(33))) {
 			dev_info(&pdev->dev, "dma_set_mask return error.\n");
 			return -EINVAL;
 		}
-	} else if (i2c->dev_comp->dma_support == 3) {
+	} else if (i2c->dev_comp->dma_support == DMA_SUPPORT_64G) {
 		if (dma_set_mask(&pdev->dev, DMA_BIT_MASK(36))) {
 			dev_info(&pdev->dev, "dma_set_mask return error.\n");
 			return -EINVAL;
@@ -1830,8 +1786,11 @@ static int mt_i2c_probe(struct platform_device *pdev)
 	}
 	i2c->clk_dma = devm_clk_get(&pdev->dev, "dma");
 	if (IS_ERR(i2c->clk_dma)) {
-		dev_info(&pdev->dev, "cannot get dma clock\n");
-		return PTR_ERR(i2c->clk_dma);
+		if (!i2c->fifo_only) {
+			dev_info(&pdev->dev, "cannot get dma clock\n");
+			return PTR_ERR(i2c->clk_dma);
+		}
+		i2c->clk_dma = NULL;
 	}
 	i2c->clk_arb = devm_clk_get(&pdev->dev, "arb");
 	if (IS_ERR(i2c->clk_arb))
@@ -1913,9 +1872,6 @@ static int mt_i2c_remove(struct platform_device *pdev)
 	return 0;
 }
 
-
-MODULE_DEVICE_TABLE(of, mt_i2c_match);
-
 #ifdef CONFIG_PM_SLEEP
 static int mt_i2c_suspend_noirq(struct device *dev)
 {
@@ -1938,6 +1894,7 @@ static int mt_i2c_resume_noirq(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct mt_i2c *i2c = platform_get_drvdata(pdev);
+	struct arm_smccc_res res;
 
 	spin_lock(&i2c->cg_lock);
 	i2c->suspended = false;
@@ -1947,15 +1904,10 @@ static int mt_i2c_resume_noirq(struct device *dev)
 		if (mt_i2c_clock_enable(i2c))
 			dev_info(i2c->dev, "%s enable clock failed\n",
 				 __func__);
-#if 0
-		/* Disable rollback mode for multi-channel */
-		mt_secure_call(MTK_SIP_KERNEL_I2C_SEC_WRITE,
-			i2c->id, V2_OFFSET_ROLLBACK, 0);
-#endif
 		/* Enable multi-channel DMA mode at ATF */
-		mt_secure_call(MTK_SIP_KERNEL_I2C_SEC_WRITE, i2c->id,
-			       V2_OFFSET_MULTI_DMA, I2C_SHADOW_REG_MODE, 0);
-
+		arm_smccc_smc(MTK_SIP_I2C_CONTROL, i2c->id,
+				V2_OFFSET_MULTI_DMA, I2C_SHADOW_REG_MODE, 0,
+					0, 0, 0, &res);
 		mt_i2c_clock_disable(i2c);
 	}
 	return 0;
@@ -2020,7 +1972,6 @@ static s32 __init mt_i2c_init(void)
 	if (!mt_i2c_parse_comp_data())
 		pr_info("Get compatible data from dts successfully.\n");
 
-	pr_info(" mt_i2c_init driver as platform device\n");
 	return platform_driver_register(&mt_i2c_driver);
 }
 

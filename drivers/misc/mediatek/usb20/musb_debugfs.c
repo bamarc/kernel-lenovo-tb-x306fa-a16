@@ -1,29 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * MUSB OTG driver debugfs support
- *
- * Copyright 2010 Nokia Corporation
- * Contact: Felipe Balbi <felipe.balbi@nokia.com>
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- * THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED
- * WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN
- * NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
- * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
- * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
- * ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
- * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -451,7 +428,7 @@ static ssize_t musb_regw_mode_write
 		musb_writeb(musb->mregs, offset, data);
 	} else {
 		if ((offset % 4) != 0) {
-			pr_err("Must use 32bits alignment address\n");
+			pr_notice("Must use 32bits alignment address\n");
 			return count;
 		}
 		pr_notice("Phy base adddr 0x%lx, Write 0x%x[0x%x]\n",
@@ -532,7 +509,7 @@ static ssize_t musb_regr_mode_write(struct file *file,
 			, musb_readb(musb->mregs, offset));
 	else {
 		if ((offset % 4) != 0) {
-			pr_err("Must use 32bits alignment address\n");
+			pr_notice("Must use 32bits alignment address\n");
 			return count;
 		}
 		pr_notice("Read Phy base adddr 0x%lx, Read 0x%x[0x%x]\n",

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -19,6 +11,9 @@
 #endif
 
 #include "lcm_drv.h"
+#include <linux/regulator/consumer.h>
+#include <linux/string.h>
+#include <linux/kernel.h>
 
 #ifdef BUILD_LK
 #  include <platform/upmu_common.h>
@@ -86,12 +81,20 @@ static struct LCM_UTIL_FUNCS lcm_util;
 #define REGFLAG_RESET_LOW		0xFFFE
 #define REGFLAG_RESET_HIGH		0xFFFF
 
+#define LCM_ID_HX83112B 0x83
+
 #ifndef TRUE
 #define TRUE 1
 #endif
 
 #ifndef FALSE
 #define FALSE 0
+#endif
+
+#if defined(CONFIG_RT5081_PMU_DSV) || defined(CONFIG_MT6370_PMU_DSV)
+static struct regulator *disp_bias_pos;
+static struct regulator *disp_bias_neg;
+static int regulator_inited;
 #endif
 
 struct LCM_setting_table {
@@ -107,13 +110,13 @@ static struct LCM_setting_table lcm_suspend_setting[] = {
 	{REGFLAG_DELAY, 150, {} },
 };
 
-static struct LCM_setting_table init_setting_vdo[] = {
+static struct LCM_setting_table init_setting_cmd[] = {
 	{0xB9, 0x03, {0x83, 0x11, 0x2B} },
 	{0xB1, 0x0A, {0xF8, 0x29, 0x29, 0x00, 0x00, 0x0F, 0x14, 0x0F,
 		      0x14, 0x33} },
-	{0xD2, 0x03, {0x2C, 0x2C} },
+	{0xD2, 0x02, {0x2C, 0x2C} },
 	{0xB2, 0x0B, {0x80, 0x02, 0x00, 0x80, 0x70, 0x00, 0x08, 0x1C,
-		      0x09, 0x01, 0x04} },
+		      0x05, 0x01, 0x04} },
 	{0xE9, 0x01, {0xD1} },
 	{0xB2, 0x02, {0x00, 0x08} },
 	{0xE9, 0x01, {0x00} },
@@ -219,25 +222,27 @@ static struct LCM_setting_table init_setting_vdo[] = {
 	{0xE9, 0x01, {0x00} },
 	{0xBD, 0x01, {0x00} },
 	{0xD1, 0x01, {0x27} },
-	{0xBC, 0x01, {0x06} },
+	{0xBC, 0x01, {0x07} },
 	{0xBD, 0x01, {0x01} },
 	{0xE9, 0x01, {0xC2} },
 	{0xCB, 0x01, {0x27} },
 	{0xE9, 0x01, {0x00} },
 	{0xBD, 0x01, {0x00} },
+	{0x51, 0x02, {0x0F, 0xFF} },
 	{0x53, 0x01, {0x24} },
 	{0x55, 0x01, {0x00} },
 	{0x35, 0x01, {0x00} },
+	{0x44, 2, {0x08, 0x66} }, /* set TE event @ line 0x866(2150) */
 
 	{0x11, 0, {} },
-	{REGFLAG_DELAY, 150, {} },
+	{REGFLAG_DELAY, 120, {} },
 
 	{0xE9, 0x01, {0xC2} },
 	{0xB0, 0x01, {0x01} },
-	{0xE9, 0x02, {0x00} },
+	{0xE9, 0x01, {0x00} },
 
 	{0x29, 0, {} },
-	{REGFLAG_DELAY, 50, {} },
+	{REGFLAG_DELAY, 20, {} },
 };
 
 static struct LCM_setting_table
@@ -341,7 +346,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	/* params->dsi.ssc_disable = 1; */
 #ifndef CONFIG_FPGA_EARLY_PORTING
 	/* this value must be in MTK suggested table */
-	params->dsi.PLL_CLOCK = 440;
+	params->dsi.PLL_CLOCK = 480;
 	params->dsi.PLL_CK_VDO = 440;
 #else
 	params->dsi.pll_div1 = 0;
@@ -354,27 +359,133 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->dsi.customization_esd_check_enable = 0;
 	params->dsi.lcm_esd_check_table[0].cmd = 0x0a;
 	params->dsi.lcm_esd_check_table[0].count = 1;
-	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x9c;
+	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x9d;
 
 	/* for ARR 2.0 */
 	params->max_refresh_rate = 60;
 	params->min_refresh_rate = 45;
+
+}
+#if defined(CONFIG_RT5081_PMU_DSV) || defined(CONFIG_MT6370_PMU_DSV)
+int lcm_bias_regulator_init(void)
+{
+	int ret = 0;
+
+	if (regulator_inited)
+		return ret;
+
+	/* please only get regulator once in a driver */
+	disp_bias_pos = regulator_get(NULL, "dsv_pos");
+	if (IS_ERR(disp_bias_pos)) { /* handle return value */
+		ret = PTR_ERR(disp_bias_pos);
+		pr_info("get dsv_pos fail, error: %d\n", ret);
+		return ret;
+	}
+
+	disp_bias_neg = regulator_get(NULL, "dsv_neg");
+	if (IS_ERR(disp_bias_neg)) { /* handle return value */
+		ret = PTR_ERR(disp_bias_neg);
+		pr_info("get dsv_neg fail, error: %d\n", ret);
+		return ret;
+	}
+
+	regulator_inited = 1;
+	return ret; /* must be 0 */
+
 }
 
+int lcm_bias_enable(void)
+{
+	int ret = 0;
+	int retval = 0;
+
+	lcm_bias_regulator_init();
+
+	/* set voltage with min & max*/
+	ret = regulator_set_voltage(disp_bias_pos, 5500000, 5500000);
+	if (ret < 0)
+		pr_info("set voltage disp_bias_pos fail, ret = %d\n", ret);
+	retval |= ret;
+
+	ret = regulator_set_voltage(disp_bias_neg, 5500000, 5500000);
+	if (ret < 0)
+		pr_info("set voltage disp_bias_neg fail, ret = %d\n", ret);
+	retval |= ret;
+
+	/* enable regulator */
+	ret = regulator_enable(disp_bias_pos);
+	if (ret < 0)
+		pr_info("enable regulator disp_bias_pos fail, ret = %d\n",
+			ret);
+	retval |= ret;
+
+	ret = regulator_enable(disp_bias_neg);
+	if (ret < 0)
+		pr_info("enable regulator disp_bias_neg fail, ret = %d\n",
+			ret);
+	retval |= ret;
+
+	return retval;
+}
+
+
+int lcm_bias_disable(void)
+{
+	int ret = 0;
+	int retval = 0;
+
+	lcm_bias_regulator_init();
+
+	ret = regulator_disable(disp_bias_neg);
+	if (ret < 0)
+		pr_info("disable regulator disp_bias_neg fail, ret = %d\n",
+			ret);
+	retval |= ret;
+
+	ret = regulator_disable(disp_bias_pos);
+	if (ret < 0)
+		pr_info("disable regulator disp_bias_pos fail, ret = %d\n",
+			ret);
+	retval |= ret;
+
+	return retval;
+}
+
+#else
+int lcm_bias_regulator_init(void)
+{
+	return 0;
+}
+
+int lcm_bias_enable(void)
+{
+	return 0;
+}
+
+int lcm_bias_disable(void)
+{
+	return 0;
+}
+#endif
+
+/* turn on gate ic & control voltage to 5.5V */
+/* equle display_bais_enable ,mt6768 need +/-5.5V */
 static void lcm_init_power(void)
 {
-	display_bias_enable();
+	lcm_bias_enable();
 }
 
 static void lcm_suspend_power(void)
 {
-	display_bias_disable();
+	SET_RESET_PIN(0);
+	lcm_bias_disable();
 }
 
+/* turn on gate ic & control voltage to 5.5V */
 static void lcm_resume_power(void)
 {
 	SET_RESET_PIN(0);
-	display_bias_enable();
+	lcm_init_power();
 }
 
 static void lcm_init(void)
@@ -389,7 +500,7 @@ static void lcm_init(void)
 	SET_RESET_PIN(1);
 	MDELAY(10);
 
-	push_table(NULL, init_setting_vdo, ARRAY_SIZE(init_setting_vdo), 1);
+	push_table(NULL, init_setting_cmd, ARRAY_SIZE(init_setting_cmd), 1);
 	LCM_LOGI("hx83112b_fhdp----tps6132----lcm mode = vdo mode :%d----\n",
 		 lcm_dsi_mode);
 }
@@ -409,47 +520,25 @@ static unsigned int lcm_ata_check(unsigned char *buffer)
 {
 #ifndef BUILD_LK
 	unsigned int ret = 0;
-	unsigned int x0 = FRAME_WIDTH / 4;
-	unsigned int x1 = FRAME_WIDTH * 3 / 4;
-
-	unsigned char x0_MSB = ((x0 >> 8) & 0xFF);
-	unsigned char x0_LSB = (x0 & 0xFF);
-	unsigned char x1_MSB = ((x1 >> 8) & 0xFF);
-	unsigned char x1_LSB = (x1 & 0xFF);
-
+	unsigned int id[3] = {0x83, 0x11, 0x2B};
 	unsigned int data_array[3];
-	unsigned char read_buf[4];
+	unsigned char read_buf[3];
 
-	LCM_LOGI("ATA check size = 0x%x,0x%x,0x%x,0x%x\n",
-		 x0_MSB, x0_LSB, x1_MSB, x1_LSB);
-	data_array[0] = 0x0005390A; /* HS packet */
-	data_array[1] = (x1_MSB << 24) | (x0_LSB << 16) | (x0_MSB << 8) | 0x2a;
-	data_array[2] = (x1_LSB);
-	dsi_set_cmdq(data_array, 3, 1);
-
-	data_array[0] = 0x00043700; /* read id return two byte,version and id */
+	data_array[0] = 0x00033700; /* set max return size = 3 */
 	dsi_set_cmdq(data_array, 1, 1);
 
-	read_reg_v2(0x2A, read_buf, 4);
+	read_reg_v2(0x04, read_buf, 3); /* read lcm id */
 
-	if ((read_buf[0] == x0_MSB) && (read_buf[1] == x0_LSB) &&
-	    (read_buf[2] == x1_MSB) && (read_buf[3] == x1_LSB))
+	LCM_LOGI("ATA read = 0x%x, 0x%x, 0x%x\n",
+		 read_buf[0], read_buf[1], read_buf[2]);
+
+	if ((read_buf[0] == id[0]) &&
+	    (read_buf[1] == id[1]) &&
+	    (read_buf[2] == id[2]))
 		ret = 1;
 	else
 		ret = 0;
 
-	x0 = 0;
-	x1 = FRAME_WIDTH - 1;
-
-	x0_MSB = ((x0 >> 8) & 0xFF);
-	x0_LSB = (x0 & 0xFF);
-	x1_MSB = ((x1 >> 8) & 0xFF);
-	x1_LSB = (x1 & 0xFF);
-
-	data_array[0] = 0x0005390A; /* HS packet */
-	data_array[1] = (x1_MSB << 24) | (x0_LSB << 16) | (x0_MSB << 8) | 0x2a;
-	data_array[2] = (x1_LSB);
-	dsi_set_cmdq(data_array, 3, 1);
 	return ret;
 #else
 	return 0;
@@ -465,6 +554,73 @@ static void lcm_setbacklight_cmdq(void *handle, unsigned int level)
 	push_table(handle, bl_level, ARRAY_SIZE(bl_level), 1);
 }
 
+static void lcm_update(unsigned int x, unsigned int y, unsigned int width,
+	unsigned int height)
+{
+	unsigned int y0 = y;
+	unsigned int y1 = y0 + height - 1;
+	unsigned char y0_MSB = ((y0 >> 8) & 0xFF);
+	unsigned char y0_LSB = (y0 & 0xFF);
+	unsigned char y1_MSB = ((y1 >> 8) & 0xFF);
+	unsigned char y1_LSB = (y1 & 0xFF);
+
+	unsigned int data_array[16];
+
+#ifdef LCM_SET_DISPLAY_ON_DELAY
+	lcm_set_display_on();
+#endif
+
+	data_array[0] = 0x00053902;
+	data_array[1] = (y1_MSB << 24) | (y0_LSB << 16) | (y0_MSB << 8) | 0x30;
+	data_array[2] = (y1_LSB);
+	dsi_set_cmdq(data_array, 3, 1);
+
+	data_array[0] = 0x00123909;
+	dsi_set_cmdq(data_array, 1, 0);
+}
+
+/* partial update restrictions:
+ * 1. roi width must be 1080 (full lcm width)
+ */
+static void lcm_validate_roi(int *x, int *y, int *width, int *height)
+{
+	unsigned int x1, w;
+
+	x1 = 0;
+	w = FRAME_WIDTH;
+
+	*x = x1;
+	*width = w;
+}
+
+static unsigned int lcm_compare_id(void)
+{
+	unsigned int id = 0;
+	unsigned char buffer[1];
+	unsigned int array[16];
+
+	SET_RESET_PIN(1);
+	SET_RESET_PIN(0);
+	MDELAY(1);
+
+	SET_RESET_PIN(1);
+	MDELAY(20);
+
+	array[0] = 0x00013700;  /* read id return 1byte */
+	dsi_set_cmdq(array, 1, 1);
+
+	read_reg_v2(0xDA, buffer, 1);
+	id = buffer[0];     /* we only need ID */
+
+	LCM_LOGI("%s,hx83112b id = 0x%08x\n", __func__, id);
+
+	if (id == LCM_ID_HX83112B)
+		return 1;
+	else
+		return 0;
+
+}
+
 struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_auo_rt5081_lcm_drv = {
 	.name = "hx83112b_fhdp_dsi_cmd_auo_rt5081_drv",
 	.set_util_funcs = lcm_set_util_funcs,
@@ -475,6 +631,10 @@ struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_auo_rt5081_lcm_drv = {
 	.init_power = lcm_init_power,
 	.resume_power = lcm_resume_power,
 	.suspend_power = lcm_suspend_power,
+	.compare_id = lcm_compare_id,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.ata_check = lcm_ata_check,
+	.update = lcm_update,
+	.validate_roi = lcm_validate_roi,
 };
+

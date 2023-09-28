@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 
@@ -126,6 +118,8 @@ struct disp_iommu_device *disp_get_iommu_dev(void);
 	_IOW(DISP_IOCTL_MAGIC, 17, struct DISP_AAL_PARAM)
 #define DISP_IOCTL_AAL_INIT_REG \
 	_IOW(DISP_IOCTL_MAGIC, 18, struct DISP_AAL_INITREG)
+#define DISP_IOCTL_AAL_GET_SIZE \
+	_IOW(DISP_IOCTL_MAGIC, 25, struct DISP_AAL_DISPLAY_SIZE)
 #define DISP_IOCTL_SET_SMARTBACKLIGHT \
 	_IOW(DISP_IOCTL_MAGIC, 19, int)
 /* Add for AAL control - E */

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __CCCI_CORE_H__
@@ -24,8 +16,9 @@
 #include <linux/pm_wakeup.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_debug.h"
 #include "ccci_bm.h"
 
@@ -45,10 +38,10 @@
 /* ============================================================= */
 /* common structures */
 /* ============================================================= */
-typedef enum {
+enum DIRECTION {
 	IN = 0,
 	OUT,
-} DIRECTION;
+};
 
 struct ccci_md_attribute {
 	struct attribute attr;
@@ -212,6 +205,9 @@ extern struct ccci_ccb_config ccb_configs[];
 /* mdlogger, META */
 #define CCCI_IOC_GET_MD_PROTOCOL_TYPE		\
 	_IOR(CCCI_IOC_MAGIC, 42, char[16])
+/* md_init: phase from P */
+#define CCCI_IOC_SEND_SIGNAL_TO_USER		\
+	_IOW(CCCI_IOC_MAGIC, 43, unsigned int)
 /* md_init */
 #define CCCI_IOC_RESET_MD1_MD3_PCCIF		\
 	_IO(CCCI_IOC_MAGIC, 45)
@@ -274,10 +270,6 @@ extern struct ccci_ccb_config ccb_configs[];
 #define CCCI_IOC_CCB_CTRL_INFO			\
 	_IOWR(CCCI_IOC_MAGIC, 71, struct ccb_ctrl_info)
 
-/* for user space ccci mdinit user */
-#define CCCI_IOC_GET_MDINIT_KILLED      \
-	_IOR(CCCI_IOC_MAGIC, 72, unsigned int)
-
 #define CCCI_IOC_SET_HEADER			\
 	_IO(CCCI_IOC_MAGIC,  112) /* emcs_va */
 #define CCCI_IOC_CLR_HEADER			\
@@ -311,7 +303,7 @@ extern struct ccci_ccb_config ccb_configs[];
 #define C2K_PCM_TX_Q		1
 #define C2K_PCM_RX_Q		1
 
-typedef enum {
+enum CCCI_CH {
 	CCCI_CONTROL_RX = 0,
 	CCCI_CONTROL_TX = 1,
 	CCCI_SYSTEM_RX = 2,
@@ -491,10 +483,6 @@ typedef enum {
 	CCCI_TCHE_TX			= 182,
 	CCCI_DISP_RX			= 183,
 	CCCI_DISP_TX			= 184,
-	CCCI_WIFI_RX			= 187,
-	CCCI_WIFI_TX			= 188,
-	CCCI_VTS_RX			= 189,
-	CCCI_VTS_TX			= 190,
 
 
 	CCCI_C2K_PPP_DATA, /* data ch for c2k */
@@ -518,7 +506,7 @@ typedef enum {
 	CCCI_MONITOR_CH_ID = 0xf0000000, /* for mdinit */
 	CCCI_FORCE_ASSERT_CH = 20090215,
 	CCCI_INVALID_CH_ID = 0xffffffff,
-} CCCI_CH;
+};
 
 enum c2k_channel {
 	CTRL_CH_C2K = 0,
@@ -586,9 +574,11 @@ enum md_bc_event {
 /* ========================================================================= */
 /* common API */
 /* ========================================================================= */
-void ccci_sysfs_add_md(int md_id, void *kobj);
-int ccci_register_dev_node(const char *name, int major_id, int minor);
+
 #ifdef FEATURE_SCP_CCCI_SUPPORT
 extern void fsm_scp_init0(void);
+#endif
+#ifdef CCCI_KMODULE_ENABLE
+int ccci_init(void);
 #endif
 #endif	/* __CCCI_CORE_H__ */

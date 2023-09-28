@@ -1,75 +1,24 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
-#ifndef __JPEG_DRV_6589_REG_H__
-#define __JPEG_DRV_6589_REG_H__
+#ifndef __JPEG_DRV_REG_H__
+#define __JPEG_DRV_REG_H__
 
 /* #include <mach/mt_reg_base.h> */
 
 /* #include <mach/sync_write.h> */
 #include <mt-plat/sync_write.h>
-
+#include <linux/io.h>
 #include "jpeg_drv.h"
 
 #define JPEG_ENC_BASE   jpeg_dev_get_encoder_base_VA()
 #define JPEG_DEC_BASE   jpeg_dev_get_decoder_base_VA()
 
-#define IMG_REG_WRITE(v, a) mt_reg_sync_writel(v, a)
+#define IMG_REG_WRITE(v, a) writel(v, (void __iomem *)a)
 
-#define IMG_REG_READ(v, a) ((v) = ioread32((void __iomem *)a))
-
-/* #define IMG_REG_READ(v,a) mt65xx_reg_sync_writew(v,a) */
-
-
-/********************************************************************/
-/* The following registers are for JPEG Encoder Registers on MT6589 */
-/********************************************************************/
-
-#define REG_JPEG_ENC_RSTB                           (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x100))
-#define REG_JPEG_ENC_CTRL                           (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x104))
-#define REG_JPEG_ENC_QUALITY                        (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x108))
-#define REG_JPEG_ENC_BLK_NUM                        (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x10C))
-#define REG_JPEG_ENC_BLK_CNT                        (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x110))
-#define REG_JPEG_ENC_INTERRUPT_STATUS               (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x11C))
-
-#define REG_JPEG_ENC_DST_ADDR0                      (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x120))
-#define REG_JPEG_ENC_DMA_ADDR0                      (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x124))
-#define REG_JPEG_ENC_STALL_ADDR0                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x128))
-
-#define REG_JPEG_ENC_OFFSET_ADDR                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x138))
-#define REG_JPEG_ENC_CURR_DMA_ADDR                  (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x13C))
-
-#define REG_JPEG_ENC_RST_MCU_NUM                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x150))
-#define REG_JPEG_ENC_IMG_SIZE                       (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x154))
-#define REG_JPEG_ENC_GULTRA_TRESH                   (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x158))
-
-#define REG_JPEG_ENC_DEBUG_INFO0                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x160))
-#define REG_JPEG_ENC_DEBUG_INFO1                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x164))
-#define REG_JPEG_ENC_TOTAL_CYCLE                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x168))
-#define REG_JPEG_ENC_BYTE_OFFSET_MASK               (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x16C))
-
-#define REG_JPEG_ENC_SRC_LUMA_ADDR                  (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x170))
-#define REG_JPEG_ENC_SRC_CHROMA_ADDR                (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x174))
-#define REG_JPEG_ENC_STRIDE                         (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x178))
-#define REG_JPEG_ENC_IMG_STRIDE                     (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x17C))
-#define REG_JPEG_ENC_MEM_CYCLE                      (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x208))
-
-#define REG_JPEG_ENC_SMI_DEBUG0                     (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x304))
-#define REG_JPEG_ENC_SMI_DEBUG1                     (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x308))
-#define REG_JPEG_ENC_SMI_DEBUG2                     (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x30C))
-#define REG_JPEG_ENC_SMI_DEBUG3                     (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x310))
-#define REG_JPEG_ENC_CODEC_SEL                      (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x314))
-#define REG_JPEG_ENC_ULTRA_THRES                    (*(volatile kal_uint32*)(JPEG_ENC_BASE + 0x318))
+#define IMG_REG_READ(a)     readl((void __iomem *)a)
 
 #define JPEG_ENC_REG_COUNT                          0x31C
 
@@ -78,45 +27,12 @@
 /* define JPEG Encoder Registers register field*/
 /********************************************************************/
 
-/* #define REG_JPEG_ENC_RSTB                           *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x100)  */
-/* #define REG_JPEG_ENC_CTRL                           *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x104)  */
-/* #define REG_JPEG_ENC_QUALITY                        *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x108)  */
-/* #define REG_JPEG_ENC_BLK_NUM                        *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x10C)  */
-/* #define REG_JPEG_ENC_BLK_CNT                        *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x110)  */
-/* #define REG_JPEG_ENC_INTERRUPT_STATUS               *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x11C)  */
+
 #define JPEG_DRV_ENC_INT_STATUS_DONE   0x01
 #define JPEG_DRV_ENC_INT_STATUS_STALL  0x02
 #define JPEG_DRV_ENC_INT_STATUS_VCODEC_IRQ  0x10
 #define JPEG_DRV_ENC_INT_STATUS_MASK_ALLIRQ 0x13
 #define JPEG_DRV_DEC_INT_STATUS_DEC_ERR   0x04
-
-
-
-/* #define REG_JPEG_ENC_DST_ADDR0                      *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x120)  */
-/* #define REG_JPEG_ENC_DMA_ADDR0                      *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x124)  */
-/* #define REG_JPEG_ENC_STALL_ADDR0                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x128)  */
-/*                                                                                                      */
-/* #define REG_JPEG_ENC_OFFSET_ADDR                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x138)  */
-/* #define REG_JPEG_ENC_CURR_DMA_ADDR                  *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x13C)  */
-/*                                                                                                      */
-/* #define REG_JPEG_ENC_RST_MCU_NUM                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x150)  */
-/* #define REG_JPEG_ENC_IMG_SIZE                       *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x154)  */
-/* #define REG_JPEG_ENC_GULTRA_TRESH                   *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x158)  */
-/*                                                                                                      */
-/*                                                                                                      */
-/* #define REG_JPEG_ENC_DEBUG_INFO0                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x160)  */
-/* #define REG_JPEG_ENC_DEBUG_INFO1                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x164)  */
-/* #define REG_JPEG_ENC_TOTAL_CYCLE                    *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x168)  */
-/* #define REG_JPEG_ENC_BYTE_OFFSET_MASK               *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x16C)  */
-/*                                                                                                      */
-/*                                                                                                      */
-/* #define REG_JPEG_ENC_SRC_LUMA_ADDR                  *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x170)  */
-/* #define REG_JPEG_ENC_SRC_CHROMA_ADDR                *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x174)  */
-/* #define REG_JPEG_ENC_STRIDE                         *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x178)  */
-/* #define REG_JPEG_ENC_IMG_STRIDE                     *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x17C)  */
-/* #define REG_JPEG_ENC_MEM_CYCLE                      *(volatile kal_uint32 *)(JPEG_ENC_BASE + 0x208)  */
-
-
 
 
 
@@ -166,61 +82,6 @@
 #define REG_ADDR_JPEG_ENC_ULTRA_THRES                    (JPEG_ENC_BASE + 0x318)
 
 #define REG_ADDR_JPEG_ENC_PASS2_RSTB                     (JPEG_ENC_BASE + 0x800)
-
-
-
-
-/********************************************************************/
-/* The following registers are for JPEG Decoder Registers on MT6589 */
-/********************************************************************/
-
-
-
-
-#define REG_JPGDEC_RESET                        (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0090))
-#define REG_JPGDEC_BRZ_FACTOR                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x00F8))
-#define REG_JPGDEC_DU_SAMPLE                    (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x00FC))
-#define REG_JPGDEC_DEST_ADDR0_Y                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0140))
-#define REG_JPGDEC_DEST_ADDR0_U                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0144))
-#define REG_JPGDEC_DEST_ADDR0_V                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0148))
-#define REG_JPGDEC_DEST_ADDR1_Y                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x014C))
-#define REG_JPGDEC_DEST_ADDR1_U                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0150))
-#define REG_JPGDEC_DEST_ADDR1_V                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0154))
-#define REG_JPGDEC_STRIDE_Y                     (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0158))
-#define REG_JPGDEC_STRIDE_UV                    (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x015C))
-#define REG_JPGDEC_IMG_STRIDE_Y                 (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0160))
-#define REG_JPGDEC_IMG_STRIDE_UV                (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0164))
-/* #define REG_JPGDEC_TOTAL_MCU_NUM                (*(volatile kal_uint32*) ( JPEG_DEC_BASE + 0x0168)) */
-#define REG_JPGDEC_WDMA_CTRL                    (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x016C))
-#define REG_JPGDEC_PAUSE_MCU_NUM                (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0170))
-#define REG_JPGDEC_OPERATION_MODE               (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x017C))
-#define REG_JPGDEC_DEBUG0                       (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0180))
-#define REG_JPGDEC_DEBUG1                       (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0184))
-#define REG_JPGDEC_FILE_ADDR                    (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0200))
-#define REG_JPGDEC_COMP_ID                      (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x020C))
-#define REG_JPGDEC_TOTAL_MCU_NUM                (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0210))
-#define REG_JPGDEC_COMP0_DATA_UNIT_NUM          (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0224))
-#define REG_JPGDEC_DU_CTRL                      (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x023C))
-#define REG_JPGDEC_TRIG                         (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0240))
-#define REG_JPGDEC_FILE_BRP                     (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0248))
-#define REG_JPGDEC_FILE_TOTAL_SIZE              (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x024C))
-#define REG_JPGDEC_QT_ID                        (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0270))
-#define REG_JPGDEC_INTERRUPT_STATUS             (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0274))
-#define REG_JPGDEC_STATUS                       (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0278))
-#define REG_JPGDEC_MCU_CNT                      (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0294))
-
-#define REG_JPGDEC_DCM_CTL                      (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0300))
-#define REG_JPGDEC_SMI_DEBUG0                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0304))
-#define REG_JPGDEC_SMI_DEBUG1                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0308))
-#define REG_JPGDEC_SMI_DEBUG2                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x030C))
-#define REG_JPGDEC_SMI_DEBUG3                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0310))
-#define REG_JPGDEC_ULTRA_THRES                  (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x0318))
-#define REG_JPGDEC_IRQ_EN                       (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x031C))
-
-#define REG_JPGDEC_DEBUG_MODE                   (*(volatile kal_uint32*) (JPEG_DEC_BASE + 0x00C8))
-
-
-
 
 
 /********************************************************************/
@@ -318,6 +179,7 @@
 #define REG_ADDR_JPGDEC_PAUSE_MCU_NUM                (JPEG_DEC_BASE + 0x0170)
 #define REG_ADDR_JPGDEC_OPERATION_MODE               (JPEG_DEC_BASE + 0x017C)
 #define REG_ADDR_JPGDEC_DEBUG0                       (JPEG_DEC_BASE + 0x0180)
+#define REG_ADDR_JPGDEC_DEBUG1                       (JPEG_DEC_BASE + 0x0184)
 #define REG_ADDR_JPGDEC_FILE_ADDR                    (JPEG_DEC_BASE + 0x0200)
 #define REG_ADDR_JPGDEC_COMP_ID                      (JPEG_DEC_BASE + 0x020C)
 #define REG_ADDR_JPGDEC_TOTAL_MCU_NUM                (JPEG_DEC_BASE + 0x0210)

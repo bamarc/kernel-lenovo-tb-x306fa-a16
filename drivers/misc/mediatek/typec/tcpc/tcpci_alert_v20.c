@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -25,10 +17,6 @@
 #ifdef CONFIG_USB_POWER_DELIVERY
 #include "inc/tcpci_event.h"
 #endif /* CONFIG_USB_POWER_DELIVERY */
-
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#include <linux/usb/class-dual-role.h>
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 
 /*
  * [BLOCK] TCPCI IRQ Handler
@@ -277,36 +265,6 @@ static int tcpci_alert_fault(struct tcpc_device *tcpc_dev)
 	return 0;
 }
 
-#if 0 /* alert_v10 */
-#ifdef CONFIG_TYPEC_CAP_LPM_WAKEUP_WATCHDOG
-static int tcpci_alert_wakeup(struct tcpc_device *tcpc_dev)
-{
-	if (tcpc_dev->tcpc_flags & TCPC_FLAGS_LPM_WAKEUP_WATCHDOG) {
-		TCPC_INFO("Wakeup\r\n");
-
-		if (tcpc_dev->typec_remote_cc[0] == TYPEC_CC_DRP_TOGGLING)
-			tcpc_enable_wakeup_timer(tcpc_dev, true);
-	}
-
-	return 0;
-}
-#endif /* CONFIG_TYPEC_CAP_LPM_WAKEUP_WATCHDOG */
-
-#ifdef CONFIG_TYPEC_CAP_RA_DETACH
-static int tcpci_alert_ra_detach(struct tcpc_device *tcpc_dev)
-{
-	if (tcpc_dev->tcpc_flags & TCPC_FLAGS_CHECK_RA_DETACHE) {
-		TCPC_DBG("RA_DETACH\r\n");
-
-		if (tcpc_dev->typec_remote_cc[0] == TYPEC_CC_DRP_TOGGLING)
-			tcpc_typec_enter_lpm_again(tcpc_dev);
-	}
-
-	return 0;
-}
-#endif /* CONFIG_TYPEC_CAP_RA_DETACH */
-#endif
-
 struct tcpci_alert_handler {
 	uint32_t bit_mask;
 	int (*handler)(struct tcpc_device *tcpc_dev);
@@ -370,7 +328,8 @@ static inline int __tcpci_alert(struct tcpc_device *tcpc_dev)
 
 #ifdef CONFIG_USB_PD_DBG_ALERT_STATUS
 	if (alert_status != 0)
-		TCPC_INFO("Alert:0x%04x\r\n", alert_status);
+		TCPC_INFO("Alert:0x%04x, Mask:0x%04x\r\n",
+			  alert_status, alert_mask);
 #endif /* CONFIG_USB_PD_DBG_ALERT_STATUS */
 
 	alert_status &= alert_mask;
@@ -380,8 +339,6 @@ static inline int __tcpci_alert(struct tcpc_device *tcpc_dev)
 
 	if (tcpc_dev->typec_role == TYPEC_ROLE_UNKNOWN)
 		return 0;
-
-	alert_status &= alert_mask;
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 	if (tcpc_dev->pd_transmit_state == PD_TX_STATE_WAIT_HARD_RESET) {
@@ -428,10 +385,10 @@ int tcpci_alert(struct tcpc_device *tcpc_dev)
 static inline void tcpci_attach_wake_lock(struct tcpc_device *tcpc)
 {
 #ifdef CONFIG_TCPC_ATTACH_WAKE_LOCK_TOUT
-	__pm_wakeup_event(&tcpc->attach_wake_lock,
+	__pm_wakeup_event(tcpc->attach_wake_lock,
 					     CONFIG_TCPC_ATTACH_WAKE_LOCK_TOUT);
 #else
-	__pm_stay_awake(&tcpc->attach_wake_lock);
+	__pm_stay_awake(tcpc->attach_wake_lock);
 #endif	/* CONFIG_TCPC_ATTACH_WAKE_LOCK_TOUT */
 }
 
@@ -460,7 +417,7 @@ int tcpci_set_wake_lock(
 			TCPC_DBG("wake_lock=0\r\n");
 			if (tcpc->typec_watchdog)
 				tcpci_set_intrst(tcpc, false);
-			__pm_relax(&tcpc->attach_wake_lock);
+			__pm_relax(tcpc->attach_wake_lock);
 		}
 		return 1;
 	}
@@ -483,12 +440,12 @@ static inline int tcpci_set_wake_lock_pd(
 		wake_lock_pd--;
 
 	if (wake_lock_pd == 0)
-		__pm_wakeup_event(&tcpc->dettach_temp_wake_lock, 5000);
+		__pm_wakeup_event(tcpc->dettach_temp_wake_lock, 5000);
 
 	tcpci_set_wake_lock(tcpc, wake_lock_pd, tcpc->wake_lock_user);
 
 	if (wake_lock_pd == 1)
-		__pm_relax(&tcpc->dettach_temp_wake_lock);
+		__pm_relax(tcpc->dettach_temp_wake_lock);
 
 	tcpc->wake_lock_pd = wake_lock_pd;
 	mutex_unlock(&tcpc->access_lock);
@@ -499,26 +456,37 @@ static inline int tcpci_report_usb_port_attached(struct tcpc_device *tcpc)
 {
 	TCPC_INFO("usb_port_attached\r\n");
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
 	switch (tcpc->typec_attach_new) {
 	case TYPEC_ATTACHED_SNK:
 	case TYPEC_ATTACHED_CUSTOM_SRC:
+	case TYPEC_ATTACHED_NORP_SRC:
 		tcpc->dual_role_pr = DUAL_ROLE_PROP_PR_SNK;
 		tcpc->dual_role_dr = DUAL_ROLE_PROP_DR_DEVICE;
 		tcpc->dual_role_mode = DUAL_ROLE_PROP_MODE_UFP;
 		tcpc->dual_role_vconn = DUAL_ROLE_PROP_VCONN_SUPPLY_NO;
+		tcpc->typec_caps.type = TYPEC_PORT_SNK;
+		tcpc->typec_caps.data = TYPEC_PORT_UFP;
+		typec_set_data_role(tcpc->typec_port, TYPEC_DEVICE);
+		typec_set_pwr_role(tcpc->typec_port, TYPEC_SINK);
+		typec_set_vconn_role(tcpc->typec_port, TYPEC_SINK);
 		break;
 	case TYPEC_ATTACHED_SRC:
 		tcpc->dual_role_pr = DUAL_ROLE_PROP_PR_SRC;
 		tcpc->dual_role_dr = DUAL_ROLE_PROP_DR_HOST;
 		tcpc->dual_role_mode = DUAL_ROLE_PROP_MODE_DFP;
 		tcpc->dual_role_vconn = DUAL_ROLE_PROP_VCONN_SUPPLY_YES;
+		tcpc->typec_caps.type = TYPEC_PORT_SRC;
+		tcpc->typec_caps.data = TYPEC_PORT_DFP;
+		typec_set_data_role(tcpc->typec_port, TYPEC_HOST);
+		typec_set_pwr_role(tcpc->typec_port, TYPEC_SOURCE);
+		typec_set_vconn_role(tcpc->typec_port, TYPEC_SOURCE);
 		break;
 	default:
 		break;
 	}
-	dual_role_instance_changed(tcpc->dr_usb);
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
+	/* set typec switch orientation */
+	typec_set_orientation(tcpc->typec_port, tcpc->typec_polarity ?
+			TYPEC_ORIENTATION_NORMAL : TYPEC_ORIENTATION_REVERSE);
 
 	tcpci_set_wake_lock_pd(tcpc, true);
 
@@ -541,13 +509,18 @@ static inline int tcpci_report_usb_port_detached(struct tcpc_device *tcpc)
 {
 	TCPC_INFO("usb_port_detached\r\n");
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
+	tcpc->typec_caps.type = TYPEC_PORT_DRP;
+	tcpc->typec_caps.data = TYPEC_PORT_DRD;
 	tcpc->dual_role_pr = DUAL_ROLE_PROP_PR_NONE;
 	tcpc->dual_role_dr = DUAL_ROLE_PROP_DR_NONE;
 	tcpc->dual_role_mode = DUAL_ROLE_PROP_MODE_NONE;
 	tcpc->dual_role_vconn = DUAL_ROLE_PROP_VCONN_SUPPLY_NO;
-	dual_role_instance_changed(tcpc->dr_usb);
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
+	typec_set_data_role(tcpc->typec_port, TYPEC_DEVICE);
+	typec_set_pwr_role(tcpc->typec_port, TYPEC_SINK);
+	typec_set_vconn_role(tcpc->typec_port, TYPEC_SINK);
+	typec_set_pwr_opmode(tcpc->typec_port, TYPEC_PWR_MODE_USB);
+	/* set typec switch orientation */
+	typec_set_orientation(tcpc->typec_port, TYPEC_ORIENTATION_NONE);
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 	/* MTK Only */
@@ -585,6 +558,8 @@ int tcpci_report_power_control_on(struct tcpc_device *tcpc)
 {
 	tcpci_set_wake_lock_pd(tcpc, true);
 
+	mutex_lock(&tcpc->access_lock);
+
 #ifdef CONFIG_TYPEC_CAP_AUTO_DISCHARGE
 
 #ifdef CONFIG_TCPC_AUTO_DISCHARGE_EXT
@@ -598,15 +573,21 @@ int tcpci_report_power_control_on(struct tcpc_device *tcpc)
 	tcpc_disable_timer(tcpc, TYPEC_RT_TIMER_AUTO_DISCHARGE);
 #endif	/* CONFIG_TYPEC_CAP_AUTO_DISCHARGE */
 
+	mutex_unlock(&tcpc->access_lock);
+
 	return 0;
 }
 
 int tcpci_report_power_control_off(struct tcpc_device *tcpc)
 {
+	mutex_lock(&tcpc->access_lock);
+
 #ifdef CONFIG_USB_POWER_DELIVERY
+#ifdef CONFIG_TYPEC_CAP_FORCE_DISCHARGE
 #ifdef CONFIG_TCPC_FORCE_DISCHARGE_IC
-	tcpci_disable_force_discharge(tcpc);
+	__tcpci_enable_force_discharge(tcpc, false, 0);
 #endif	/* CONFIG_TCPC_FORCE_DISCHARGE_IC */
+#endif	/* CONFIG_TYPEC_CAP_FORCE_DISCHARGE */
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
 #ifdef CONFIG_TYPEC_CAP_AUTO_DISCHARGE
@@ -617,6 +598,8 @@ int tcpci_report_power_control_off(struct tcpc_device *tcpc)
 
 	tcpc_enable_timer(tcpc, TYPEC_RT_TIMER_AUTO_DISCHARGE);
 #endif	/* CONFIG_TYPEC_CAP_AUTO_DISCHARGE */
+
+	mutex_unlock(&tcpc->access_lock);
 
 	tcpci_set_wake_lock_pd(tcpc, false);
 	return 0;

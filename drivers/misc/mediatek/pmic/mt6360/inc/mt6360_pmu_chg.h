@@ -1,17 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- *  drivers/misc/mediatek/pmic/mt6360/inc/mt6360_pmu_chg.h
- *
- *  Copyright (C) 2018 Mediatek Technology Corp.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __MT6360_PMU_CHG_H
@@ -33,8 +22,13 @@ struct mt6360_chg_platform_data {
 	u32 en_wdt;
 	u32 aicc_once;
 	u32 post_aicc;
+	u32 batoc_notify;
+	u32 bc12_sel;
 	const char *chg_name;
 };
+
+/* MT6360_PMU_CORE_CTRL2 : 0x06 */
+#define MT6360_MASK_SHIP_RST_DIS	BIT(0)
 
 /* MT6360_PMU_CHG_CTRL1 : 0x11 */
 #define MT6360_MASK_FORCE_SLEEP	BIT(3)
@@ -45,6 +39,7 @@ struct mt6360_chg_platform_data {
 #define MT6360_SHFT_OPA_MODE	(0)
 
 /* MT6360_PMU_CHG_CTRL2 : 0x12 */
+#define MT6360_MASK_SHIP_MODE	BIT(7)
 #define MT6360_MASK_IINLMTSEL	(0x0C)
 #define MT6360_SHFT_IINLMTSEL	(2)
 #define MT6360_MASK_TE_EN	BIT(4)
@@ -143,6 +138,10 @@ struct mt6360_chg_platform_data {
 #define MT6360_MASK_CHG_STAT	(0xC0)
 #define MT6360_SHFT_CHG_STAT	(6)
 #define MT6360_MASK_CHG_BATSYSUV	BIT(1)
+
+/* MT6360_PMU_TYPEC_OTP_CTRL: 0x51 */
+#define MT6360_MASK_TYPEC_OTP_SWEN	BIT(2)
+#define MT6360_MASK_TYPEC_OTP_EN	BIT(0)
 
 /* MT6360_PMU_ADC_CONFIG : 0x56 */
 #define MT6360_MASK_ZCV_EN	BIT(6)

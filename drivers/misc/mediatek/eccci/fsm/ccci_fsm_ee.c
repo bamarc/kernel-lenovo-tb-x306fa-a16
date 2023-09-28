@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "ccci_fsm_internal.h"
@@ -16,22 +8,33 @@
 #if defined(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
-#include "ccci_aee_handle.h"
 
 void mdee_set_ex_start_str(struct ccci_fsm_ee *ee_ctl,
 	unsigned int type, char *str)
 {
 	u64 ts_nsec;
 	unsigned long rem_nsec;
+	int ret = 0;
 
-	if (type == MD_FORCE_ASSERT_BY_AP_MPU)
-		snprintf(ee_ctl->ex_mpu_string, MD_EX_MPU_STR_LEN,
+	if (type == MD_FORCE_ASSERT_BY_AP_MPU) {
+		ret = snprintf(ee_ctl->ex_mpu_string, MD_EX_MPU_STR_LEN,
 			"EMI MPU VIOLATION: %s", str);
+		if (ret < 0 || ret >= MD_EX_MPU_STR_LEN) {
+			CCCI_ERROR_LOG(ee_ctl->md_id, FSM,
+				"%s-%d:snprintf fail,ret = %d\n", __func__, __LINE__, ret);
+			return;
+		}
+	}
 	ts_nsec = local_clock();
 	rem_nsec = do_div(ts_nsec, 1000000000);
-	snprintf(ee_ctl->ex_start_time, MD_EX_START_TIME_LEN,
+	ret = snprintf(ee_ctl->ex_start_time, MD_EX_START_TIME_LEN,
 		"AP detect MDEE time:%5lu.%06lu\n",
 		(unsigned long)ts_nsec, rem_nsec / 1000);
+	if (ret < 0 || ret >= MD_EX_START_TIME_LEN) {
+		CCCI_ERROR_LOG(ee_ctl->md_id, FSM,
+			"%s-%d:snprintf fail,ret = %d\n", __func__, __LINE__, ret);
+		return;
+	}
 	CCCI_MEM_LOG_TAG(ee_ctl->md_id, FSM, "%s\n",
 		ee_ctl->ex_start_time);
 }
@@ -41,6 +44,11 @@ void fsm_md_bootup_timeout_handler(struct ccci_fsm_ee *ee_ctl)
 	struct ccci_mem_layout *mem_layout
 		= ccci_md_get_mem(ee_ctl->md_id);
 
+	if (mem_layout == NULL) {
+		CCCI_NORMAL_LOG(ee_ctl->md_id, FSM,
+			"invalid  mem_layout\n");
+		return;
+	}
 	CCCI_NORMAL_LOG(ee_ctl->md_id, FSM,
 		"Dump MD image memory\n");
 	ccci_mem_dump(ee_ctl->md_id,
@@ -86,9 +94,13 @@ void fsm_md_exception_stage(struct ccci_fsm_ee *ee_ctl, int stage)
 				SMEM_USER_RAW_MDSS_DBG);
 		struct ccci_modem *md = ccci_md_get_modem_by_id(ee_ctl->md_id);
 
+		if (mem_layout == NULL) {
+			CCCI_ERROR_LOG(md_id, FSM, "ccci_md_get_mem fail!\n");
+			return;
+		}
 		CCCI_ERROR_LOG(md_id, FSM, "MD exception stage 1!\n");
 #if defined(CONFIG_MTK_AEE_FEATURE)
-		ccci_tracing_off();
+		tracing_off();
 #endif
 		CCCI_MEM_LOG_TAG(md_id, FSM,
 			"MD exception stage 1! ee=%x\n",
@@ -307,7 +319,7 @@ void fsm_ee_message_handler(struct ccci_fsm_ee *ee_ctl, struct sk_buff *skb)
 		CCCI_ERROR_LOG(ee_ctl->md_id, FSM,
 			"AP/MD driver version mis-match\n");
 #ifdef CONFIG_MTK_AEE_FEATURE
-		ccci_aed_md_exception_api(NULL, 0, NULL,
+		aed_md_exception_api(NULL, 0, NULL,
 			0, "AP/MD driver version mis-match\n",
 			DB_OPT_DEFAULT);
 #endif
@@ -371,11 +383,7 @@ int fsm_ee_init(struct ccci_fsm_ee *ee_ctl)
 	ee_ctl->md_id = ctl->md_id;
 	spin_lock_init(&ee_ctl->ctrl_lock);
 	if (ee_ctl->md_id == MD_SYS1) {
-#if (MD_GENERATION >= 6292)
 		ret = mdee_dumper_v3_alloc(ee_ctl);
-#elif (MD_GENERATION == 6291)
-		ret = mdee_dumper_v2_alloc(ee_ctl);
-#endif
 	} else if (ee_ctl->md_id == MD_SYS3) {
 		ret = mdee_dumper_v1_alloc(ee_ctl);
 	}

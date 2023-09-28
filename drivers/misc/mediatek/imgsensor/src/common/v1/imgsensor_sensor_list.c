@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "kd_imgsensor.h"
@@ -43,7 +35,17 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 	SENSOR_DRVNAME_S5K5E9YX_MIPI_RAW,
 	S5K5E9YX_MIPI_RAW_SensorInit},
 #endif
+#if defined(OV5675_MIPI_RAW)
+	{OV5675_SENSOR_ID,
+	SENSOR_DRVNAME_OV5675_MIPI_RAW,
+	OV5675_MIPI_RAW_SensorInit},
+#endif
 	/*IMX*/
+#if defined(IMX519_MIPI_RAW)
+	{IMX519_SENSOR_ID,
+	SENSOR_DRVNAME_IMX519_MIPI_RAW,
+	IMX519_MIPI_RAW_SensorInit},
+#endif
 #if defined(IMX499_MIPI_RAW)
 		{IMX499_SENSOR_ID,
 		SENSOR_DRVNAME_IMX499_MIPI_RAW,
@@ -179,6 +181,10 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 	{OV13B10_SENSOR_ID,
 	SENSOR_DRVNAME_OV13B10_MIPI_RAW,
 	OV13B10_MIPI_RAW_SensorInit},
+#endif
+#if defined(OV13870_MIPI_RAW)
+	{OV13870_SENSOR_ID, SENSOR_DRVNAME_OV13870_MIPI_RAW,
+		OV13870_MIPI_RAW_SensorInit},
 #endif
 #if defined(OV13850_MIPI_RAW)
 	{OV13850_SENSOR_ID,
@@ -625,6 +631,14 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 	SENSOR_DRVNAME_GC2375H_MIPI_RAW,
 	GC2375H_MIPI_RAW_SensorInit},
 #endif
+#if defined(GC2365_MIPI_RAW)
+	{GC2365_SENSOR_ID, SENSOR_DRVNAME_GC2365_MIPI_RAW,
+		GC2365_MIPI_RAW_SensorInit},
+#endif
+#if defined(GC2366_MIPI_RAW)
+	{GC2366_SENSOR_ID, SENSOR_DRVNAME_GC2366_MIPI_RAW,
+		GC2366_MIPI_RAW_SensorInit},
+#endif
 #if defined(GC2355_MIPI_RAW)
 	{GC2355_SENSOR_ID,
 	SENSOR_DRVNAME_GC2355_MIPI_RAW,
@@ -748,6 +762,11 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 	{T8EV5_SENSOR_ID,
 	SENSOR_DRVNAME_T8EV5_YUV,
 	T8EV5_YUV_SensorInit},
+#endif
+	/*Test*/
+#if defined(OV8856_MIPI_RAW_5MP)
+	{OV8856_SENSOR_ID, SENSOR_DRVNAME_OV8856_MIPI_RAW_5MP,
+		OV8856_MIPI_RAW_SensorInit},
 #endif
 
 	/*  ADD sensor driver before this line */

@@ -1,15 +1,6 @@
-/*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// Copyright (c) 2016 MediaTek Inc.
 
 #include <audio_ipi_dma.h>
 
@@ -65,7 +56,7 @@
 #undef ipi_dbg
 #endif
 
-#if 0
+#ifdef DEBUG_IPI
 #define ipi_dbg(x...) pr_info(x)
 #else
 #define ipi_dbg(x...)
@@ -1355,7 +1346,7 @@ static int hal_dma_push(
 	uint32_t *p_idx_msg)
 {
 	int retval = 0;
-#if 0
+#ifdef DEBUG_IPI
 	uint32_t i = 0;
 #endif
 
@@ -1394,7 +1385,7 @@ static int hal_dma_push(
 			 p_ipi_msg->dma_info.data_size,
 			 p_ipi_msg->dma_info.rw_idx);
 
-#if 0
+#ifdef DEBUG_IPI
 	for (i = 0; i < p_ipi_msg->dma_info.data_size; i++)
 		pr_info("%d", msg_queue->tmp_buf_d2k[i]);
 #endif
@@ -1639,7 +1630,7 @@ int audio_ipi_dma_msg_to_hal(struct ipi_msg_t *p_ipi_msg)
 		return -EFAULT;
 	}
 
-#if 0
+#ifdef DEBUG_IPI
 	DUMP_IPI_MSG("dma dsp -> kernel", p_ipi_msg);
 #endif
 
@@ -1689,7 +1680,7 @@ size_t audio_ipi_dma_msg_read(void __user *buf, size_t count)
 	}
 	p_ipi_msg = &msg_queue->msg[idx_msg];
 
-#if 0
+#ifdef DEBUG_IPI
 	DUMP_IPI_MSG("dma kernel -> hal", p_ipi_msg);
 #endif
 

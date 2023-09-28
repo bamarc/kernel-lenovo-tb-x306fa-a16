@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -84,7 +77,7 @@ struct thermal_zone_device *thermal, unsigned long *t)
  *101B: 0.25x tREFI, 0.25x tREFIpb, 0.25x tREFW, do not de-rate SDRAM AC timing
  *110B: 0.25x tREFI, 0.25x tREFIpb, 0.25x tREFW, de-rate SDRAM
  */
-	mtktsdram_dprintk("[mtktsdram_get_temp]\n");
+	mtktsdram_dprintk("[%s]\n", __func__);
 	t1 = read_dram_temperature(CHANNEL_A);
 	t2 = read_dram_temperature(CHANNEL_B);
 
@@ -124,11 +117,11 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
 		mtktsdram_dprintk(
-			"[mtktsdram_bind] error binding cooling dev\n");
+			"[%s] error binding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtktsdram_dprintk("[mtktsdram_bind] binding OK, %d\n", table_val);
+	mtktsdram_dprintk("[%s] binding OK, %d\n", __func__, table_val);
 	return 0;
 }
 
@@ -162,11 +155,11 @@ static int mtktsdram_unbind(struct thermal_zone_device *thermal,
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtktsdram_dprintk(
-			"[mtktsdram_unbind] error unbinding cooling dev\n");
+			"[%s] error unbinding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtktsdram_dprintk("[mtktsdram_unbind] unbinding OK\n");
+	mtktsdram_dprintk("[%s] unbinding OK\n", __func__);
 	return 0;
 }
 
@@ -220,7 +213,7 @@ static struct thermal_zone_device_ops mtktsdram_dev_ops = {
 static int mtktsdram_sysrst_get_max_state(
 struct thermal_cooling_device *cdev, unsigned long *state)
 {
-	mtktsdram_dprintk("mtktsdram_sysrst_get_max_state!!!\n");
+	mtktsdram_dprintk("%s!!!\n", __func__);
 	*state = 1;
 	return 0;
 }
@@ -228,7 +221,7 @@ struct thermal_cooling_device *cdev, unsigned long *state)
 static int mtktsdram_sysrst_get_cur_state(
 struct thermal_cooling_device *cdev, unsigned long *state)
 {
-	mtktsdram_dprintk("mtktsdram_sysrst_get_cur_state = %d\n",
+	mtktsdram_dprintk("%s = %d\n", __func__,
 						cl_dev_sysrst_state);
 	*state = cl_dev_sysrst_state;
 	return 0;
@@ -237,7 +230,7 @@ struct thermal_cooling_device *cdev, unsigned long *state)
 static int mtktsdram_sysrst_set_cur_state(
 struct thermal_cooling_device *cdev, unsigned long state)
 {
-	mtktsdram_dprintk("mtktsdram_sysrst_set_cur_state = %d\n",
+	mtktsdram_dprintk("%s = %d\n", __func__,
 						cl_dev_sysrst_state);
 	cl_dev_sysrst_state = state;
 	if (cl_dev_sysrst_state == 1) {
@@ -273,7 +266,8 @@ static int mtktsdram_read(struct seq_file *m, void *v)
 {
 
 	seq_printf(m,
-		"[mtktsdram_read] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,trip_4_temp=%d,\n",
+		"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,trip_4_temp=%d,\n",
+		__func__,
 		trip_temp[0], trip_temp[1], trip_temp[2],
 		trip_temp[3], trip_temp[4]);
 
@@ -364,7 +358,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		&ptr_mtktsdram_data->time_msec) == 32) {
 
 		mtktsdram_dprintk(
-			"[mtktsdram_write] mtktsdram_unregister_thermal\n");
+			"[%s] mtktsdram_unregister_thermal\n", __func__);
 
 		down(&sem_mutex);
 		mtktsdram_unregister_thermal();
@@ -390,7 +384,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		mtktsdram_dprintk(
-			"[mtktsdram_write] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			"[%s] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			__func__,
 			g_THERMAL_TRIP[0], g_THERMAL_TRIP[1],
 			g_THERMAL_TRIP[2]);
 
@@ -405,7 +400,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			g_THERMAL_TRIP[9]);
 
 		mtktsdram_dprintk(
-			"[mtktsdram_write] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			"[%s] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			__func__,
 			g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
 
 		mtktsdram_dprintk(
@@ -418,7 +414,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		interval = ptr_mtktsdram_data->time_msec / 1000;
 
 		mtktsdram_dprintk(
-			"[mtktsdram_write] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			__func__,
 			trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
 
 		mtktsdram_dprintk(
@@ -430,7 +427,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 						trip_temp[9], interval * 1000);
 
 		mtktsdram_dprintk(
-			"[mtktsdram_write] mtktsdram_register_thermal\n");
+			"[%s] mtktsdram_register_thermal\n", __func__);
 
 		mtktsdram_register_thermal();
 		up(&sem_mutex);
@@ -439,14 +436,14 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		return count;
 	}
 
-	mtktsdram_dprintk("[mtktsdram_write] bad argument\n");
+	mtktsdram_dprintk("[%s] bad argument\n", __func__);
 	kfree(ptr_mtktsdram_data);
 	return -EINVAL;
 }
 
 static int mtktsdram_register_thermal(void)
 {
-	mtktsdram_dprintk("[mtktsdram_register_thermal]\n");
+	mtktsdram_dprintk("[%s]\n", __func__);
 
 	/* trips : trip 0~2 */
 	thz_dev = mtk_thermal_zone_device_register("mtktsdram", num_trip, NULL,
@@ -465,7 +462,7 @@ void mtktsdram_unregister_cooler(void)
 
 static void mtktsdram_unregister_thermal(void)
 {
-	mtktsdram_dprintk("[mtktsdram_unregister_thermal]\n");
+	mtktsdram_dprintk("[%s]\n", __func__);
 
 	if (thz_dev) {
 		mtk_thermal_zone_device_unregister(thz_dev);
@@ -493,7 +490,7 @@ static int __init mtktsdram_init(void)
 	struct proc_dir_entry *entry = NULL;
 	struct proc_dir_entry *mtktsdram_dir = NULL;
 
-	mtktsdram_dprintk("mtktsdram_init: Start\n");
+	mtktsdram_dprintk("%s: Start\n", __func__);
 
 	err = mtktsdram_register_cooler();
 	if (err)
@@ -525,7 +522,7 @@ err_unreg:
 
 static void __exit mtktsdram_exit(void)
 {
-	mtktsdram_dprintk("[mtktsdram_exit]\n");
+	mtktsdram_dprintk("[%s]\n", __func__);
 	mtktsdram_unregister_thermal();
 	mtktsdram_unregister_cooler();
 }

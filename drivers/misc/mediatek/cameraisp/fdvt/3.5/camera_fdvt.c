@@ -1,15 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
+
+/*****************************************************************************
+ * camera_fdvt.c - Linux FDVT Device Driver
+ *
+ * DESCRIPTION:
+ *     This file provid the other drivers FDVT relative functions
+ *
+ *****************************************************************************/
 
 #include <linux/init.h>
 #include <linux/module.h>
@@ -60,20 +60,14 @@
 #include <mach/mt_clkmgr.h>
 #endif
 
-#ifdef CONFIG_PM_WAKELOCKS
 #include <linux/pm_wakeup.h>
-#else
-#include <linux/wakelock.h>
-#endif
 
-#ifdef CONFIG_PM_WAKELOCKS
-struct wakeup_source fdvt_wake_lock;
-#else
-struct wake_lock fdvt_wake_lock;
-#endif
+struct wakeup_source *fdvt_wake_lock;
 
+#define FDVT_SMI_READY
+#ifdef FDVT_SMI_READY
 #include <smi_public.h>
-
+#endif
 #define FDVT_DEVNAME     "camera-fdvt"
 
 #define log_vrb(format, args...) \
@@ -380,15 +374,16 @@ static unsigned long us_to_jiffies(unsigned long us)
 /*=======================================================================*/
 #if LDVT_EARLY_PORTING_NO_CCF
 #else
+#ifdef FDVT_SMI_READY
 static inline void FD_Prepare_Enable_ccf_clock(void)
 {
 	int ret;
 
 	/*smi_bus_enable(SMI_LARB_IMGSYS0, "camera_fdvt");*/
 #if (MTK_FD_LARB == 1)
-	smi_bus_prepare_enable(SMI_LARB1_REG_INDX, "camera_fdvt", true);
+	smi_bus_prepare_enable(SMI_LARB1, "camera_fdvt");
 #else
-	smi_bus_prepare_enable(SMI_LARB2_REG_INDX, "camera_fdvt", true);
+	smi_bus_prepare_enable(SMI_LARB2, "camera_fdvt");
 #endif
 	ret = clk_prepare_enable(fd_clk.CG_IMGSYS_FDVT);
 	if (ret)
@@ -402,11 +397,12 @@ static inline void FD_Disable_Unprepare_ccf_clock(void)
 	clk_disable_unprepare(fd_clk.CG_IMGSYS_FDVT);
 	/*smi_bus_disable(SMI_LARB_IMGSYS0, "camera_fdvt");*/
 #if (MTK_FD_LARB == 1)
-	smi_bus_disable_unprepare(SMI_LARB1_REG_INDX, "camera_fdvt", true);
+	smi_bus_disable_unprepare(SMI_LARB1, "camera_fdvt");
 #else
-	smi_bus_disable_unprepare(SMI_LARB2_REG_INDX, "camera_fdvt", true);
+	smi_bus_disable_unprepare(SMI_LARB2, "camera_fdvt");
 #endif
 }
+#endif
 #endif
 
 static int mt_fdvt_clk_ctrl(int en)
@@ -422,10 +418,13 @@ static int mt_fdvt_clk_ctrl(int en)
 		FDVT_WR32(setReg, IMGSYS_CONFIG_BASE+0x4);
 	}
 #else
+#ifdef FDVT_SMI_READY
 	if (en)
 		FD_Prepare_Enable_ccf_clock();
 	else
 		FD_Disable_Unprepare_ccf_clock();
+#else
+#endif
 #endif
 	return 0;
 }
@@ -481,9 +480,9 @@ void FDVT_DUMPREG(void)
 	log_dbg("FDVT REG:\n ********************\n");
 
 	/* for(u4Index = 0; u4Index < 0x180; u4Index += 4) { */
-	for (u4Index = 0x158; u4Index < 0x180; u4Index += 4) {
+	for (u4Index = 0x0; u4Index < 0x180; u4Index += 4) {
 		u4RegValue = ioread32((void *)(FDVT_ADDR + u4Index));
-		log_dbg("+0x%x 0x%x\n", u4Index, u4RegValue);
+		log_dbg("0x%x 0x%x\n", u4Index, u4RegValue);
 	}
 }
 
@@ -620,11 +619,12 @@ static int FDVT_WaitIRQ(u32 *u4IRQMask)
 
 	timeout = wait_event_interruptible_timeout(
 		g_FDVTWQ, (g_FDVTIRQMSK & g_FDVTIRQ),
-	us_to_jiffies(15 * 1000000));
+	us_to_jiffies(1000000));
 
 	if (timeout == 0) {
 		log_err("wait_event_interruptible_timeout timeout, %d, %d\n",
 			g_FDVTIRQMSK, g_FDVTIRQ);
+		FDVT_DUMPREG();
 		FDVT_WR32(0x00030000, FDVT_START);  /* LDVT Disable */
 		FDVT_WR32(0x00000000, FDVT_START);  /* LDVT Disable */
 		return -EAGAIN;
@@ -934,19 +934,11 @@ static int FDVT_open(struct inode *inode, struct file *file)
 	g_drvOpened = 1;
 	spin_unlock(&g_spinLock);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_stay_awake(&fdvt_wake_lock);
-#else
-	wake_lock(&fdvt_wake_lock);
-#endif
+	__pm_stay_awake(fdvt_wake_lock);
 
 	mt_fdvt_clk_ctrl(1);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_relax(&fdvt_wake_lock);
-#else
-	wake_unlock(&fdvt_wake_lock);
-#endif
+	__pm_relax(fdvt_wake_lock);
 
 	if (pBuff != NULL)
 		log_dbg("pBuff is not null\n");
@@ -1004,19 +996,11 @@ static int FDVT_release(struct inode *inode, struct file *file)
 	FDVT_WR32(0x00000000, FDVT_INT_EN);
 	g_FDVTIRQ = ioread32((void *)FDVT_INT);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_stay_awake(&fdvt_wake_lock);
-#else
-	wake_lock(&fdvt_wake_lock);
-#endif
+	__pm_stay_awake(fdvt_wake_lock);
 
 	mt_fdvt_clk_ctrl(0);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_relax(&fdvt_wake_lock);
-#else
-	wake_unlock(&fdvt_wake_lock);
-#endif
+	__pm_relax(fdvt_wake_lock);
 
 	spin_lock(&g_spinLock);
 	g_drvOpened = 0;
@@ -1229,14 +1213,7 @@ static int FDVT_probe(struct platform_device *dev)
 	/* Initialize waitqueue */
 	init_waitqueue_head(&g_FDVTWQ);
 
-#ifdef CONFIG_PM_WAKELOCKS
-			wakeup_source_init(&fdvt_wake_lock,
-							"fdvt_lock_wakelock");
-#else
-			wake_lock_init(&fdvt_wake_lock,
-							WAKE_LOCK_SUSPEND,
-							"fdvt_lock_wakelock");
-#endif
+	fdvt_wake_lock = wakeup_source_register(NULL, "fdvt_lock_wakelock");
 
 	log_dbg("[FDVT_DEBUG] %s Done\n", __func__);
 
@@ -1251,19 +1228,11 @@ static int FDVT_remove(struct platform_device *dev)
 	FDVT_WR32(0x00000000, FDVT_INT_EN);
 	g_FDVTIRQ = ioread32((void *)FDVT_INT);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_stay_awake(&fdvt_wake_lock);
-#else
-	wake_lock(&fdvt_wake_lock);
-#endif
+	__pm_stay_awake(fdvt_wake_lock);
 
 	mt_fdvt_clk_ctrl(0);
 
-#ifdef CONFIG_PM_WAKELOCKS
-	__pm_relax(&fdvt_wake_lock);
-#else
-	wake_unlock(&fdvt_wake_lock);
-#endif
+	__pm_relax(fdvt_wake_lock);
 
 	device_destroy(FDVT_class, FDVT_devno);
 	class_destroy(FDVT_class);

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #ifndef __MDLA_DEBUG_H__
@@ -115,7 +107,6 @@ enum MDLA_DEBUG_MASK {
 	MDLA_DBG_DVFS = 0x80,
 };
 
-#ifdef CONFIG_MTK_MDLA_DEBUG
 extern u32 mdla_klog;
 #define mdla_debug(mask, ...) do { if (mdla_klog & mask) \
 		pr_debug(__VA_ARGS__); \
@@ -125,26 +116,6 @@ void mdla_dump_ce(struct command_entry *ce);
 void mdla_dump_buf(int mask, void *kva, int group, u32 size);
 void mdla_debugfs_init(void);
 void mdla_debugfs_exit(void);
-#else
-#define mdla_debug(mask, ...)
-static inline void mdla_dump_reg(void)
-{
-}
-static inline
-void mdla_dump_ce(struct command_entry *ce)
-{
-}
-static inline
-void mdla_dump_buf(int mask, void *kva, int group, u32 size)
-{
-}
-static inline void mdla_debugfs_init(void)
-{
-}
-static inline void mdla_debugfs_exit(void)
-{
-}
-#endif
 
 #define mdla_drv_debug(...) mdla_debug(MDLA_DBG_DRV, __VA_ARGS__)
 #define mdla_mem_debug(...) mdla_debug(MDLA_DBG_MEM, __VA_ARGS__)

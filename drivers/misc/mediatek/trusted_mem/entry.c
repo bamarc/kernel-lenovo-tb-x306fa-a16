@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define PR_FMT_HEADER_MUST_BE_INCLUDED_BEFORE_ALL_HDRS
@@ -34,28 +26,13 @@
 #include <linux/uaccess.h>
 #include <linux/unistd.h>
 #include <linux/version.h>
+#include <linux/sizes.h>
 
 #include "private/tmem_error.h"
 #include "private/tmem_utils.h"
 #include "private/tmem_device.h"
 #include "private/tmem_priv.h"
 #include "private/tmem_cfg.h"
-
-bool is_shared_device_region_busy(enum TRUSTED_MEM_TYPE mem_type)
-{
-	struct trusted_mem_device *mem_device =
-		get_trusted_mem_device(mem_type);
-	struct trusted_mem_device *shared_device;
-
-	if (unlikely(INVALID(mem_device)))
-		return false;
-	if (likely(INVALID(mem_device->shared_trusted_mem_device)))
-		return false;
-
-	shared_device = (struct trusted_mem_device *)
-				mem_device->shared_trusted_mem_device;
-	return get_device_busy_status(shared_device);
-}
 
 static bool is_invalid_hooks(struct trusted_mem_device *mem_device)
 {
@@ -91,7 +68,7 @@ int tmem_core_session_open(enum TRUSTED_MEM_TYPE mem_type)
 
 	return mem_device->peer_mgr->mgr_sess_open(
 		mem_device->peer_ops, &mem_device->peer_mgr->peer_mgr_data,
-		mem_device->peer_priv);
+		mem_device->dev_desc);
 }
 
 int tmem_core_session_close(enum TRUSTED_MEM_TYPE mem_type)
@@ -108,7 +85,7 @@ int tmem_core_session_close(enum TRUSTED_MEM_TYPE mem_type)
 	return mem_device->peer_mgr->mgr_sess_close(
 		mem_device->configs.session_keep_alive_enable,
 		mem_device->peer_ops, &mem_device->peer_mgr->peer_mgr_data,
-		mem_device->peer_priv);
+		mem_device->dev_desc);
 }
 
 int tmem_core_ssmr_allocate(enum TRUSTED_MEM_TYPE mem_type)
@@ -126,7 +103,7 @@ int tmem_core_ssmr_allocate(enum TRUSTED_MEM_TYPE mem_type)
 
 	return mem_device->ssmr_ops->offline(&region_pa, &region_size,
 					     mem_device->ssmr_feature_id,
-					     mem_device->peer_priv);
+					     mem_device->dev_desc);
 }
 
 int tmem_core_ssmr_release(enum TRUSTED_MEM_TYPE mem_type)
@@ -141,7 +118,7 @@ int tmem_core_ssmr_release(enum TRUSTED_MEM_TYPE mem_type)
 	}
 
 	return mem_device->ssmr_ops->online(mem_device->ssmr_feature_id,
-					    mem_device->peer_priv);
+					    mem_device->dev_desc);
 }
 
 static int min_chunk_size_check(enum TRUSTED_MEM_TYPE mem_type, u32 *size,
@@ -266,12 +243,6 @@ static int tmem_core_alloc_chunk_internal(enum TRUSTED_MEM_TYPE mem_type,
 	pr_debug("[%d] alloc sz req is %d (0x%x), align 0x%x, clean: %d\n",
 		 mem_type, size, size, alignment, clean);
 
-	if (unlikely(is_shared_device_region_busy(mem_type))) {
-		pr_err("%s:%d %d:mem device may not be registered!\n", __func__,
-		       __LINE__, mem_type);
-		return TMEM_SHARED_DEVICE_REGION_IS_BUSY;
-	}
-
 	if (likely(do_alignment_check)) {
 		mem_cfg = &mem_device->configs;
 		ret = parameter_checks_with_alignment_adjust(
@@ -287,7 +258,7 @@ static int tmem_core_alloc_chunk_internal(enum TRUSTED_MEM_TYPE mem_type,
 	ret = mem_device->peer_mgr->mgr_sess_mem_alloc(
 		alignment, size, refcount, sec_handle, owner, id, clean,
 		mem_device->peer_ops, &mem_device->peer_mgr->peer_mgr_data,
-		mem_device->peer_priv);
+		mem_device->dev_desc);
 	if (unlikely(ret)) {
 		pr_err("[%d] alloc chunk failed:%d, sz:0x%x, align:0x%x\n",
 		       mem_type, ret, size, alignment);
@@ -333,12 +304,6 @@ int tmem_core_unref_chunk(enum TRUSTED_MEM_TYPE mem_type, u32 sec_handle,
 
 	pr_debug("[%d] free handle is 0x%x\n", mem_type, sec_handle);
 
-	if (unlikely(is_shared_device_region_busy(mem_type))) {
-		pr_err("%s:%d %d:share region is already activated!\n",
-		       __func__, __LINE__, mem_type);
-		return TMEM_SHARED_DEVICE_REGION_IS_BUSY;
-	}
-
 	if (unlikely(!is_regmgr_region_on(mem_device->reg_mgr))) {
 		pr_err("[%d] regmgr region is still not online!\n", mem_type);
 		return TMEM_REGION_IS_NOT_READY_BEFORE_MEM_FREE_OPERATION;
@@ -346,7 +311,7 @@ int tmem_core_unref_chunk(enum TRUSTED_MEM_TYPE mem_type, u32 sec_handle,
 
 	ret = mem_device->peer_mgr->mgr_sess_mem_free(
 		sec_handle, owner, id, mem_device->peer_ops,
-		&mem_device->peer_mgr->peer_mgr_data, mem_device->peer_priv);
+		&mem_device->peer_mgr->peer_mgr_data, mem_device->dev_desc);
 	if (unlikely(ret)) {
 		pr_err("[%d] free chunk failed!\n", mem_type);
 		return ret;
@@ -403,12 +368,6 @@ int tmem_core_regmgr_online(enum TRUSTED_MEM_TYPE mem_type)
 	struct trusted_mem_device *mem_device =
 		get_trusted_mem_device(mem_type);
 
-	if (unlikely(is_shared_device_region_busy(mem_type))) {
-		pr_err("%s:%d %d:share region is already activated!\n",
-		       __func__, __LINE__, mem_type);
-		return TMEM_SHARED_DEVICE_REGION_IS_BUSY;
-	}
-
 	if (unlikely(INVALID(mem_device)))
 		return TMEM_OPERATION_NOT_REGISTERED;
 
@@ -419,12 +378,6 @@ int tmem_core_regmgr_offline(enum TRUSTED_MEM_TYPE mem_type)
 {
 	struct trusted_mem_device *mem_device =
 		get_trusted_mem_device(mem_type);
-
-	if (unlikely(is_shared_device_region_busy(mem_type))) {
-		pr_err("%s:%d %d:share region is already activated!\n",
-		       __func__, __LINE__, mem_type);
-		return TMEM_SHARED_DEVICE_REGION_IS_BUSY;
-	}
 
 	if (unlikely(INVALID(mem_device)))
 		return TMEM_OPERATION_NOT_REGISTERED;
@@ -449,7 +402,7 @@ u32 tmem_core_get_min_chunk_size(enum TRUSTED_MEM_TYPE mem_type)
 		get_trusted_mem_device(mem_type);
 
 	if (unlikely(INVALID(mem_device)))
-		return SIZE_4K;
+		return SZ_4K;
 
 	return mem_device->configs.minimal_chunk_size;
 }
@@ -458,23 +411,23 @@ static int get_max_pool_size(enum TRUSTED_MEM_TYPE mem_type)
 {
 	switch (mem_type) {
 	case TRUSTED_MEM_SVP:
-		return SIZE_256M;
+		return SZ_256M;
 	case TRUSTED_MEM_PROT:
-		return SIZE_128M;
+		return SZ_128M;
 	case TRUSTED_MEM_WFD:
-		return SIZE_64M;
-	case TRUSTED_MEM_SVP_VIRT_2D_FR:
-		return SIZE_16M;
+		return SZ_64M;
+	case TRUSTED_MEM_2D_FR:
+		return SZ_16M;
 	case TRUSTED_MEM_HAPP:
-		return SIZE_16M;
+		return SZ_16M;
 	case TRUSTED_MEM_HAPP_EXTRA:
-		return SIZE_96M;
+		return (SZ_32M + SZ_64M);
 	case TRUSTED_MEM_SDSP:
-		return SIZE_16M;
+		return SZ_16M;
 	case TRUSTED_MEM_SDSP_SHARED:
-		return SIZE_16M;
+		return SZ_16M;
 	default:
-		return SIZE_4K;
+		return SZ_4K;
 	}
 }
 
@@ -485,7 +438,7 @@ u32 tmem_core_get_max_pool_size(enum TRUSTED_MEM_TYPE mem_type)
 	u32 mem_size;
 
 	if (unlikely(INVALID(mem_device)))
-		return SIZE_4K;
+		return SZ_4K;
 
 	mem_size = mem_device->peer_mgr->peer_mgr_data.mem_size_runtime;
 	if (IS_ZERO(mem_size))
@@ -518,9 +471,9 @@ bool is_mtee_mchunks(enum TRUSTED_MEM_TYPE mem_type)
 	case TRUSTED_MEM_SDSP:
 		return true;
 	case TRUSTED_MEM_SDSP_SHARED:
-#if defined(CONFIG_MTK_SDSP_SHARED_MEM_SUPPORT)                                \
-	&& (defined(CONFIG_MTK_SDSP_SHARED_PERM_MTEE_TEE)                      \
-	    || defined(CONFIG_MTK_SDSP_SHARED_PERM_VPU_MTEE_TEE))
+#if IS_ENABLED(CONFIG_MTK_SDSP_SHARED_MEM_SUPPORT)                             \
+	&& (IS_ENABLED(CONFIG_MTK_SDSP_SHARED_PERM_MTEE_TEE)                   \
+	    || IS_ENABLED(CONFIG_MTK_SDSP_SHARED_PERM_VPU_MTEE_TEE))
 		return true;
 #else
 		return false;

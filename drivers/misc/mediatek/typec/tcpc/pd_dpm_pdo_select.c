@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Power Delivery Core Driver
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "inc/pd_dpm_pdo_select.h"
@@ -195,9 +185,9 @@ static inline bool dpm_is_valid_pdo_pair(struct dpm_pdo_info_t *sink,
 		return false;
 
 	if (policy & DPM_CHARGING_POLICY_IGNORE_MISMATCH_CURR)
-		return sink->ma <= source->ma;
+		return true;
 
-	return true;
+	return sink->ma <= source->ma;
 }
 
 static bool dpm_select_pdo_from_max_power(
@@ -228,10 +218,10 @@ static bool dpm_select_pdo_from_max_power(
 	if ((!overload) && (uw == select_info->max_uw)) {
 		if (select_info->policy &
 			DPM_CHARGING_POLICY_PREFER_LOW_VOLTAGE)
-			overload |= (source->vmax < select_info->cur_mv);
+			overload = (source->vmax < select_info->cur_mv);
 		else if (select_info->policy &
 			DPM_CHARGING_POLICY_PREFER_HIGH_VOLTAGE)
-			overload |= (source->vmax > select_info->cur_mv);
+			overload = (source->vmax > select_info->cur_mv);
 	}
 
 	if (overload) {
@@ -256,7 +246,7 @@ static bool dpm_select_pdo_from_pps(
 	int uw, diff_mv;
 	const int tolerance = 300;	/* 5900 * 5% */
 
-	if (sink->type != DPM_PDO_TYPE_FIXED ||
+	if (sink->type != DPM_PDO_TYPE_APDO ||
 			source->type != DPM_PDO_TYPE_APDO)
 		return false;
 
@@ -269,7 +259,7 @@ static bool dpm_select_pdo_from_pps(
 	if (sink->vmin < source->vmin)
 		return false;
 
-	if (select_info->policy & DPM_CHARGING_POLICY_IGNORE_MISMATCH_CURR) {
+	if (!(select_info->policy & DPM_CHARGING_POLICY_IGNORE_MISMATCH_CURR)) {
 		if (source->ma < sink->ma)
 			return false;
 	}
@@ -307,15 +297,13 @@ typedef bool (*dpm_select_pdo_fun)(
 	struct dpm_pdo_info_t *sink, struct dpm_pdo_info_t *source);
 
 bool dpm_find_match_req_info(struct dpm_rdo_info_t *req_info,
-		uint32_t snk_pdo, int cnt, uint32_t *src_pdos,
+		struct dpm_pdo_info_t *sink, int cnt, uint32_t *src_pdos,
 		int min_uw, uint32_t policy)
 {
 	int i;
 	struct dpm_select_info_t select;
-	struct dpm_pdo_info_t sink, source;
+	struct dpm_pdo_info_t source;
 	dpm_select_pdo_fun select_pdo_fun;
-
-	dpm_extract_pdo_info(snk_pdo, &sink);
 
 	select.pos = 0;
 	select.cur_mv = 0;
@@ -351,7 +339,7 @@ bool dpm_find_match_req_info(struct dpm_rdo_info_t *req_info,
 	for (i = 0; i < cnt; i++) {
 		dpm_extract_pdo_info(src_pdos[i], &source);
 
-		if (select_pdo_fun(&select, &sink, &source))
+		if (select_pdo_fun(&select, sink, &source))
 			select.pos = i+1;
 	}
 
@@ -363,23 +351,23 @@ bool dpm_find_match_req_info(struct dpm_rdo_info_t *req_info,
 		req_info->vmax = source.vmax;
 		req_info->vmin = source.vmin;
 
-		if (sink.type == DPM_PDO_TYPE_BAT)
-			req_info->mismatch = select.max_uw < sink.uw;
+		if (sink->type == DPM_PDO_TYPE_BAT)
+			req_info->mismatch = select.max_uw < sink->uw;
 		else
-			req_info->mismatch = source.ma < sink.ma;
+			req_info->mismatch = source.ma < sink->ma;
 
 		if (source.type == DPM_PDO_TYPE_BAT) {
-			req_info->max_uw = sink.uw;
+			req_info->max_uw = sink->uw;
 			req_info->oper_uw = select.max_uw;
 		} else {
-			req_info->max_ma = sink.ma;
-			req_info->oper_ma = MIN(sink.ma, source.ma);
+			req_info->max_ma = sink->ma;
+			req_info->oper_ma = MIN(sink->ma, source.ma);
 		}
 
 #ifdef CONFIG_USB_PD_REV30_PPS_SINK
 		if (source.type == DPM_PDO_TYPE_APDO) {
-			req_info->vmax = sink.vmax;
-			req_info->vmin = sink.vmin;
+			req_info->vmax = sink->vmax;
+			req_info->vmin = sink->vmin;
 		}
 #endif	/* CONFIG_USB_PD_REV30_PPS_SINK */
 

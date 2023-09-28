@@ -1,14 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #ifndef __EMI_CTRL_H__
@@ -35,8 +28,10 @@ extern unsigned int get_rank_size(unsigned int rank_index);
 extern void __iomem *mt_cen_emi_base_get(void);
 extern void __iomem *mt_emi_base_get(void);
 extern void __iomem *mt_chn_emi_base_get(unsigned int channel_index);
-extern void __iomem *mt_emi_mpu_base_get(void);
+
 extern void __iomem *mt_emi_dbg_base_get(unsigned int index);
+extern void __iomem *mt_emi_mpu_base_get(void);
 extern void resume_decs(void __iomem *CEN_EMI_BASE);
 
+extern unsigned int mt_emi_dcm_config(void);
 #endif /* __EMI_CTRL_H__ */

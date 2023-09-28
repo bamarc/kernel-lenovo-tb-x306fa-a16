@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 
@@ -32,7 +24,6 @@
 #include "ddp_dsi.h"
 #include "disp_drv_log.h"
 #include "primary_display.h"
-#include "smi_debug.h"
 #include "disp_lowpower.h"
 #include "layering_rule.h"
 
@@ -232,7 +223,7 @@ irqreturn_t disp_irq_handler(int irq, void *dev_id)
 	} else if (irq == ddp_get_module_irq(DISP_MODULE_OVL0) ||
 		irq == ddp_get_module_irq(DISP_MODULE_OVL0_2L)) {
 /*
- *		cervino not use this module
+ *		mt6765 not use this module
  *		irq == ddp_get_module_irq(DISP_MODULE_OVL1_2L)) {
  */
 		module = disp_irq_to_module(irq);
@@ -360,6 +351,7 @@ irqreturn_t disp_irq_handler(int irq, void *dev_id)
 			rdma_start_time[index] = sched_clock();
 			DDPIRQ("IRQ: RDMA%d frame start!\n", index);
 			rdma_start_irq_cnt[index]++;
+			primary_display_wakeup_pf_thread();
 		}
 		if (reg_val & (1 << 3)) {
 			mmprofile_log_ex(

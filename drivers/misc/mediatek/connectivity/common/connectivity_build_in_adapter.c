@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef DFT_TAG
@@ -30,10 +22,9 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/trace_events.h>
 
 #include <linux/interrupt.h>
-#include <pinctrl-mtk-common.h>
-
 #ifdef CONFIG_MTK_MT6306_GPIO_SUPPORT
 #include <mtk_6306_gpio.h>
 #endif
@@ -42,19 +33,11 @@
 #include <mtk_clkbuf_ctl.h>
 #endif
 
-/* PMIC */
-#if defined(CONFIG_MTK_PMIC_CHIP_MT6359)
-#include <mtk_pmic_api_buck.h>
-#endif
-#include <upmu_common.h>
-
 /* MMC */
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
 #include <sdio_ops.h>
 
-#include "mtk_spm_resource_req.h"
-#include <mtk_sleep.h>
 
 #ifdef CONFIG_ARCH_MT6570
 #define CPU_BOOST y
@@ -73,66 +56,31 @@
 #include "mtk_ppm_api.h"
 #endif
 
-phys_addr_t gConEmiPhyBase;
-EXPORT_SYMBOL(gConEmiPhyBase);
-unsigned long long gConEmiSize;
-EXPORT_SYMBOL(gConEmiSize);
-
-phys_addr_t gWifiRsvMemPhyBase;
-EXPORT_SYMBOL(gWifiRsvMemPhyBase);
-unsigned long long gWifiRsvMemSize;
-EXPORT_SYMBOL(gWifiRsvMemSize);
-
-/*Reserved memory by device tree!*/
-
-int reserve_memory_consys_fn(struct reserved_mem *rmem)
-{
-	pr_info(DFT_TAG "[W]%s: name: %s,base: 0x%llx,size: 0x%llx\n",
-		__func__, rmem->name, (unsigned long long)rmem->base,
-		(unsigned long long)rmem->size);
-	gConEmiPhyBase = rmem->base;
-	gConEmiSize = rmem->size;
-	return 0;
-}
-
-RESERVEDMEM_OF_DECLARE(reserve_memory_test, "mediatek,consys-reserve-memory",
-			reserve_memory_consys_fn);
-
-int reserve_memory_wifi_fn(struct reserved_mem *rmem)
-{
-	pr_info(DFT_TAG "[W]%s: name: %s,base: 0x%llx,size: 0x%llx\n",
-		__func__, rmem->name, (unsigned long long)rmem->base,
-		(unsigned long long)rmem->size);
-	gWifiRsvMemPhyBase = rmem->base;
-	gWifiRsvMemSize = rmem->size;
-	return 0;
-}
-RESERVEDMEM_OF_DECLARE(reserve_memory_wifi, "mediatek,wifi-reserve-memory",
-		       reserve_memory_wifi_fn);
+#ifndef TASK_STATE_TO_CHAR_STR
+#define TASK_STATE_TO_CHAR_STR "RSDTtXZxKWPNn"
+#endif
 
 void connectivity_export_show_stack(struct task_struct *tsk, unsigned long *sp)
 {
+#ifdef CFG_CONNADP_BUILD_IN
 	show_stack(tsk, sp);
+#else
+	pr_info("%s not support in connadp.ko\n", __func__);
+#endif
 }
 EXPORT_SYMBOL(connectivity_export_show_stack);
 
 void connectivity_export_tracing_record_cmdline(struct task_struct *tsk)
 {
+#ifdef CONFIG_TRACING
+#ifdef CFG_CONNADP_BUILD_IN
 	tracing_record_cmdline(tsk);
+#else
+	pr_info("%s not support in connadp.ko\n", __func__);
+#endif
+#endif
 }
 EXPORT_SYMBOL(connectivity_export_tracing_record_cmdline);
-
-unsigned int connectivity_export_slp_get_wake_reason(void)
-{
-	return slp_get_wake_reason();
-}
-EXPORT_SYMBOL(connectivity_export_slp_get_wake_reason);
-
-unsigned int connectivity_export_spm_get_last_wakeup_src(void)
-{
-	return spm_get_last_wakeup_src();
-}
-EXPORT_SYMBOL(connectivity_export_spm_get_last_wakeup_src);
 
 #ifdef CPU_BOOST
 bool connectivity_export_spm_resource_req(unsigned int user,
@@ -184,34 +132,6 @@ void connectivity_export_clk_buf_ctrl(enum clk_buf_id id, bool onoff)
 	clk_buf_ctrl(id, onoff);
 }
 EXPORT_SYMBOL(connectivity_export_clk_buf_ctrl);
-
-bool connectivity_export_is_clk_buf_from_pmic(void)
-{
-	return is_clk_buf_from_pmic();
-}
-EXPORT_SYMBOL(connectivity_export_is_clk_buf_from_pmic);
-
-void connectivity_export_clk_buf_show_status_info(void)
-{
-#if defined(CONFIG_MACH_MT6765) || \
-	defined(CONFIG_MACH_MT6761) || \
-	defined(CONFIG_MACH_MT6779)
-	clk_buf_show_status_info();
-#endif
-}
-EXPORT_SYMBOL(connectivity_export_clk_buf_show_status_info);
-
-int connectivity_export_clk_buf_get_xo_en_sta(/*enum xo_id id*/ int id)
-{
-#if defined(CONFIG_MACH_MT6765) || \
-	defined(CONFIG_MACH_MT6761) || \
-	defined(CONFIG_MACH_MT6779)
-	return clk_buf_get_xo_en_sta(id);
-#else
-	return KERNEL_CLK_BUF_CHIP_NOT_SUPPORT;
-#endif
-}
-EXPORT_SYMBOL(connectivity_export_clk_buf_get_xo_en_sta);
 #endif
 
 /*******************************************************************************
@@ -234,124 +154,17 @@ EXPORT_SYMBOL(connectivity_export_mt6306_set_gpio_dir);
 #endif
 
 /*******************************************************************************
- * PMIC
- ******************************************************************************/
-#ifdef CONNADP_HAS_PMIC_API
-void connectivity_export_pmic_config_interface(unsigned int RegNum,
-		unsigned int val, unsigned int MASK, unsigned int SHIFT)
-{
-	pmic_config_interface(RegNum, val, MASK, SHIFT);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_config_interface);
-
-void connectivity_export_pmic_read_interface(unsigned int RegNum,
-		unsigned int *val, unsigned int MASK, unsigned int SHIFT)
-{
-	pmic_read_interface(RegNum, val, MASK, SHIFT);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_read_interface);
-
-void connectivity_export_pmic_set_register_value(int flagname, unsigned int val)
-{
-	pmic_set_register_value(flagname, val);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_set_register_value);
-
-unsigned short connectivity_export_pmic_get_register_value(int flagname)
-{
-	return pmic_get_register_value(flagname);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_get_register_value);
-
-void connectivity_export_upmu_set_reg_value(unsigned int reg,
-		unsigned int reg_val)
-{
-	upmu_set_reg_value(reg, reg_val);
-}
-EXPORT_SYMBOL(connectivity_export_upmu_set_reg_value);
-
-#if defined(CONFIG_MTK_PMIC_CHIP_MT6359)
-int connectivity_export_pmic_ldo_vcn13_lp(int user,
-		int op_mode, unsigned char op_en, unsigned char op_cfg)
-{
-	return pmic_ldo_vcn13_lp(user, op_mode, op_en, op_cfg);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_ldo_vcn13_lp);
-
-int connectivity_export_pmic_ldo_vcn18_lp(int user,
-		int op_mode, unsigned char op_en, unsigned char op_cfg)
-{
-	return pmic_ldo_vcn18_lp(user, op_mode, op_en, op_cfg);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_ldo_vcn18_lp);
-
-int connectivity_export_pmic_ldo_vcn33_1_lp(int user,
-		int op_mode, unsigned char op_en, unsigned char op_cfg)
-{
-	return pmic_ldo_vcn33_1_lp(user, op_mode, op_en, op_cfg);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_ldo_vcn33_1_lp);
-
-int connectivity_export_pmic_ldo_vcn33_2_lp(int user,
-		int op_mode, unsigned char op_en, unsigned char op_cfg)
-{
-	return pmic_ldo_vcn33_2_lp(user, op_mode, op_en, op_cfg);
-}
-EXPORT_SYMBOL(connectivity_export_pmic_ldo_vcn33_2_lp);
-#endif
-#endif
-#ifdef CONNADP_HAS_UPMU_VCN_CTRL
-void connectivity_export_upmu_set_vcn_1v8_lp_mode_set(unsigned int val)
-{
-	upmu_set_vcn_1v8_lp_mode_set(val);
-}
-EXPORT_SYMBOL(connectivity_export_upmu_set_vcn_1v8_lp_mode_set);
-
-void connectivity_export_upmu_set_vcn28_on_ctrl(unsigned int val)
-{
-	upmu_set_vcn28_on_ctrl(val);
-}
-EXPORT_SYMBOL(connectivity_export_upmu_set_vcn28_on_ctrl);
-
-void connectivity_export_upmu_set_vcn33_on_ctrl_bt(unsigned int val)
-{
-	upmu_set_vcn33_on_ctrl_bt(val);
-}
-EXPORT_SYMBOL(connectivity_export_upmu_set_vcn33_on_ctrl_bt);
-
-void connectivity_export_upmu_set_vcn33_on_ctrl_wifi(unsigned int val)
-{
-	upmu_set_vcn33_on_ctrl_wifi(val);
-}
-EXPORT_SYMBOL(connectivity_export_upmu_set_vcn33_on_ctrl_wifi);
-#endif
-/*******************************************************************************
  * MMC
  ******************************************************************************/
 int connectivity_export_mmc_io_rw_direct(struct mmc_card *card,
 				int write, unsigned int fn,
 				unsigned int addr, u8 in, u8 *out)
 {
-	return mmc_io_rw_direct(card, write, fn, addr, in, out);
+	/* TODO: porting this function if sdio is used */
+	/* return mmc_io_rw_direct(card, write, fn, addr, in, out); */
+	return 0;
 }
 EXPORT_SYMBOL(connectivity_export_mmc_io_rw_direct);
-
-void connectivity_flush_dcache_area(void *addr, size_t len)
-{
-#ifdef CONFIG_ARM64
-	__flush_dcache_area(addr, len);
-#else
-	v7_flush_kern_dcache_area(addr, len);
-#endif
-}
-EXPORT_SYMBOL(connectivity_flush_dcache_area);
-
-void connectivity_arch_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
-				     struct iommu_ops *iommu, bool coherent)
-{
-	arch_setup_dma_ops(dev, dma_base, size, iommu, coherent);
-}
-EXPORT_SYMBOL(connectivity_arch_setup_dma_ops);
 
 /******************************************************************************
  * GPIO dump information
@@ -372,6 +185,7 @@ EXPORT_SYMBOL(connectivity_export_dump_gpio_info);
 
 void connectivity_export_dump_thread_state(const char *name)
 {
+#ifdef CFG_CONNADP_BUILD_IN
 	static const char stat_nam[] = TASK_STATE_TO_CHAR_STR;
 	struct task_struct *p;
 	int cpu;
@@ -412,11 +226,17 @@ void connectivity_export_dump_thread_state(const char *name)
 		break;
 	}
 	rcu_read_unlock();
+
+#else
+	pr_info("%s not support in connadp.ko\n", __func__);
+#endif
 }
 EXPORT_SYMBOL(connectivity_export_dump_thread_state);
 
 int connectivity_export_gpio_get_tristate_input(unsigned int pin)
 {
-	return gpio_get_tristate_input(pin);
+	return 0;
 }
 EXPORT_SYMBOL(connectivity_export_gpio_get_tristate_input);
+
+MODULE_LICENSE("GPL");

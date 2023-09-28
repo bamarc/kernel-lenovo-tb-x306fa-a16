@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef pr_fmt
@@ -38,6 +30,7 @@
 #include <linux/signal.h>
 #include <linux/sched.h>
 #include <linux/uidgid.h>
+#include <linux/sched/task.h>   /* put_task_struct */
 
 #define MAX_LEN	256
 #endif
@@ -249,7 +242,7 @@ static int _mtk_cl_sd_send_signal(void)
 		info.si_errno = 0;
 		info.si_code = 1;
 		info.si_addr = NULL;
-		ret = send_sig_info(SIGIO, &info, pg_task);
+		ret = do_send_sig_info(SIGIO, &info, pg_task, false);   //JOSH
 	}
 
 	if (ret != 0)
@@ -404,14 +397,14 @@ static int __init mtk_cooler_shutdown_init(void)
 		if (!dir_entry) {
 			mtk_cooler_shutdown_dprintk(
 				"%s mkdir /proc/driver/thermal failed\n",
-				__func__);
+						    __func__);
 			return 0;
 		}
 
 		entry =
 			proc_create("clsd_pid", 0664,
 					dir_entry,
-					&_cl_sd_pid_fops);
+				&_cl_sd_pid_fops);
 		if (!entry)
 			mtk_cooler_shutdown_dprintk(
 				"%s clsd_pid creation failed\n", __func__);
@@ -421,7 +414,7 @@ static int __init mtk_cooler_shutdown_init(void)
 		entry =
 			proc_create("clsd_rst", 0664,
 					dir_entry,
-					&_cl_sd_rst_fops);
+				&_cl_sd_rst_fops);
 		if (!entry)
 			mtk_cooler_shutdown_dprintk(
 				"%s clsd_rst creation failed\n", __func__);
@@ -431,7 +424,7 @@ static int __init mtk_cooler_shutdown_init(void)
 		entry =
 			proc_create("clsd_dbt", 0664,
 					dir_entry,
-					&_cl_sd_debouncet_fops);
+				&_cl_sd_debouncet_fops);
 		if (!entry)
 			mtk_cooler_shutdown_dprintk(
 				"%s clsd_dbt creation failed\n", __func__);

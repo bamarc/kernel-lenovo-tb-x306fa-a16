@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <asm/cacheflush.h>
@@ -485,7 +477,6 @@ int m4u_clean_pte(struct m4u_domain_t *domain,
 		}
 	}
 
-#if 1
 	if (size <= SZ_4K) {
 		if (!sync_entry_nr_sum)
 			M4UMSG(
@@ -500,7 +491,7 @@ int m4u_clean_pte(struct m4u_domain_t *domain,
 			"warning, not cache sync pte, mva:0x%x, size:0x%x, size_tmp:%u, nr:%llu\n",
 				mva, size, size_tmp, sync_entry_nr_sum);
 	}
-#endif
+
 	return 0;
 }
 
@@ -766,16 +757,16 @@ int m4u_map_64K(struct m4u_domain_t *m4u_domain,
 		else
 			pte_new = 1;
 	} else {
-	/*
-		if (unlikely((imu_pgd_val(*pgd) &
-				(~F_PGD_PA_PAGETABLE_MSK)) != pgprot)) {
-			write_unlock_domain(m4u_domain);
-			m4u_aee_print("%s: mva=0x%x, pgd=0x%x, pgprot=0x%x\n",
-					__func__, mva,
-					imu_pgd_val(*pgd), pgprot);
-			return -1;
-		}
-	*/
+/*
+ *		if (unlikely((imu_pgd_val(*pgd) &
+ *				(~F_PGD_PA_PAGETABLE_MSK)) != pgprot)) {
+ *			write_unlock_domain(m4u_domain);
+ *			m4u_aee_print("%s: mva=0x%x, pgd=0x%x, pgprot=0x%x\n",
+ *					__func__, mva,
+ *					imu_pgd_val(*pgd), pgprot);
+ *			return -1;
+ *		}
+ */
 		pte_new = 0;
 	}
 
@@ -857,17 +848,17 @@ int m4u_map_4K(struct m4u_domain_t *m4u_domain,
 		else
 			pte_new = 1;
 	} else {
-	/*
-		if (unlikely((imu_pgd_val(*pgd) &
-			(~F_PGD_PA_PAGETABLE_MSK)) != pgprot)) {
-			write_unlock_domain(m4u_domain);
-			m4u_aee_print
-				("%s: mva=0x%x, pgd=0x%x, pgprot=0x%x\n",
-					__func__, mva,
-					imu_pgd_val(*pgd), pgprot);
-			return -1;
-		}
-		*/
+/*
+ *		if (unlikely((imu_pgd_val(*pgd) &
+ *			(~F_PGD_PA_PAGETABLE_MSK)) != pgprot)) {
+ *			write_unlock_domain(m4u_domain);
+ *			m4u_aee_print
+ *				("%s: mva=0x%x, pgd=0x%x, pgprot=0x%x\n",
+ *					__func__, mva,
+ *					imu_pgd_val(*pgd), pgprot);
+ *			return -1;
+ *		}
+ */
 		pte_new = 0;
 	}
 
@@ -1194,12 +1185,14 @@ int m4u_unmap(struct m4u_domain_t *domain,
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS) || IS_ENABLED(CONFIG_PROC_FS)
 int m4u_debug_pgtable_show(struct seq_file *s, void *unused)
 {
 	m4u_dump_pgtable(s->private, s);
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_pgtable_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_pgtable_show, inode->i_private);
@@ -1211,10 +1204,32 @@ const struct file_operations m4u_debug_pgtable_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_pgtable_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_pgtable_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_pgtable_fops = {
+	.open = m4u_proc_pgtable_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
+#endif
 
 int m4u_pgtable_init(struct m4u_device *m4u_dev,
 		struct m4u_domain_t *m4u_domain, int m4u_id)
 {
+
+	if (m4u_id < 0 || m4u_id >= TOTAL_M4U_NUM) {
+		M4UMSG("%s: ERROR m4u_id:%d\n", __func__, m4u_id);
+		return 1;
+	}
+
 	/* ======= alloc pagetable======================= */
 	m4u_domain->pgd =
 	    dma_alloc_coherent(m4u_dev->pDev[m4u_id],
@@ -1244,6 +1259,7 @@ int m4u_pgtable_init(struct m4u_device *m4u_dev,
 			return -1;
 	}
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 	if (m4u_id == 0)
 		debugfs_create_file("pgtable_mm", 0644,
 			m4u_dev->debug_root, m4u_domain,
@@ -1252,6 +1268,22 @@ int m4u_pgtable_init(struct m4u_device *m4u_dev,
 		debugfs_create_file("pgtable_vpu", 0644,
 			m4u_dev->debug_root, m4u_domain,
 			&m4u_debug_pgtable_fops);
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+	if (m4u_id == 0)
+		proc_create_data("pgtable_mm",
+				 S_IFREG | 0644,
+				 m4u_dev->proc_root,
+				 &m4u_proc_pgtable_fops,
+				 m4u_domain);
+	else if (m4u_id == 1)
+		proc_create_data("pgtable_vpu",
+				 S_IFREG | 0644,
+				 m4u_dev->proc_root,
+				 &m4u_proc_pgtable_fops,
+				 m4u_domain);
+#endif
 
 	return 0;
 }

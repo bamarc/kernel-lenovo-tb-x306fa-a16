@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include "mdla_debug.h"
@@ -51,6 +43,9 @@
 #include <linux/spinlock.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
+#include <linux/sched/clock.h>
+#include <linux/dma-direct.h>
+#include <linux/pm_wakeup.h>
 
 #define DRIVER_NAME "mtk_mdla"
 #define DEVICE_NAME "mdlactl"
@@ -71,7 +66,7 @@ static long mdla_compat_ioctl(struct file *file,
 static int mdla_mmap(struct file *filp, struct vm_area_struct *vma);
 static int mdla_process_command(struct command_entry *ce);
 //static void mdla_timeup(unsigned long data);
-static void mdla_power_timeup(unsigned long data);
+static void mdla_power_timeup(struct timer_list *t);
 static void mdla_start_power_off(struct work_struct *work);
 
 /* TODO: move these global control vaiables into device specific data.
@@ -96,8 +91,7 @@ void *apu_mdla_gsm_base;
 
 int mdla_irq;
 
-//static DEFINE_TIMER(mdla_timer, mdla_timeup, 0, 0);
-static DEFINE_TIMER(mdla_power_timer, mdla_power_timeup, 0, 0);
+static DEFINE_TIMER(mdla_power_timer, mdla_power_timeup);
 
 static int majorNumber;
 static int numberOpens;
@@ -122,6 +116,28 @@ DEFINE_MUTEX(cmd_list_lock);
 static DECLARE_WAIT_QUEUE_HEAD(mdla_cmd_queue);
 static LIST_HEAD(cmd_list);
 static LIST_HEAD(cmd_fin_list);
+
+static struct wakeup_source *mdla_ws;
+static DEFINE_MUTEX(wakeup_lock);
+static int ws_cnt;
+
+static void mdla_wakeup_lock(void)
+{
+	mutex_lock(&wakeup_lock);
+	if (!ws_cnt && mdla_ws)
+		__pm_stay_awake(mdla_ws);
+	ws_cnt++;
+	mutex_unlock(&wakeup_lock);
+}
+
+static void mdla_wakeup_unlock(void)
+{
+	mutex_lock(&wakeup_lock);
+	ws_cnt--;
+	if (!ws_cnt && mdla_ws)
+		__pm_relax(mdla_ws);
+	mutex_unlock(&wakeup_lock);
+}
 
 u32 mdla_max_cmd_id(void)
 {
@@ -324,7 +340,7 @@ static void mdla_reset(int res)
 	mdla_reg_write(cfg_eng2, MREG_TOP_ENG2);
 	mdla_reg_write(cfg_eng11, MREG_TOP_ENG11);
 
-#ifdef CONFIG_MTK_MDLA_ION
+#ifdef CONFIG_MTK_ION
 	mdla_cfg_set(MDLA_AXI_CTRL_MASK, MDLA_AXI_CTRL);
 	mdla_cfg_set(MDLA_AXI_CTRL_MASK, MDLA_AXI1_CTRL);
 #endif
@@ -345,7 +361,7 @@ void mdla_reset_lock(int res)
 	spin_unlock_irqrestore(&hw_lock, flags);
 }
 
-static void mdla_power_timeup(unsigned long data)
+static void mdla_power_timeup(struct timer_list *t)
 {
 	schedule_work(&mdla_power_off_work);
 }
@@ -449,20 +465,20 @@ static int mdla_probe(struct platform_device *pdev)
 	/* Get iospace for MDLA Command */
 	apu_mdla_command = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 	if (!apu_mdla_command) {
-		dev_err(dev, "invalid address\n");
+		dev_info(dev, "invalid address\n");
 		return -ENODEV;
 	}
 	/* Get iospace for MDAL PMU */
 	apu_mdla_biu = platform_get_resource(pdev, IORESOURCE_MEM, 2);
 	if (!apu_mdla_biu) {
-		dev_err(dev, "apu_mdla_biu address\n");
+		dev_info(dev, "apu_mdla_biu address\n");
 		return -ENODEV;
 	}
 
 	/* Get iospace GSM */
 	apu_mdla_gsm = platform_get_resource(pdev, IORESOURCE_MEM, 3);
 	if (!apu_mdla_gsm) {
-		dev_err(dev, "apu_mdla_biu address\n");
+		dev_info(dev, "apu_mdla_biu address\n");
 		return -ENODEV;
 	}
 
@@ -483,7 +499,7 @@ static int mdla_probe(struct platform_device *pdev)
 	apu_mdla_config_top = ioremap_nocache(apu_mdla_config->start,
 			apu_mdla_config->end - apu_mdla_config->start + 1);
 	if (!apu_mdla_config_top) {
-		dev_err(dev, "mtk_mdla: Could not allocate iomem\n");
+		dev_info(dev, "mtk_mdla: Could not allocate iomem\n");
 		rc = -EIO;
 		return rc;
 	}
@@ -491,7 +507,7 @@ static int mdla_probe(struct platform_device *pdev)
 	apu_mdla_cmde_mreg_top = ioremap_nocache(apu_mdla_command->start,
 			apu_mdla_command->end - apu_mdla_command->start + 1);
 	if (!apu_mdla_cmde_mreg_top) {
-		dev_err(dev, "mtk_mdla: Could not allocate iomem\n");
+		dev_info(dev, "mtk_mdla: Could not allocate iomem\n");
 		rc = -EIO;
 		return rc;
 	}
@@ -499,7 +515,7 @@ static int mdla_probe(struct platform_device *pdev)
 	apu_mdla_biu_top = ioremap_nocache(apu_mdla_biu->start,
 			apu_mdla_biu->end - apu_mdla_biu->start + 1);
 	if (!apu_mdla_biu_top) {
-		dev_err(dev, "mtk_mdla: Could not allocate iomem\n");
+		dev_info(dev, "mtk_mdla: Could not allocate iomem\n");
 		rc = -EIO;
 		return rc;
 	}
@@ -507,7 +523,7 @@ static int mdla_probe(struct platform_device *pdev)
 	apu_mdla_gsm_top = ioremap_nocache(apu_mdla_gsm->start,
 			apu_mdla_gsm->end - apu_mdla_gsm->start + 1);
 	if (!apu_mdla_gsm_top) {
-		dev_err(dev, "mtk_mdla: Could not allocate iomem\n");
+		dev_info(dev, "mtk_mdla: Could not allocate iomem\n");
 		rc = -EIO;
 		return rc;
 	}
@@ -547,7 +563,7 @@ static int mdla_probe(struct platform_device *pdev)
 		rc = request_irq(mdla_irq, mdla_interrupt, IRQF_TRIGGER_HIGH,
 				DRIVER_NAME, dev);
 		if (rc) {
-			dev_err(dev, "mtk_mdla: Could not allocate interrupt %d.\n",
+			dev_info(dev, "mtk_mdla: Could not allocate interrupt %d.\n",
 					mdla_irq);
 			return rc;
 		}
@@ -645,7 +661,7 @@ static int mdlactl_init(void)
 	 */
 
 	if (majorNumber < 0) {
-		pr_warn("MDLA failed to register a major number\n");
+		pr_info("MDLA failed to register a major number\n");
 		return majorNumber;
 	}
 	mdla_drv_debug("MDLA: registered correctly with major number %d\n",
@@ -655,7 +671,7 @@ static int mdlactl_init(void)
 	mdlactlClass = class_create(THIS_MODULE, CLASS_NAME);
 	if (IS_ERR(mdlactlClass)) {  // Check for error and clean up if there is
 		unregister_chrdev(majorNumber, DEVICE_NAME);
-		pr_warn("Failed to register device class\n");
+		pr_info("Failed to register device class\n");
 		return PTR_ERR(mdlactlClass);
 	}
 	// Register the device driver
@@ -663,24 +679,27 @@ static int mdlactl_init(void)
 	NULL, DEVICE_NAME);
 	if (IS_ERR(mdlactlDevice)) {  // Clean up if there is an error
 		unregister_chrdev(majorNumber, DEVICE_NAME);
-		pr_warn("Failed to create the device\n");
+		pr_info("Failed to create the device\n");
 		return PTR_ERR(mdlactlDevice);
 	}
 
 	// Init DMA from of
-	of_dma_configure(mdlactlDevice, NULL);
+	of_dma_configure(mdlactlDevice, NULL, true);
 
 	// Set DMA mask
 	if (dma_get_mask(mdlactlDevice) != DMA_BIT_MASK(32)) {
 		ret = dma_set_mask_and_coherent(mdlactlDevice,
 					DMA_BIT_MASK(32));
 		if (ret)
-			pr_warn("MDLA: set DMA mask failed: %d\n", ret);
+			pr_info("MDLA: set DMA mask failed: %d\n", ret);
 	}
 
 	INIT_WORK(&mdla_queue, mdla_start_queue);
 	INIT_WORK(&mdla_power_off_work, mdla_start_power_off);
 	init_completion(&command_done);
+
+	mutex_init(&wakeup_lock);
+	mdla_ws = wakeup_source_register(NULL, "mdla");
 
 	mdla_debugfs_init();
 	mdla_profile_init();
@@ -824,7 +843,7 @@ process_command:
 
 	mdla_timeout_debug("%s: max_cmd_id: %d id: %d\n",
 			__func__, max_cmd_id, id);
-
+	mdla_wakeup_lock();
 	mdla_power_on(&ce);
 	ce.poweron_t = sched_clock();
 	ce.req_start_t = sched_clock();
@@ -870,6 +889,7 @@ process_command:
 
 	/* Start power off timer */
 	mdla_command_done();
+	mdla_wakeup_unlock();
 	ce.wait_t = sched_clock();
 
 	/* Trace stop */
@@ -1217,6 +1237,7 @@ static void mdlactl_exit(void)
 {
 	mdla_qos_counter_destroy();
 	mdla_debugfs_exit();
+	wakeup_source_unregister(mdla_ws);
 	platform_driver_unregister(&mdla_driver);
 	device_destroy(mdlactlClass, MKDEV(majorNumber, 0));
 	class_destroy(mdlactlClass);

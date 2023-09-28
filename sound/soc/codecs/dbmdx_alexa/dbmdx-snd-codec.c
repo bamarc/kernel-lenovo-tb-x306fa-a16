@@ -21,6 +21,7 @@
 #include <sound/soc.h>
 #include <sound/initval.h>
 #include <sound/tlv.h>
+#include <linux/delay.h>
 #include "dbmdx-interface.h"
 #ifdef DBMDX_VA_VE_SUPPORT
 #include "dbmdx-usecase-config-def.h"
@@ -42,7 +43,7 @@ struct snd_dbmdx_runtime_data g_runtime_data;
 
 static DECLARE_WAIT_QUEUE_HEAD(dbmdx_wq);
 
-int pcm_command_in_progress(struct snd_dbmdx_runtime_data *prtd,
+static int pcm_command_in_progress(struct snd_dbmdx_runtime_data *prtd,
 	bool is_command_in_progress)
 {
 	if (is_command_in_progress) {
@@ -57,7 +58,7 @@ int pcm_command_in_progress(struct snd_dbmdx_runtime_data *prtd,
 	return 0;
 }
 
-void wait_for_pcm_commands(struct snd_dbmdx_runtime_data *prtd)
+static void wait_for_pcm_commands(struct snd_dbmdx_runtime_data *prtd)
 {
 	int ret;
 
@@ -241,17 +242,25 @@ out:
 	pcm_command_in_progress(prtd, 0);
 }
 
-
+bool dbmdx_not_ready;
 static int dbmdx_pcm_trigger(struct snd_pcm_substream *substream, int cmd,
 			     struct snd_soc_dai *dai)
 {
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = dai->component;
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
+		struct snd_soc_pcm_runtime *rtd = substream->private_data;
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#endif
+
 	struct snd_dbmdx_runtime_data *prtd = &g_runtime_data;
 	int ret = 0;
 	int num_of_active_cmds;
-
+ 	dbmdx_not_ready =0;
+ 	
 	if (!p || !p->device_ready) {
+		dbmdx_not_ready=1;
 		pr_err("%s: device not ready\n", __func__);
 		return -EAGAIN;
 	}
@@ -309,8 +318,17 @@ static int dbmdx_pcm_trigger(struct snd_pcm_substream *substream, int cmd,
 	return 0;
 }
 
+int check_dbmdx_status(void){
+return dbmdx_not_ready;
+}
 
+EXPORT_SYMBOL(check_dbmdx_status);
+
+#ifdef SND_SOC_COMPONENT
+static struct snd_soc_component_driver soc_component_dev_dbmdx = {
+#else
 static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
+#endif
 	.probe   = dbmdx_dev_probe,
 	.remove  = dbmdx_dev_remove,
 };
@@ -365,8 +383,14 @@ int dbmdx_snd_init(struct dbmdx_private *p)
 		return -EIO;
 	}
 
-	return snd_soc_register_codec(p->dev, &soc_codec_dev_dbmdx,
-			&dbmdx_codec_dai, 1);
+#ifdef SND_SOC_COMPONENT
+			/* register the component */
+		return snd_soc_register_component(p->dev, &soc_component_dev_dbmdx,
+				&dbmdx_codec_dai, 1);
+#else
+		return snd_soc_register_codec(p->dev, &soc_codec_dev_dbmdx,
+				&dbmdx_codec_dai, 1);
+#endif
 }
 
 void dbmdx_snd_deinit(struct dbmdx_private *p)

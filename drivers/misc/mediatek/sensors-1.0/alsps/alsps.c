@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "<ALS/PS> " fmt
@@ -26,7 +18,7 @@ static int enable = 0;
 
 static struct alsps_init_info *alsps_init_list[MAX_CHOOSE_ALSPS_NUM] = {0};
 
-int als_data_report(int value, int status)
+int als_data_report_t(int value, int status, int64_t time_stamp)
 {
 	int err = 0;
 	struct alsps_context *cxt = NULL;
@@ -35,6 +27,7 @@ int als_data_report(int value, int status)
 	memset(&event, 0, sizeof(struct sensor_event));
 
 	cxt = alsps_context_obj;
+	event.time_stamp = time_stamp;
 	/* pr_debug(" +als_data_report! %d, %d\n", value, status); */
 	/* force trigger data update after sensor enable. */
 	if (cxt->is_get_valid_als_data_after_enable == false) {
@@ -55,7 +48,10 @@ int als_data_report(int value, int status)
 	}
 	return err;
 }
-
+int als_data_report(int value, int status)
+{
+	return als_data_report_t(value, status, 0);
+}
 int als_cali_report(int *value)
 {
 	int err = 0;
@@ -83,7 +79,7 @@ int als_flush_report(void)
 	return err;
 }
 
-int rgbw_data_report(int *value)
+int rgbw_data_report_t(int *value, int64_t time_stamp)
 {
 	int err = 0;
 	struct alsps_context *cxt = alsps_context_obj;
@@ -93,6 +89,7 @@ int rgbw_data_report(int *value)
 
 	event.handle = ID_RGBW;
 	event.flush_action = DATA_ACTION;
+	event.time_stamp = time_stamp;
 	event.word[0] = value[0];
 	event.word[1] = value[1];
 	event.word[2] = value[2];
@@ -100,7 +97,10 @@ int rgbw_data_report(int *value)
 	err = sensor_input_event(cxt->als_mdev.minor, &event);
 	return err;
 }
-
+int rgbw_data_report(int *value)
+{
+	return rgbw_data_report_t(value, 0);
+}
 int rgbw_flush_report(void)
 {
 	struct sensor_event event;
@@ -115,7 +115,7 @@ int rgbw_flush_report(void)
 	return err;
 }
 
-int ps_data_report(int value, int status)
+int ps_data_report_t(int value, int status, int64_t time_stamp)
 {
 	int err = 0;
 	struct sensor_event event;
@@ -124,12 +124,16 @@ int ps_data_report(int value, int status)
 
 	pr_notice("[ALS/PS]%s! %d, %d\n", __func__, value, status);
 	event.flush_action = DATA_ACTION;
+	event.time_stamp = time_stamp;
 	event.word[0] = value + 1;
 	event.status = status;
 	err = sensor_input_event(alsps_context_obj->ps_mdev.minor, &event);
 	return err;
 }
-
+int ps_data_report(int value, int status)
+{
+	return ps_data_report_t(value, status, 0);
+}
 int ps_cali_report(int *value)
 {
 	int err = 0;
@@ -260,17 +264,17 @@ ps_loop:
 	}
 }
 
-static void als_poll(unsigned long data)
+static void als_poll(struct timer_list *t)
 {
-	struct alsps_context *obj = (struct alsps_context *)data;
+	struct alsps_context *obj = from_timer(obj, t, timer_als);
 
 	if ((obj != NULL) && (obj->is_als_polling_run))
 		schedule_work(&obj->report_als);
 }
 
-static void ps_poll(unsigned long data)
+static void ps_poll(struct timer_list *t)
 {
-	struct alsps_context *obj = (struct alsps_context *)data;
+	struct alsps_context *obj = from_timer(obj, t, timer_ps);
 
 	if (obj != NULL)
 		schedule_work(&obj->report_ps);
@@ -292,17 +296,13 @@ static struct alsps_context *alsps_context_alloc_object(void)
 	atomic_set(&obj->wake, 0);
 	INIT_WORK(&obj->report_als, als_work_func);
 	INIT_WORK(&obj->report_ps, ps_work_func);
-	init_timer(&obj->timer_als);
-	init_timer(&obj->timer_ps);
+	timer_setup(&obj->timer_als, als_poll, 0);
+	timer_setup(&obj->timer_ps, ps_poll, 0);
 	obj->timer_als.expires =
 		jiffies + atomic_read(&obj->delay_als) / (1000 / HZ);
-	obj->timer_als.function = als_poll;
-	obj->timer_als.data = (unsigned long)obj;
 
 	obj->timer_ps.expires =
 		jiffies + atomic_read(&obj->delay_ps) / (1000 / HZ);
-	obj->timer_ps.function = ps_poll;
-	obj->timer_ps.data = (unsigned long)obj;
 
 	obj->is_als_first_data_after_enable = false;
 	obj->is_als_polling_run = false;
@@ -411,7 +411,7 @@ static int als_enable_and_batch(void)
 }
 #endif
 
-static ssize_t als_store_active(struct device *dev,
+static ssize_t alsactive_store(struct device *dev,
 				struct device_attribute *attr, const char *buf,
 				size_t count)
 {
@@ -490,7 +490,7 @@ err_out:
 		return count;
 }
 /*----------------------------------------------------------------------------*/
-static ssize_t als_show_active(struct device *dev,
+static ssize_t alsactive_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct alsps_context *cxt = NULL;
@@ -502,7 +502,7 @@ static ssize_t als_show_active(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%d\n", div);
 }
 
-static ssize_t als_store_batch(struct device *dev,
+static ssize_t alsbatch_store(struct device *dev,
 				struct device_attribute *attr, const char *buf,
 				size_t count)
 {
@@ -549,13 +549,13 @@ static ssize_t als_store_batch(struct device *dev,
 		return count;
 }
 
-static ssize_t als_show_batch(struct device *dev,
+static ssize_t alsbatch_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t als_store_flush(struct device *dev,
+static ssize_t alsflush_store(struct device *dev,
 			       struct device_attribute *attr, const char *buf,
 			       size_t count)
 {
@@ -592,18 +592,18 @@ static ssize_t als_store_flush(struct device *dev,
 		return count;
 }
 
-static ssize_t als_show_flush(struct device *dev,
+static ssize_t alsflush_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 /* need work around again */
-static ssize_t als_show_devnum(struct device *dev,
+static ssize_t alsdevnum_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
-static ssize_t als_store_cali(struct device *dev,
+static ssize_t alscali_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct alsps_context *cxt = NULL;
@@ -636,18 +636,18 @@ static int ps_enable_and_batch(void)
 	if (cxt->ps_power == 1 && cxt->ps_enable == 0) {
 		pr_debug("PS disable\n");
 /* stop polling firstly, if needed */
-#if 0
-		if (cxt->ps_ctl.is_report_input_direct == false
-			&& cxt->is_ps_polling_run == true) {
-			smp_mb();/* for memory barrier */
-			del_timer_sync(&cxt->timer_ps);
-			smp_mb();/* for memory barrier */
-			cancel_work_sync(&cxt->report_ps);
-			cxt->drv_data.ps_data.values[0] = ALSPS_INVALID_VALUE;
-			cxt->is_ps_polling_run = false;
-			pr_debug("ps stop polling done\n");
-		}
-#endif
+/*
+ *		if (cxt->ps_ctl.is_report_input_direct == false
+ *			&& cxt->is_ps_polling_run == true) {
+ *			smp_mb();// for memory barrier
+ *			del_timer_sync(&cxt->timer_ps);
+ *			smp_mb();// for memory barrier
+ *			cancel_work_sync(&cxt->report_ps);
+ *			cxt->drv_data.ps_data.values[0] = ALSPS_INVALID_VALUE;
+ *			cxt->is_ps_polling_run = false;
+ *			pr_debug("ps stop polling done\n");
+ *		}
+ */
 		/* turn off the ps_power */
 		err = cxt->ps_ctl.enable_nodata(0);
 		if (err) {
@@ -689,31 +689,28 @@ static int ps_enable_and_batch(void)
 		}
 		pr_debug("ps set ODR, fifo latency done\n");
 /* start polling, if needed */
-#if 0
-		if (cxt->ps_ctl.is_report_input_direct == false) {
-			int mdelay = cxt->ps_delay_ns;
-
-			do_div(mdelay, 1000000);
-			atomic_set(&cxt->delay_ps, mdelay);
-			/* the first sensor start polling timer */
-			if (cxt->is_ps_polling_run == false) {
-				mod_timer(&cxt->timer_ps, jiffies +
-					atomic_read(&cxt->delay_ps)/(1000/HZ));
-				cxt->is_ps_polling_run = true;
-				cxt->is_ps_first_data_after_enable = true;
-			}
-		pr_debug("ps delay %d ms\n", atomic_read(&cxt->delay_ps));
-		} else {
-			/* report an default value firstly */
-			ps_data_report(1, 3);
-		}
-#endif
+/*		if (cxt->ps_ctl.is_report_input_direct == false) {
+ *			int mdelay = cxt->ps_delay_ns;
+ *
+ *			do_div(mdelay, 1000000);
+ *			atomic_set(&cxt->delay_ps, mdelay);
+ *			if (cxt->is_ps_polling_run == false) {
+ *				mod_timer(&cxt->timer_ps, jiffies +
+ *					atomic_read(&cxt->delay_ps)/(1000/HZ));
+ *				cxt->is_ps_polling_run = true;
+ *				cxt->is_ps_first_data_after_enable = true;
+ *			}
+ *		pr_debug("ps delay %d ms\n", atomic_read(&cxt->delay_ps));
+ *		} else {
+ *			ps_data_report(1, 3);
+ *		}
+ */
 		pr_debug("PS batch done\n");
 	}
 	return 0;
 }
 #endif
-static ssize_t ps_store_active(struct device *dev,
+static ssize_t psactive_store(struct device *dev,
 			       struct device_attribute *attr, const char *buf,
 			       size_t count)
 {
@@ -746,7 +743,7 @@ err_out:
 		return count;
 }
 /*----------------------------------------------------------------------------*/
-static ssize_t ps_show_active(struct device *dev, struct device_attribute *attr,
+static ssize_t psactive_show(struct device *dev, struct device_attribute *attr,
 			      char *buf)
 {
 	struct alsps_context *cxt = NULL;
@@ -758,7 +755,7 @@ static ssize_t ps_show_active(struct device *dev, struct device_attribute *attr,
 	return snprintf(buf, PAGE_SIZE, "%d\n", div);
 }
 
-static ssize_t ps_store_batch(struct device *dev, struct device_attribute *attr,
+static ssize_t psbatch_store(struct device *dev, struct device_attribute *attr,
 			      const char *buf, size_t count)
 {
 	struct alsps_context *cxt = alsps_context_obj;
@@ -790,13 +787,13 @@ static ssize_t ps_store_batch(struct device *dev, struct device_attribute *attr,
 		return count;
 }
 
-static ssize_t ps_show_batch(struct device *dev, struct device_attribute *attr,
+static ssize_t psbatch_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t ps_store_flush(struct device *dev, struct device_attribute *attr,
+static ssize_t psflush_store(struct device *dev, struct device_attribute *attr,
 			      const char *buf, size_t count)
 {
 	struct alsps_context *cxt = NULL;
@@ -821,19 +818,19 @@ static ssize_t ps_store_flush(struct device *dev, struct device_attribute *attr,
 		return count;
 }
 
-static ssize_t ps_show_flush(struct device *dev, struct device_attribute *attr,
+static ssize_t psflush_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 /* need work around again */
-static ssize_t ps_show_devnum(struct device *dev, struct device_attribute *attr,
+static ssize_t psdevnum_show(struct device *dev, struct device_attribute *attr,
 			      char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t ps_store_cali(struct device *dev, struct device_attribute *attr,
+static ssize_t pscali_store(struct device *dev, struct device_attribute *attr,
 				  const char *buf, size_t count)
 {
 	struct alsps_context *cxt = NULL;
@@ -856,7 +853,7 @@ static ssize_t ps_store_cali(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
-static ssize_t ps_store_enable(struct device *dev, struct device_attribute *attr,
+static ssize_t psenable_store(struct device *dev, struct device_attribute *attr,
                                   const char *buf, size_t count)
 {
 	struct alsps_context *cxt = NULL;
@@ -921,22 +918,22 @@ static ssize_t ps_store_enable(struct device *dev, struct device_attribute *attr
 	return count;
 }
 
-static ssize_t ps_show_enable(struct device *dev, struct device_attribute *attr,
+static ssize_t psenable_show(struct device *dev, struct device_attribute *attr,
                              char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", enable);
 }
-static ssize_t ps_show_25cm(struct device *dev, struct device_attribute *attr,
+static ssize_t ps25cm_show(struct device *dev, struct device_attribute *attr,
                              char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", psensor_25_offset);
 }
-static ssize_t ps_show_ct(struct device *dev, struct device_attribute *attr,
+static ssize_t psct_show(struct device *dev, struct device_attribute *attr,
                              char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", psensor_ct);
 }
-static ssize_t ps_show_psdata(struct device *dev, struct device_attribute *attr,
+static ssize_t psdata_show(struct device *dev, struct device_attribute *attr,
                              char *buf)
 {
 	struct alsps_context *cxt = NULL;
@@ -1081,20 +1078,20 @@ int ps_report_interrupt_data(int value)
 }
 /*----------------------------------------------------------------------------*/
 EXPORT_SYMBOL_GPL(ps_report_interrupt_data);
-DEVICE_ATTR(alsactive, 0644, als_show_active, als_store_active);
-DEVICE_ATTR(alsbatch, 0644, als_show_batch, als_store_batch);
-DEVICE_ATTR(alsflush, 0644, als_show_flush, als_store_flush);
-DEVICE_ATTR(alsdevnum, 0644, als_show_devnum, NULL);
-DEVICE_ATTR(alscali, 0644, NULL, als_store_cali);
-DEVICE_ATTR(psactive, 0644, ps_show_active, ps_store_active);
-DEVICE_ATTR(psbatch, 0644, ps_show_batch, ps_store_batch);
-DEVICE_ATTR(psflush, 0644, ps_show_flush, ps_store_flush);
-DEVICE_ATTR(psdevnum, 0644, ps_show_devnum, NULL);
-DEVICE_ATTR(pscali, 0644, NULL, ps_store_cali);
-DEVICE_ATTR(psenable, 0644, ps_show_enable, ps_store_enable);
-DEVICE_ATTR(ps25cm, 0644, ps_show_25cm, NULL);
-DEVICE_ATTR(psct, 0644, ps_show_ct, NULL);
-DEVICE_ATTR(psdata, 0644, ps_show_psdata, NULL);
+DEVICE_ATTR_RW(alsactive);
+DEVICE_ATTR_RW(alsbatch);
+DEVICE_ATTR_RW(alsflush);
+DEVICE_ATTR_RO(alsdevnum);
+DEVICE_ATTR_WO(alscali);
+DEVICE_ATTR_RW(psactive);
+DEVICE_ATTR_RW(psbatch);
+DEVICE_ATTR_RW(psflush);
+DEVICE_ATTR_RO(psdevnum);
+DEVICE_ATTR_WO(pscali);
+DEVICE_ATTR_RW(psenable);
+DEVICE_ATTR_RO(ps25cm);
+DEVICE_ATTR_RO(psct);
+DEVICE_ATTR_RO(psdata);
 
 static struct attribute *als_attributes[] = {
 	&dev_attr_alsactive.attr,
@@ -1385,6 +1382,8 @@ static int alsps_remove(void)
 	if (err)
 		pr_err("misc_deregister fail: %d\n", err);
 	kfree(alsps_context_obj);
+
+	platform_driver_unregister(&als_ps_driver);
 
 	return 0;
 }

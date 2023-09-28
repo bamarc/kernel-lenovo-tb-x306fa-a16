@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef TMEM_PRIV_H
@@ -25,9 +17,6 @@ int register_trusted_mem_device(enum TRUSTED_MEM_TYPE register_type,
 void trusted_mem_ut_cmd_invoke(u64 cmd, u64 param1, u64 param2, u64 param3);
 struct trusted_mem_device *
 get_trusted_mem_device(enum TRUSTED_MEM_TYPE mem_type);
-struct trusted_mem_device *create_and_register_shared_trusted_mem_device(
-	enum TRUSTED_MEM_TYPE mem_type, struct trusted_mem_device *tmem_device,
-	char *dev_name);
 
 void get_ssmr_ops(struct ssmr_operations **ops);
 struct peer_mgr_desc *create_peer_mgr_desc(void);
@@ -52,8 +41,30 @@ struct profile_mgr_desc *create_profile_mgr_desc(void);
 void trusted_mem_core_profile_dump(struct trusted_mem_device *mem_device);
 #endif
 
-#if defined(CONFIG_MTK_SVP_DISABLE_SODI)
+#if IS_ENABLED(CONFIG_MTK_SVP_DISABLE_SODI)
 void spm_enable_sodi(bool en);
+#endif
+
+int memory_ssmr_debug_init(void);
+int trusted_mem_subsys_init(void);
+void trusted_mem_subsys_exit(void);
+#ifdef TCORE_UT_TESTS_SUPPORT
+int tmem_ut_server_init(void);
+void tmem_ut_server_exit(void);
+int tmem_ut_cases_init(void);
+void tmem_ut_cases_exit(void);
+#endif
+#ifdef MTEE_DEVICES_SUPPORT
+int mtee_mchunks_init(void);
+void mtee_mchunks_exit(void);
+#endif
+#ifdef TEE_DEVICES_SUPPORT
+int tee_smem_devs_init(void);
+void tee_smem_devs_exit(void);
+#endif
+#if IS_ENABLED(CONFIG_MTK_GZ_KREE)
+int tmem_mpu_vio_init(void);
+void tmem_mpu_vio_exit(void);
 #endif
 
 #endif /* end of TMEM_PRIV_H */

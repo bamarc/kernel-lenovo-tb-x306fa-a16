@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Power Delivery Process Event For SNK
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "inc/pd_core.h"
@@ -198,8 +188,6 @@ static inline bool pd_process_data_msg(
 		break;
 #endif	/* CONFIG_USB_PD_REV30_ALERT_REMOTE */
 #endif	/* CONFIG_USB_PD_REV30 */
-		break;
-
 	default:
 		pd_port->curr_unsupported_msg = true;
 		break;
@@ -286,8 +274,8 @@ static inline bool pd_process_hw_msg_sink_tx_change(
 	if (pd_port->pe_data.pd_traffic_control == pd_traffic)
 		return false;
 
-	dpm_reaction_set_ready_once(pd_port);
 	pd_port->pe_data.pd_traffic_control = pd_traffic;
+	dpm_reaction_set_ready_once(pd_port);
 #endif	/* CONFIG_USB_PD_REV30_COLLISION_AVOID */
 
 	return false;
@@ -372,7 +360,6 @@ static inline bool pd_process_timer_msg(
 	case PD_TIMER_SINK_REQUEST:
 		return PE_MAKE_STATE_TRANSIT_SINGLE(
 			PE_SNK_READY, PE_SNK_SELECT_CAPABILITY);
-
 #ifndef CONFIG_USB_PD_DBG_IGRONE_TIMEOUT
 	case PD_TIMER_SINK_WAIT_CAP:
 	case PD_TIMER_PS_TRANSITION:

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include "cmdq_device.h"
@@ -25,15 +17,15 @@
 #include <linux/of_address.h>
 #include <linux/io.h>
 #include <linux/dma-mapping.h>
-#include <mt-plat/mtk_lpae.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
-
+#include <linux/clk-provider.h>
 
 struct CmdqDeviceStruct {
 	struct device *pDev;
 	struct clk *clk_gce;
 	struct clk *clk_gce_timer;
+	struct clk *clk_mmsys_mtcmos;
 	long regBaseVA;		/* considering 64 bit kernel, use long */
 	phys_addr_t regBasePA;
 	u32 irqId;
@@ -159,10 +151,11 @@ void cmdq_dev_get_module_clock_by_name(const char *ref_name,
 	*clk_module = of_clk_get_by_name(node, clkName);
 	if (IS_ERR(*clk_module)) {
 		/* error status print */
-		CMDQ_ERR("DEV: byName: cannot get module clock:%s\n", clkName);
+		CMDQ_ERR("%s (%s): clock:%s err:%d\n", __func__, ref_name,
+			clkName, (int)PTR_ERR(*clk_module));
 	} else {
 		/* message print */
-		CMDQ_MSG("DEV: byName: get module clock:%s\n", clkName);
+		CMDQ_MSG("%s (%s): clock:%s\n", __func__, ref_name, clkName);
 	}
 }
 
@@ -214,6 +207,16 @@ void cmdq_dev_enable_gce_clock(bool enable)
 bool cmdq_dev_gce_clock_is_enable(void)
 {
 	return cmdq_dev_device_clock_is_enable(gCmdqDev.clk_gce);
+}
+
+bool cmdq_dev_mmsys_clock_is_enable(void)
+{
+	if (IS_ERR(gCmdqDev.clk_mmsys_mtcmos)) {
+		CMDQ_ERR("MMSYS_MTCMOS clk not support\n");
+		return false;
+	}
+
+	return __clk_is_enabled(gCmdqDev.clk_mmsys_mtcmos);
 }
 
 phys_addr_t cmdq_dev_get_reference_PA(const char *ref_name, int index)
@@ -477,19 +480,16 @@ void cmdq_dev_init_device_tree(struct device_node *node)
 	memset(dts_setting, 0x0, sizeof(struct cmdq_dts_setting));
 	/* Initialize setting for legacy chip */
 	dts_setting->prefetch_thread_count = 3;
-	dts_setting->prefetch_size = kzalloc(
-		sizeof(*dts_setting->prefetch_size) * gThreadCount,
-		GFP_KERNEL);
-	if (!dts_setting->prefetch_size) {
-		CMDQ_ERR("allocate prefetch_size failed\n");
-		return;
-	}
+	dts_setting->prefetch_size = kcalloc(gThreadCount,
+		sizeof(*dts_setting->prefetch_size), GFP_KERNEL);
 	cmdq_dev_get_dts_setting(dts_setting);
 }
 
 void cmdq_dev_init(struct platform_device *pDevice)
 {
 	struct device_node *node = pDevice->dev.of_node;
+	u32 dma_mask_bit = 0;
+	s32 ret;
 
 	/* init cmdq device dependent data */
 	do {
@@ -503,6 +503,8 @@ void cmdq_dev_init(struct platform_device *pDevice)
 		gCmdqDev.clk_gce = devm_clk_get(&pDevice->dev, "GCE");
 		gCmdqDev.clk_gce_timer = devm_clk_get(&pDevice->dev,
 			"GCE_TIMER");
+		gCmdqDev.clk_mmsys_mtcmos = devm_clk_get(&pDevice->dev,
+			"MMSYS_MTCMOS");
 
 		CMDQ_LOG(
 			"[CMDQ] platform_dev: dev:%p PA:%pa VA:%lx irqId:%d irqSecId:%d\n",
@@ -511,15 +513,15 @@ void cmdq_dev_init(struct platform_device *pDevice)
 			gCmdqDev.irqSecId);
 	} while (0);
 
-	if (!enable_4G()) {
-		/* Not special 4GB case, use dma_mask to restrict dma memory
-		 * to low 4GB address
-		 */
-		gCmdqDev.dma_mask_result = dma_set_coherent_mask(
-			&pDevice->dev, DMA_BIT_MASK(32));
-		CMDQ_LOG("set dma mask result: %d\n",
-			gCmdqDev.dma_mask_result);
-	}
+	ret = of_property_read_u32(gCmdqDev.pDev->of_node, "dma_mask_bit",
+		&dma_mask_bit);
+	/* if not assign from dts, give default 32bit for legacy chip */
+	if (ret != 0 || !dma_mask_bit)
+		dma_mask_bit = 32;
+	gCmdqDev.dma_mask_result = dma_set_coherent_mask(
+		&pDevice->dev, DMA_BIT_MASK(dma_mask_bit));
+	CMDQ_LOG("set dma mask bit:%u result:%d\n",
+		dma_mask_bit, gCmdqDev.dma_mask_result);
 
 	/* map MMSYS VA */
 	cmdq_mdp_map_mmsys_VA();

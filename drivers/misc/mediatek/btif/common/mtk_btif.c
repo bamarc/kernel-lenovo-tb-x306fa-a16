@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 /*-----------linux system header files----------------*/
 
 #include <linux/module.h>
@@ -21,7 +12,7 @@
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/poll.h>
-#include <linux/ratelimit.h>
+#include <uapi/linux/sched/types.h>
 
 /*#include <mach/eint.h>*/
 /*-----------driver own header files----------------*/
@@ -39,6 +30,10 @@
 #include "btif_dma_pub.h"
 #include "mtk_btif_exp.h"
 #include "mtk_btif.h"
+
+#define DRIVER_ATTR(_name, _mode, _show, _store) \
+	struct driver_attribute driver_attr_##_name = \
+	__ATTR(_name, _mode, _show, _store)
 
 /*-----------static function declearation----------------*/
 static int mtk_btif_probe(struct platform_device *pdev);
@@ -92,10 +87,6 @@ static int _btif_dma_write(struct _mtk_btif_ *p_btif,
 
 static unsigned int btif_bbs_wr_direct(struct _btif_buf_str_ *p_bbs,
 				unsigned char *p_buf, unsigned int buf_len);
-#if 0
-static unsigned int btif_bbs_read(struct _btif_buf_str_ *p_bbs,
-			   unsigned char *p_buf, unsigned int buf_len);
-#endif
 static unsigned int btif_bbs_write(struct _btif_buf_str_ *p_bbs,
 			    unsigned char *p_buf, unsigned int buf_len);
 static void btif_dump_bbs_str(unsigned char *p_str,
@@ -367,7 +358,7 @@ int _btif_restore_noirq(struct _mtk_btif_ *p_btif)
 		return i_ret;
 	}
 /*BTIF DMA restore no irq*/
-	if (p_btif->tx_mode & BTIF_MODE_DMA) {
+	if (p_btif->tx_mode == BTIF_MODE_DMA) {
 		i_ret = hal_dma_pm_ops(p_btif->p_tx_dma->p_dma_info,
 				       BTIF_PM_RESTORE_NOIRQ);
 		if (i_ret == 0) {
@@ -379,7 +370,7 @@ int _btif_restore_noirq(struct _mtk_btif_ *p_btif)
 			return i_ret;
 		}
 	}
-	if (p_btif->rx_mode & BTIF_MODE_DMA) {
+	if (p_btif->rx_mode == BTIF_MODE_DMA) {
 		i_ret = hal_dma_pm_ops(p_btif->p_rx_dma->p_dma_info,
 				       BTIF_PM_RESTORE_NOIRQ);
 		if (i_ret == 0) {
@@ -410,7 +401,7 @@ static int mtk_btif_restore_noirq(struct device *dev)
 	i_ret = _btif_restore_noirq(p_btif);
 	BTIF_STATE_RELEASE(p_btif);
 	BTIF_INFO_FUNC("--\n");
-	return 0;
+	return i_ret;
 }
 
 int _btif_resume(struct _mtk_btif_ *p_btif)
@@ -426,7 +417,7 @@ int _btif_resume(struct _mtk_btif_ *p_btif)
 			i_ret = 0;
 		else if (state == B_S_SUSPEND)
 			i_ret = _btif_enter_dpidle(p_btif);
-		else
+		else if (state >= B_S_OFF && state < B_S_MAX)
 			BTIF_INFO_FUNC
 				("BTIF state: %s before resume, do nothing\n",
 						g_state[state]);
@@ -641,59 +632,12 @@ static int btif_file_release(struct inode *pinode, struct file *pfile)
 static ssize_t btif_file_read(struct file *pfile,
 			      char __user *buf, size_t count, loff_t *f_ops)
 {
-#if 0
-	int i_ret = 0;
-	int rd_len = 0;
-
-	BTIF_INFO_FUNC("++\n");
-	down(&rd_mtx);
-	rd_len = btif_bbs_read(&(g_btif[0].btif_buf), rd_buf, sizeof(rd_buf));
-	while (rd_len == 0) {
-		if (pfile->f_flags & O_NONBLOCK)
-			break;
-
-		wait_event(btif_wq, rx_notify_flag != 0);
-		rx_notify_flag = 0;
-		rd_len =
-		    btif_bbs_read(&(g_btif[0].btif_buf), rd_buf,
-				  sizeof(rd_buf));
-	}
-
-	if (rd_len == 0)
-		i_ret = 0;
-	else if ((rd_len > 0) && (copy_to_user(buf, rd_buf, rd_len) == 0))
-		i_ret = rd_len;
-	else
-		i_ret = -EFAULT;
-
-	up(&rd_mtx);
-	BTIF_INFO_FUNC("--, i_ret:%d\n", i_ret);
-	return i_ret;
-#endif
 	return 0;
 }
 
 ssize_t btif_file_write(struct file *filp,
 			const char __user *buf, size_t count, loff_t *f_pos)
 {
-#if 0
-	int i_ret = 0;
-	int copy_size = 0;
-
-	copy_size = count > sizeof(wr_buf) ? sizeof(wr_buf) : count;
-
-	BTIF_INFO_FUNC("++\n");
-	down(&wr_mtx);
-	if (copy_from_user(&wr_buf[0], &buf[0], copy_size))
-		i_ret = -EFAULT;
-	else
-		i_ret = btif_send_data(&g_btif[0], wr_buf, copy_size);
-
-	up(&wr_mtx);
-	BTIF_INFO_FUNC("--, i_ret:%d\n", i_ret);
-
-	return i_ret;
-#endif
 	return 0;
 }
 #ifdef CONFIG_COMPAT
@@ -754,6 +698,7 @@ long btif_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		break;
 	case BTIF_IOCTL_LOG_DUMP:
+
 		ret += btif_log_buf_dmp_out(&p_btif->tx_log);
 		ret += btif_log_buf_dmp_out(&p_btif->rx_log);
 		break;
@@ -783,14 +728,14 @@ long btif_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 /*-----------device property----------------*/
 static ssize_t driver_flag_read(struct device_driver *drv, char *buf)
 {
-	return sprintf(buf, "btif driver debug level:%d\n", mtk_btif_dbg_lvl);
+	return snprintf(buf, PAGE_SIZE, "dbg level:%d\n", mtk_btif_dbg_lvl);
 }
 
 static ssize_t driver_flag_set(struct device_driver *drv,
 			       const char *buffer, size_t count)
 {
 	char buf[256];
-	char *p_buf;
+	char *p_buf = NULL;
 	unsigned long len = count;
 	long x = 0;
 	long y = 0;
@@ -1093,17 +1038,8 @@ irqreturn_t btif_rx_dma_irq_handler(int irq, void *data)
 	struct _mtk_btif_ *p_btif = (struct _mtk_btif_ *) data;
 	struct _mtk_btif_dma_ *p_rx_dma = p_btif->p_rx_dma;
 	struct _MTK_DMA_INFO_STR_ *p_rx_dma_info = p_rx_dma->p_dma_info;
-	static unsigned long cnt;
-	static DEFINE_RATELIMIT_STATE(_rs, 2 * HZ, 1);
 
 	BTIF_DBG_FUNC("++, p_btif(0x%p)\n", data);
-
-	cnt++;
-	if (__ratelimit(&_rs)) {
-		BTIF_INFO_FUNC("enter irq handler cnt=%lu IIR=0x%x", cnt,
-			BTIF_READ32((unsigned long)
-				(p_btif->p_btif_info->base + 0x8)));
-	}
 
 	_btif_irq_ctrl(p_rx_dma_info->p_irq, false);
 
@@ -1128,7 +1064,6 @@ irqreturn_t btif_rx_dma_irq_handler(int irq, void *data)
 #endif
 		_btif_rx_btm_sched(p_btif);
 
-	cnt--;
 	BTIF_DBG_FUNC("--\n");
 
 	return IRQ_HANDLED;
@@ -1140,10 +1075,6 @@ unsigned int btif_dma_rx_data_receiver(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 {
 	unsigned int index = 0;
 	struct _mtk_btif_ *p_btif = &(g_btif[index]);
-
-#if 0
-	_btif_dump_memory("<DMA Rx>", p_buf, buf_len);
-#endif
 
 	btif_bbs_write(&(p_btif->btif_buf), p_buf, buf_len);
 /*save DMA Rx packet here*/
@@ -1160,9 +1091,6 @@ unsigned int btif_pio_rx_data_receiver(struct _MTK_BTIF_INFO_STR_ *p_btif_info,
 	unsigned int index = 0;
 	struct _mtk_btif_ *p_btif = &(g_btif[index]);
 
-#if 0
-	_btif_dump_memory("<PIO Rx>", p_buf, buf_len);
-#endif
 	btif_bbs_write(&(p_btif->btif_buf), p_buf, buf_len);
 
 /*save PIO Rx packet here*/
@@ -1250,8 +1178,9 @@ int _btif_controller_tx_setup(struct _mtk_btif_ *p_btif)
 	if (p_btif->tx_mode == BTIF_MODE_DMA) {
 		i_ret = _btif_tx_dma_setup(p_btif);
 		if (i_ret) {
-			BTIF_ERR_FUNC("_btif_tx_dma_setup failed,i_ret(%d),"
-				"set tx to PIO mode\n", i_ret);
+			BTIF_ERR_FUNC(
+				"_btif_tx_dma_setup failed,i_ret(%d), set tx to PIO mode\n",
+				i_ret);
 			i_ret = _btif_tx_pio_setup(p_btif);
 		}
 	} else
@@ -1284,8 +1213,9 @@ int _btif_controller_rx_setup(struct _mtk_btif_ *p_btif)
 	if (p_btif->rx_mode == BTIF_MODE_DMA) {
 		i_ret = _btif_rx_dma_setup(p_btif);
 		if (i_ret) {
-			BTIF_ERR_FUNC("_btif_tx_dma_setup failed, i_ret(%d),"
-				"set tx to PIO mode\n", i_ret);
+			BTIF_ERR_FUNC(
+				"_btif_tx_dma_setup failed, i_ret(%d), set tx to PIO mode\n",
+				i_ret);
 			i_ret = _btif_rx_pio_setup(p_btif);
 		}
 	} else {
@@ -1352,8 +1282,9 @@ int _btif_rx_dma_setup(struct _mtk_btif_ *p_btif)
 
 	i_ret = hal_btif_dma_clk_ctrl(p_dma_info, CLK_OUT_ENABLE);
 	if (i_ret) {
-		BTIF_ERR_FUNC("hal_btif_dma_clk_ctrl failed, i_ret(%d),"
-			"set rx to pio mode\n", i_ret);
+		BTIF_ERR_FUNC(
+			"hal_btif_dma_clk_ctrl failed, i_ret(%d), set rx to pio mode\n",
+			i_ret);
 /*DMA control failed set Rx to PIO mode*/
 		return _btif_rx_pio_setup(p_btif);
 	}
@@ -1366,8 +1297,9 @@ int _btif_rx_dma_setup(struct _mtk_btif_ *p_btif)
 /*DMA controller enable*/
 	i_ret = hal_btif_dma_ctrl(p_dma_info, DMA_CTRL_ENABLE);
 	if (i_ret) {
-		BTIF_ERR_FUNC("hal_btif_dma_ctrl failed, i_ret(%d),"
-			"set rx to pio mode\n", i_ret);
+		BTIF_ERR_FUNC(
+			"hal_btif_dma_ctrl failed, i_ret(%d), set rx to pio mode\n",
+			i_ret);
 		hal_btif_dma_clk_ctrl(p_dma_info, CLK_OUT_DISABLE);
 /*DMA control failed set Rx to PIO mode*/
 		i_ret = _btif_rx_pio_setup(p_btif);
@@ -1377,10 +1309,6 @@ int _btif_rx_dma_setup(struct _mtk_btif_ *p_btif)
 
 /*DMA Rx IRQ register*/
 		_btif_irq_reg(p_btif_irq, btif_rx_dma_irq_handler, p_btif);
-#if 0
-/*Enable DMA Rx IRQ*/
-		_btif_irq_ctrl(p_btif_irq, true);
-#endif
 		BTIF_DBG_FUNC("succeed\n");
 	}
 	return i_ret;
@@ -1421,8 +1349,9 @@ int _btif_tx_dma_setup(struct _mtk_btif_ *p_btif)
 /*DMA HW Enable*/
 	i_ret = hal_btif_dma_ctrl(p_dma_info, DMA_CTRL_ENABLE);
 	if (i_ret) {
-		BTIF_ERR_FUNC("hal_btif_dma_ctrl failed, i_ret(%d),"
-			"set tx to pio mode\n", i_ret);
+		BTIF_ERR_FUNC(
+			"hal_btif_dma_ctrl failed, i_ret(%d), set tx to pio mode\n",
+			i_ret);
 
 #if !(MTK_BTIF_ENABLE_CLK_REF_COUNTER)
 		hal_btif_dma_clk_ctrl(p_dma_info, CLK_OUT_DISABLE);
@@ -1433,10 +1362,6 @@ int _btif_tx_dma_setup(struct _mtk_btif_ *p_btif)
 		hal_btif_tx_mode_ctrl(p_btif_info, BTIF_MODE_DMA);
 /*DMA Tx IRQ register*/
 		_btif_irq_reg(p_btif_irq, btif_tx_dma_irq_handler, p_btif);
-#if 0
-/*disable DMA Tx IRQ*/
-		_btif_irq_ctrl(p_btif_irq, false);
-#endif
 
 		BTIF_DBG_FUNC("succeed\n");
 	}
@@ -1462,13 +1387,7 @@ int btif_lpbk_ctrl(struct _mtk_btif_ *p_btif, bool flag)
 /*hold state mechine lock*/
 	if (_btif_state_hold(p_btif))
 		return E_BTIF_INTR;
-#if 0
-	state = _btif_state_get(p_btif);
-	if (p_btif->enable && B_S_ON == state)
-		i_ret = _btif_lpbk_ctrl(p_btif, flag);
-	else
-		i_ret = E_BTIF_INVAL_STATE;
-#endif
+
 	i_ret = _btif_exit_dpidle(p_btif);
 	if (i_ret == 0)
 		i_ret = _btif_lpbk_ctrl(p_btif, flag);
@@ -1644,8 +1563,7 @@ int btif_close(struct _mtk_btif_ *p_btif)
 	if (_btif_state_hold(p_btif))
 		return E_BTIF_INTR;
 /*always set state back to B_S_ON before do close operation*/
-	if (_btif_exit_dpidle(p_btif) != 0)
-		BTIF_WARN_FUNC("exit dpidle failed.\n");
+	_btif_exit_dpidle(p_btif);
 /*set BTIF's state to disable state*/
 	p_btif->enable = false;
 
@@ -1956,10 +1874,10 @@ static int _btif_vfifo_init(struct _mtk_btif_dma_ *p_dma)
 	}
 
 	if (sizeof(dma_addr_t) == sizeof(unsigned long long))
-		BTIF_INFO_FUNC("alloc vFIFO succeed in arch64,vir addr:%p,"
+		BTIF_INFO_FUNC("alloc vFIFO succeed in arch64,vir addr:0x%p,"
 		"phy addr:0x%llx\n", p_vfifo->p_vir_addr, p_vfifo->phy_addr);
 	else
-		BTIF_INFO_FUNC("alloc vFIFO succeed in arch32,vir addr:%p,"
+		BTIF_INFO_FUNC("alloc vFIFO succeed in arch32,vir addr:0x%p,"
 		"phy addr:0x%08x\n", p_vfifo->p_vir_addr, p_vfifo->phy_addr);
 
 	return 0;
@@ -2025,11 +1943,17 @@ static int _btif_state_set(struct _mtk_btif_ *p_btif,
 	int i_ret = 0;
 	int ori_state = p_btif->state;
 
-	if (ori_state == state) {
-		BTIF_INFO_FUNC("already in %s state\n", g_state[state]);
-		return i_ret;
+	if (ori_state < 0 || ori_state >= B_S_MAX) {
+		BTIF_INFO_FUNC("ori_state is unexpected: %d\n", ori_state);
+		return E_BTIF_INVAL_STATE;
 	}
+
 	if ((state >= B_S_OFF) && (state < B_S_MAX)) {
+		if (ori_state == state) {
+			BTIF_INFO_FUNC("already in %s state\n", g_state[state]);
+			return i_ret;
+		}
+
 		BTIF_DBG_FUNC("%s->%s request\n", g_state[ori_state],
 			      g_state[state]);
 		if (state == B_S_ON)
@@ -2354,7 +2278,7 @@ static int btif_rx_thread(void *p_data)
 		}
 
 		if (kthread_should_stop()) {
-			BTIF_WARN_FUNC("btif rx thread stoping ...\n");
+			BTIF_WARN_FUNC("btif rx thread stopping ...\n");
 			mutex_unlock(&(p_btif->rx_thread_mtx));
 			break;
 		}
@@ -2691,24 +2615,17 @@ unsigned int btif_bbs_write(struct _btif_buf_str_ *p_bbs,
 	unsigned int ava_len = emp_len - 1;
 	struct _mtk_btif_ *p_btif = container_of(p_bbs, struct _mtk_btif_,
 						 btif_buf);
-	static DEFINE_RATELIMIT_STATE(_rs, 1 * HZ, 1);
-	bool dump_log = false;
-
-	if (__ratelimit(&_rs))
-		dump_log = true;
 
 	if (ava_len <= 0) {
-		if (dump_log) {
-			BTIF_ERR_FUNC(
-			"no empty space for write, (%d)ava_len, (%d)to write\n",
-				 ava_len, buf_len);
-			hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
-			hal_dma_dump_reg(p_btif->p_rx_dma->p_dma_info, REG_ALL);
-		}
+		BTIF_ERR_FUNC
+		    ("no empty space for write, (%d)ava_len, (%d)to write\n",
+		     ava_len, buf_len);
+		hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
+		hal_dma_dump_reg(p_btif->p_rx_dma->p_dma_info, REG_ALL);
 		return 0;
 	}
 
-	if (ava_len < buf_len && dump_log) {
+	if (ava_len < buf_len) {
 		BTIF_ERR_FUNC("BTIF overrun, (%d)empty, (%d)needed\n",
 			      emp_len, buf_len);
 		hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
@@ -2716,7 +2633,7 @@ unsigned int btif_bbs_write(struct _btif_buf_str_ *p_bbs,
 		_btif_dump_memory("<DMA Rx vFIFO>", p_buf, buf_len);
 	}
 
-	if (buf_len >= g_max_pkg_len && dump_log) {
+	if (buf_len >= g_max_pkg_len) {
 		BTIF_WARN_FUNC("buf_len too long, (%d)ava_len, (%d)to write\n",
 			       ava_len, buf_len);
 		hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
@@ -2728,81 +2645,17 @@ unsigned int btif_bbs_write(struct _btif_buf_str_ *p_bbs,
 	btif_bbs_wr_direct(p_bbs, p_buf, wr_len);
 
 	if (BBS_COUNT(p_bbs) >= g_max_pding_data_size) {
-		if (dump_log) {
-			BTIF_WARN_FUNC("Rx buf_len too long, size(%d)\n",
+		BTIF_WARN_FUNC("Rx buf_len too long, size(%d)\n",
 			       BBS_COUNT(p_bbs));
-			btif_dump_bbs_str("Rx buffer tooo long", p_bbs);
-			hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
-			hal_dma_dump_reg(p_btif->p_rx_dma->p_dma_info, REG_ALL);
-			_btif_dump_memory("<DMA Rx vFIFO>", p_buf, buf_len);
-		}
+		btif_dump_bbs_str("Rx buffer tooo long", p_bbs);
+		hal_btif_dump_reg(p_btif->p_btif_info, REG_ALL);
+		hal_dma_dump_reg(p_btif->p_rx_dma->p_dma_info, REG_ALL);
+		_btif_dump_memory("<DMA Rx vFIFO>", p_buf, buf_len);
 		BBS_INIT(p_bbs);
 	}
 
 	return wr_len;
 }
-
-#if 0
-unsigned int btif_bbs_read(struct _btif_buf_str_ *p_bbs,
-			   unsigned char *p_buf, unsigned int buf_len)
-{
-	unsigned int rd_len = 0;
-	unsigned int ava_len = 0;
-	unsigned int wr_idx = p_bbs->wr_idx;
-
-	ava_len = BBS_COUNT_CUR(p_bbs, wr_idx);
-	if (ava_len >= 4096) {
-		BTIF_WARN_FUNC("ava_len too long, size(%d)\n", ava_len);
-		btif_dump_bbs_str("Rx buffer tooo long", p_bbs);
-	}
-	if (ava_len != 0) {
-		if (buf_len >= ava_len) {
-			rd_len = ava_len;
-			if (wr_idx >= (p_bbs)->rd_idx) {
-				memcpy(p_buf, BBS_PTR(p_bbs,
-						      p_bbs->rd_idx),
-				       ava_len);
-				(p_bbs)->rd_idx = wr_idx;
-			} else {
-				unsigned int tail_len = BBS_SIZE(p_bbs) -
-						(p_bbs)->rd_idx;
-				memcpy(p_buf, BBS_PTR(p_bbs,
-						p_bbs->rd_idx), tail_len);
-				memcpy(p_buf + tail_len, BBS_PTR(p_bbs,
-						0), ava_len - tail_len);
-				(p_bbs)->rd_idx = wr_idx;
-			}
-		} else {
-			rd_len = buf_len;
-			if (wr_idx >= (p_bbs)->rd_idx) {
-				memcpy(p_buf, BBS_PTR(p_bbs,
-						      p_bbs->rd_idx),
-				       rd_len);
-				(p_bbs)->rd_idx = (p_bbs)->rd_idx + rd_len;
-			} else {
-				unsigned int tail_len = BBS_SIZE(p_bbs) -
-				    (p_bbs)->rd_idx;
-				if (tail_len >= rd_len) {
-					memcpy(p_buf, BBS_PTR(p_bbs,
-							p_bbs->rd_idx), rd_len);
-					(p_bbs)->rd_idx = ((p_bbs)->rd_idx +
-							rd_len) &
-							(BBS_MASK(p_bbs));
-				} else {
-					memcpy(p_buf, BBS_PTR(p_bbs,
-							p_bbs->rd_idx),
-							tail_len);
-					memcpy(p_buf + tail_len, (p_bbs)->p_buf,
-							rd_len - tail_len);
-					(p_bbs)->rd_idx = rd_len - tail_len;
-				}
-			}
-		}
-	}
-	mb(); /* for p_bbs read */
-	return rd_len;
-}
-#endif
 
 unsigned int btif_bbs_wr_direct(struct _btif_buf_str_ *p_bbs,
 				unsigned char *p_buf, unsigned int buf_len)
@@ -2814,10 +2667,6 @@ unsigned int btif_bbs_wr_direct(struct _btif_buf_str_ *p_bbs,
 	tail_len = BBS_SIZE(p_bbs) - (tmp_wr_idx & BBS_MASK(p_bbs));
 
 	l = min(tail_len, buf_len);
-
-#ifdef CONFIG_ARM64
-	__dma_unmap_area((void *)p_buf, buf_len, DMA_FROM_DEVICE);
-#endif
 
 	memcpy((p_bbs->p_buf) + (tmp_wr_idx & BBS_MASK(p_bbs)), p_buf, l);
 	memcpy(p_bbs->p_buf, p_buf + l, buf_len - l);
@@ -2868,7 +2717,7 @@ int _btif_dma_write(struct _mtk_btif_ *p_btif,
 int _btif_pio_write(struct _mtk_btif_ *p_btif,
 		    const unsigned char *p_buf, unsigned int buf_len)
 {
-	int i_ret = 0;
+	unsigned int i_ret = 0;
 	unsigned int sent_len = 0;
 	unsigned int retry = 0;
 	unsigned int max_tx_retry = 10;
@@ -3052,7 +2901,7 @@ int btif_rx_notify_reg(struct _mtk_btif_ *p_btif, MTK_BTIF_RX_NOTIFY rx_notify)
 	return 0;
 }
 
-int btif_dump_data(char *p_buf, int len)
+int btif_dump_data(const char *p_buf, int len)
 {
 	unsigned int idx = 0;
 	unsigned char str[30];
@@ -3060,7 +2909,11 @@ int btif_dump_data(char *p_buf, int len)
 
 	p_str = &str[0];
 	for (idx = 0; idx < len; idx++, p_buf++) {
-		sprintf(p_str, "%02x ", *p_buf);
+		if (sprintf(p_str, "%02x ", *p_buf) < 0) {
+			BTIF_INFO_FUNC("sprintf error");
+			return -1;
+		}
+
 		p_str += 3;
 		if (7 == (idx % 8)) {
 			*p_str++ = '\n';
@@ -3201,8 +3054,8 @@ int btif_log_buf_dmp_out(struct _btif_log_queue_t_ *p_log_que)
 	}
 
 	dump_size = p_log_que->size;
-	p_log_que->p_dump_queue = kmalloc(
-		dump_size *
+	p_log_que->p_dump_queue = kmalloc_array(
+		dump_size,
 		sizeof(struct _btif_log_buf_t_),
 		GFP_ATOMIC);
 	if (p_log_que->p_dump_queue == NULL) {
@@ -3437,7 +3290,7 @@ static int BTIF_init(void)
 #endif
 
 /*
- * viftual FIFO memory must be physical continious,
+ * viftual FIFO memory must be physical continuous,
  * because DMA will access it directly without MMU
  */
 #if ENABLE_BTIF_TX_DMA
@@ -3625,7 +3478,7 @@ void mtk_btif_read_cpu_sw_rst_debug(void)
 static int _btif_rx_thread_lock(struct _mtk_btif_ *p_btif, bool enable)
 {
 	if (enable) {
-		if (mutex_lock_killable(&(p_btif->rx_thread_mtx)))
+		if (!mutex_trylock(&(p_btif->rx_thread_mtx)))
 			return -1;
 	} else
 		mutex_unlock(&(p_btif->rx_thread_mtx));
@@ -3639,7 +3492,11 @@ int btif_rx_data_path_lock(struct _mtk_btif_ *p_btif)
 	 */
 	if (_btif_rx_thread_lock(p_btif, true))
 		return E_BTIF_FAIL;
-	hal_rx_dma_lock(true);
+
+	if (hal_rx_dma_lock(true)) {
+		_btif_rx_thread_lock(p_btif, false);
+		return E_BTIF_FAIL;
+	}
 	return 0;
 }
 

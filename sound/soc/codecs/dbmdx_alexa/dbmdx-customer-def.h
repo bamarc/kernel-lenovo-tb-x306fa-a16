@@ -26,6 +26,7 @@
 /* ================ Defines related to kernel vesion ===============*/
 
 
+#define USE_KERNEL_ABOVE_4_17_XX	1
 
 #define USE_ALSA_API_3_10_XX	0
 
@@ -33,19 +34,7 @@
 
 
 /* ==================================================================*/
-/*
-#define DBMDX_MANGO_USECASES_HW_REV_01_SUPPORTED	1
-#define DBMDX_MANGO_USECASES_HW_REV_02_SUPPORTED	1
-#define DBMDX_MANGO_USECASES_HW_REV_03_SUPPORTED	1
-#define DBMDX_ORANGE_USECASES_SUPPORTED	1
-#define DBMDX_HS_USECASES_SUPPORTED 1
-*/
 #define DBMDX_MELON_USECASES_SUPPORTED 1
-/* #define DBMD2_DRIVES_DCLASS_SPEAKER	1 */
-/* #define DBMDX_MANGO_NOVT_AUDIOSTREAM_USECASES_SUPPORTED 1 */
-/* #define DBMDX_QED_SUPPORTED 1 */
-/* #define DBMDX_I2S_BUFFERING_SUPPORTED	1 */
-/* #define DBMDX_I2S_STREAMING_SUPPORTED	1 */
 
 #define HOST_HW_TDM_CONF_ASYNC_DOWN_DATA_DOWN 0
 #define HOST_HW_TDM_CONF_ASYNC_DOWN_DATA_UP 0
@@ -63,10 +52,9 @@
 
 
 #define DBMDX_DEFER_IF_SND_CARD_ID_0 1
-/* #define DMBDX_OKG_AMODEL_SUPPORT 1 */
 
 #define SV_FW_DETECTION_STATS 1
-
+#define FW_SUPPORTS_DSP_CLOCK_32BIT_CMD			1
 /* ==================================================================*/
 
 #endif

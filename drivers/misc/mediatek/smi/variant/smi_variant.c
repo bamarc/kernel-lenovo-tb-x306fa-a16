@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #include <linux/of.h>
@@ -139,9 +131,10 @@ struct mtk_smi_larb {
 	struct clk		*clk_smi;
 	struct device		*smi;
 };
-
-static void smi_dumpLarb(unsigned int index);
-static void smi_dumpCommon(void);
+/*
+ * static void smi_dumpLarb(unsigned int index);
+ * static void smi_dumpCommon(void);
+ */
 static int _mtk_smi_larb_get(struct device *larbdev, bool pm);
 static void _mtk_smi_larb_put(struct device *larbdev, bool pm);
 
@@ -406,11 +399,11 @@ int larb_reg_restore(int larb)
 }
 
 /* Fake mode check, e.g. WFD */
-static int fake_mode_handling(struct MTK_SMI_BWC_CONFIG *p_conf,
+static int fake_mode_handling(struct MTK_SMI_BWC_CONF *p_conf,
 	unsigned int *pu4LocalCnt)
 {
-	if (p_conf->scenario == SMI_BWC_SCEN_WFD) {
-		if (p_conf->b_on_off) {
+	if (p_conf->scen == SMI_BWC_SCEN_WFD) {
+		if (p_conf->b_on) {
 			wifi_disp_transaction = 1;
 			pr_debug("Enable WFD in profile: %d\n", smi_profile);
 		} else {
@@ -423,17 +416,17 @@ static int fake_mode_handling(struct MTK_SMI_BWC_CONFIG *p_conf,
 	}
 }
 
-static int ovl_limit_uevent(int bwc_scenario, int ovl_pixel_limit)
+static int ovl_limit_uevent(int bwc_scen, int ovl_pixel_limit)
 {
 	int err = 0;
 	char *envp[3];
-	char scenario_buf[32] = "";
+	char scen_buf[32] = "";
 	char ovl_limit_buf[32] = "";
 
-	snprintf(scenario_buf, 31, "SCEN=%d", bwc_scenario);
+	snprintf(scen_buf, 31, "SCEN=%d", bwc_scen);
 	snprintf(ovl_limit_buf, 31, "HWOVL=%d", ovl_pixel_limit);
 
-	envp[0] = scenario_buf;
+	envp[0] = scen_buf;
 	envp[1] = ovl_limit_buf;
 	envp[2] = NULL;
 
@@ -441,7 +434,7 @@ static int ovl_limit_uevent(int bwc_scenario, int ovl_pixel_limit)
 		err = kobject_uevent_env(&(smiDeviceUevent->kobj),
 			KOBJ_CHANGE, envp);
 		pr_debug("Notify OVL limitaion=%d, SCEN=%d",
-			ovl_pixel_limit, bwc_scenario);
+			ovl_pixel_limit, bwc_scen);
 	}
 
 	if (err < 0)
@@ -450,7 +443,7 @@ static int ovl_limit_uevent(int bwc_scenario, int ovl_pixel_limit)
 	return err;
 }
 
-static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
+static int smi_bwc_config(struct MTK_SMI_BWC_CONF *p_conf,
 	unsigned int *pu4LocalCnt)
 {
 	int i;
@@ -461,7 +454,7 @@ static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
 	struct mtk_smi_priv *smicur = (struct mtk_smi_priv *)smi_data->smi_priv;
 
 	if (smi_tuning_mode == 1) {
-		pr_warn("Doesn't change profile in tunning mode");
+		pr_warn("Doesn't change profile in tuning mode");
 		return 0;
 	}
 
@@ -473,19 +466,19 @@ static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
 	if (result == 1)
 		return 0;
 
-	if ((p_conf->scenario >= SMI_BWC_SCEN_CNT) || (p_conf->scenario < 0)) {
+	if ((p_conf->scen >= SMI_BWC_SCEN_CNT) || (p_conf->scen < 0)) {
 		pr_err("Incorrect SMI BWC config : 0x%x, how could this be...\n",
-			p_conf->scenario);
+			p_conf->scen);
 		return -1;
 	}
 
 #ifdef MMDVFS_ENABLE
-	if (p_conf->b_on_off) {
-		/* set mmdvfs step according to certain scenarios */
-		mmdvfs_notify_scenario_enter(p_conf->scenario);
+	if (p_conf->b_on) {
+		/* set mmdvfs step according to certain scens */
+		mmdvfs_notify_scen_enter(p_conf->scen);
 	} else {
-		/* set mmdvfs step to default after the scenario exits */
-		mmdvfs_notify_scenario_exit(p_conf->scenario);
+		/* set mmdvfs step to default after the scen exits */
+		mmdvfs_notify_scen_exit(p_conf->scen);
 	}
 #endif
 	/* turn on larb clock */
@@ -494,30 +487,30 @@ static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
 
 	spin_lock(&g_SMIInfo.SMI_lock);
 
-	if (p_conf->b_on_off) {
-		/* turn on certain scenario */
-		g_SMIInfo.pu4ConcurrencyTable[p_conf->scenario] += 1;
+	if (p_conf->b_on) {
+		/* turn on certain scen */
+		g_SMIInfo.pu4ConcurrencyTable[p_conf->scen] += 1;
 
 		if (pu4LocalCnt != NULL)
-			pu4LocalCnt[p_conf->scenario] += 1;
+			pu4LocalCnt[p_conf->scen] += 1;
 	} else {
-		/* turn off certain scenario */
-		if (g_SMIInfo.pu4ConcurrencyTable[p_conf->scenario] == 0) {
+		/* turn off certain scen */
+		if (g_SMIInfo.pu4ConcurrencyTable[p_conf->scen] == 0) {
 			pr_warn("Too many turning off for global SMI profile:%d,%d\n",
-				p_conf->scenario,
+				p_conf->scen,
 				g_SMIInfo.pu4ConcurrencyTable
-				[p_conf->scenario]);
+				[p_conf->scen]);
 		} else {
-			g_SMIInfo.pu4ConcurrencyTable[p_conf->scenario] -= 1;
+			g_SMIInfo.pu4ConcurrencyTable[p_conf->scen] -= 1;
 		}
 
 		if (pu4LocalCnt != NULL) {
-			if (pu4LocalCnt[p_conf->scenario] == 0) {
+			if (pu4LocalCnt[p_conf->scen] == 0) {
 				pr_warn("Process:%s did too many turning off for local SMI profile:%d,%d\n",
-				current->comm, p_conf->scenario,
-				pu4LocalCnt[p_conf->scenario]);
+				current->comm, p_conf->scen,
+				pu4LocalCnt[p_conf->scen]);
 			} else {
-				pu4LocalCnt[p_conf->scenario] -= 1;
+				pu4LocalCnt[p_conf->scen] -= 1;
 			}
 		}
 	}
@@ -529,7 +522,7 @@ static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
 
 #ifdef MMDVFS_ENABLE
 		/* notify mmdvfs concurrency */
-		mmdvfs_notify_scenario_concurrency(u4Concurrency);
+		mmdvfs_notify_scen_concurrency(u4Concurrency);
 #endif
 
 	if ((1 << SMI_BWC_SCEN_MM_GPU) & u4Concurrency)
@@ -648,8 +641,8 @@ static int smi_bwc_config(struct MTK_SMI_BWC_CONFIG *p_conf,
 	 */
 	ovl_limit_uevent(smi_profile, g_smi_bwc_mm_info.hw_ovl_limit);
 
-	pr_debug("SMI_PROFILE to:%d %s,cur:%d,%d,%d,%d\n", p_conf->scenario,
-	       (p_conf->b_on_off ? "on" : "off"), eFinalScen,
+	pr_debug("SMI_PROFILE to:%d %s,cur:%d,%d,%d,%d\n", p_conf->scen,
+	       (p_conf->b_on ? "on" : "off"), eFinalScen,
 	       g_SMIInfo.pu4ConcurrencyTable[SMI_BWC_SCEN_NORMAL],
 	       g_SMIInfo.pu4ConcurrencyTable[SMI_BWC_SCEN_VR],
 	       g_SMIInfo.pu4ConcurrencyTable[SMI_BWC_SCEN_VP]);
@@ -758,13 +751,13 @@ static long smi_ioctl(struct file *pFile, unsigned int cmd, unsigned long param)
 
 	switch (cmd) {
 
-	case MTK_IOC_SMI_BWC_CONFIG:
+	case MTK_IOC_SMI_BWC_CONF:
 		{
-			struct MTK_SMI_BWC_CONFIG cfg;
+			struct MTK_SMI_BWC_CONF cfg;
 
 			ret = copy_from_user(&cfg,
 				(void *)param,
-				sizeof(struct MTK_SMI_BWC_CONFIG));
+				sizeof(struct MTK_SMI_BWC_CONF));
 			if (ret) {
 				pr_warn(" SMI_BWC_CONFIG, copy_from_user failed: %d\n",
 					ret);
@@ -808,33 +801,6 @@ static long smi_ioctl(struct file *pFile, unsigned int cmd, unsigned long param)
 			break;
 		}
 		/* GMP end */
-
-	case MTK_IOC_SMI_DUMP_LARB:
-		{
-			unsigned int larb_index;
-
-			ret = copy_from_user(&larb_index,
-				(void *)param, sizeof(unsigned int));
-			if (ret)
-				return -EFAULT;
-
-			smi_dumpLarb(larb_index);
-		}
-		break;
-
-	case MTK_IOC_SMI_DUMP_COMMON:
-		{
-			unsigned int arg;
-
-			ret = copy_from_user(&arg,
-				(void *)param, sizeof(unsigned int));
-			if (ret)
-				return -EFAULT;
-
-			smi_dumpCommon();
-		}
-		break;
-
 #ifdef MMDVFS_ENABLE
 	case MTK_IOC_MMDVFS_CMD:
 		{
@@ -854,7 +820,6 @@ static long smi_ioctl(struct file *pFile, unsigned int cmd, unsigned long param)
 			break;
 	}
 #endif
-
 	default:
 		return -1;
 	}
@@ -1159,8 +1124,6 @@ static int mtk_smi_remove(struct platform_device *pdev);
 static const struct of_device_id mtk_smi_of_ids[] = {
 	{ .compatible = "mediatek,mt8173-smi-common",
 	  .data = &smi_mt8173_priv, },
-	{ .compatible = "mediatek,mt8163-smi",
-	  .data = &smi_mt8163_priv, },
 	{}
 };
 
@@ -1465,63 +1428,6 @@ static void smi_dumpLarbDebugMsg(unsigned int u4Index)
 	}
 }
 
-static void smi_dump_format(unsigned long base,
-	unsigned int from, unsigned int to)
-{
-	int i, j, left;
-	unsigned int value[8];
-
-	for (i = from; i <= to; i += 32) {
-		for (j = 0; j < 8; j++)
-			value[j] = M4U_ReadReg32(base, i + j * 4);
-
-		pr_debug("%8x %x %x %x %x %x %x %x %x\n",
-			i, value[0], value[1], value[2], value[3],
-			value[4], value[5], value[6], value[7]);
-	}
-
-	left = ((from - to) / 4 + 1) % 8;
-
-	if (left) {
-		memset(value, 0, 8 * sizeof(unsigned int));
-
-		for (j = 0; j < left; j++)
-			value[j] = M4U_ReadReg32(base, i - 32 + j * 4);
-
-		pr_debug("%8x %x %x %x %x %x %x %x %x\n",
-			i - 32 + j * 4, value[0], value[1],
-			value[2], value[3], value[4], value[5],
-			value[6], value[7]);
-	}
-}
-
-static void smi_dumpLarb(unsigned int index)
-{
-	unsigned long u4Base;
-
-	u4Base = get_larb_base_addr(index);
-
-	if (u4Base == SMI_ERROR_ADDR) {
-		pr_warn("Doesn't support reg dump for Larb%d\n",
-			index);
-
-	} else {
-		pr_debug("===SMI LARB%d reg dump base 0x%lx===\n",
-			index, u4Base);
-
-		smi_dump_format(u4Base, 0, 0x434);
-		smi_dump_format(u4Base, 0xF00, 0xF0C);
-	}
-}
-
-static void smi_dumpCommon(void)
-{
-	pr_debug("===SMI COMMON reg dump base 0x%lx===\n",
-		SMI_COMMON_EXT_BASE);
-
-	smi_dump_format(SMI_COMMON_EXT_BASE, 0x1A0, 0x418);
-}
-
 void smi_dumpDebugMsg(void)
 {
 	unsigned int u4Index;
@@ -1542,9 +1448,9 @@ void smi_dumpDebugMsg(void)
 /* and 64 bits smi parameters are the same. */
 
 struct MTK_SMI_COMPAT_BWC_CONFIG {
-	compat_int_t scenario;
-	compat_int_t b_on_off;
-	/* 0 : exit this scenario , 1 : enter this scenario */
+	compat_int_t scen;
+	compat_int_t b_on;
+	/* 0 : exit this scen , 1 : enter this scen */
 };
 
 struct MTK_SMI_COMPAT_BWC_INFO_SET {
@@ -1567,15 +1473,17 @@ struct MTK_SMI_COMPAT_BWC_MM_INFO {
 };
 
 #define COMPAT_MTK_IOC_SMI_BWC_CONFIG \
-	MTK_IOW(24, struct MTK_SMI_COMPAT_BWC_CONFIG)
+	_IOW('O', 24, struct MTK_SMI_COMPAT_BWC_CONFIG)
+
 #define COMPAT_MTK_IOC_SMI_BWC_INFO_SET \
-	MTK_IOWR(28, struct MTK_SMI_COMPAT_BWC_INFO_SET)
+	_IOWR('O', 28, struct MTK_SMI_COMPAT_BWC_INFO_SET)
+
 #define COMPAT_MTK_IOC_SMI_BWC_INFO_GET \
-	MTK_IOWR(29, struct MTK_SMI_COMPAT_BWC_MM_INFO)
+	_IOWR('O', 29, struct MTK_SMI_COMPAT_BWC_MM_INFO)
 
 static int compat_get_smi_bwc_config_struct(
 	struct MTK_SMI_COMPAT_BWC_CONFIG __user *data32,
-	struct MTK_SMI_BWC_CONFIG __user *data)
+	struct MTK_SMI_BWC_CONF __user *data)
 {
 
 	compat_int_t i;
@@ -1584,10 +1492,10 @@ static int compat_get_smi_bwc_config_struct(
 	/* since the int sizes of 32 A32 and A64 are equal
 	 * so we don't convert them actually here
 	 */
-	err = get_user(i, &(data32->scenario));
-	err |= put_user(i, &(data->scenario));
-	err |= get_user(i, &(data32->b_on_off));
-	err |= put_user(i, &(data->b_on_off));
+	err = get_user(i, &(data32->scen));
+	err |= put_user(i, &(data->scen));
+	err |= get_user(i, &(data32->b_on));
+	err |= put_user(i, &(data->b_on));
 
 	return err;
 }
@@ -1698,19 +1606,19 @@ long MTK_SMI_COMPAT_ioctl(struct file *filp,
 	case COMPAT_MTK_IOC_SMI_BWC_CONFIG:
 		{
 			if (COMPAT_MTK_IOC_SMI_BWC_CONFIG
-				== MTK_IOC_SMI_BWC_CONFIG) {
-				pr_debug("Optimized compct IOCTL: COMPAT_MTK_IOC_SMI_BWC_CONFIG");
+				== MTK_IOC_SMI_BWC_CONF) {
+				pr_debug("Optimized compct IOCTL: COMPAT_MTK_IOC_SMI_BWC_CONF");
 				return filp->f_op->unlocked_ioctl(filp, cmd,
 					(unsigned long)compat_ptr(arg));
 			} else {
 
 				struct MTK_SMI_COMPAT_BWC_CONFIG __user *data32;
-				struct MTK_SMI_BWC_CONFIG __user *data;
+				struct MTK_SMI_BWC_CONF __user *data;
 				int err;
 
 				data32 = compat_ptr(arg);
 				data = compat_alloc_user_space(
-					sizeof(struct MTK_SMI_BWC_CONFIG));
+					sizeof(struct MTK_SMI_BWC_CONF));
 
 				if (data == NULL)
 					return -EFAULT;
@@ -1721,7 +1629,7 @@ long MTK_SMI_COMPAT_ioctl(struct file *filp,
 					return err;
 
 				ret = filp->f_op->unlocked_ioctl(filp,
-					MTK_IOC_SMI_BWC_CONFIG,
+					MTK_IOC_SMI_BWC_CONF,
 					(unsigned long)data);
 				return ret;
 			}
@@ -1799,17 +1707,12 @@ long MTK_SMI_COMPAT_ioctl(struct file *filp,
 			}
 		}
 		break;
-
-	case MTK_IOC_SMI_DUMP_LARB:
-	case MTK_IOC_SMI_DUMP_COMMON:
 	case MTK_IOC_MMDVFS_CMD:
-
 		return filp->f_op->unlocked_ioctl(filp,
 			cmd, (unsigned long)compat_ptr(arg));
 	default:
 		return -ENOIOCTLCMD;
 	}
-
 }
 
 #endif

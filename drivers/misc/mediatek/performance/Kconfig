@@ -1,6 +1,5 @@
 config MTK_PERFMGR_TOUCH_BOOST
 	tristate "touch boost in performance manager"
-	default n
 	help
 	  MTK_PERFMGR_TOUCH_BOOST is the kernel config of touch boost
 	  feature designed by MTK, which is a performance improving
@@ -11,24 +10,23 @@ config MTK_PERFMGR_TOUCH_BOOST
 config MTK_LOAD_TRACKER
 	tristate "CPU Loading Tracking Service"
 	depends on CPU_FREQ
-	default y
 	help
 	  MTK_LOAD_TRACKER is the kernel config of CPU Loading Tracking
 	  Service designed by MTK, which is a service to get CPU Loading
-	  information.
+	  information. User can register callback and config polling
+	  duration to get CPU loading.
 
 config MTK_CPU_CTRL_CFP
 	tristate "CPU CTRL Ceiling-Fool-Proof"
 	depends on MTK_LOAD_TRACKER
-	default n
 	help
 	  MTK_CPU_CTRL_CFP is the kernel config of CPU controller
 	  Ceiling-Fool-Proof Mechanism designed by MTK. CPU controller
 	  will free CPU frequency ceiling during heavy CPU loading.
+	  This function depends on MTK_LOAD_TRACKER.
 
 config MTK_PERF_OBSERVER
 	bool "MTK system performance observer support"
-	default n
 	help
 	  MTK_PERF_OBSERVER define if system performance observer should
 	  be built-in or not. It supports system related performance index
@@ -37,7 +35,6 @@ config MTK_PERF_OBSERVER
 
 config MTK_RESYM
 	bool "MTK resource symphony support"
-	default n
 	help
 	  MTK_RESYM define if resource symphony should
 	  be built-in or not. It supports system related usages.
@@ -46,7 +43,6 @@ config MTK_RESYM
 
 config MTK_FPSGO_V3
 	bool "Support FPSGO_V3 framework"
-	default n
 	help
 	  Support FPSGO_V3 framework for most FPS performance and
 	  low power balance. As a perquisite to ensure FPS performance,
@@ -57,8 +53,7 @@ config MTK_FPSGO_V3
 
 config MTK_EARA_THERMAL
 	bool "MTK eara_thermal support"
-	depends on MTK_FPSGO_V3
-	default n
+	depends on MTK_FPSGO_V3 && MTK_PPM && THERMAL
 	help
 	  MTK_EARA_THERMAL is the kernel config of EARA_THERMAL mechanism.
 	  EARA_THERMAL persuades FPS performance when thermal throttling.

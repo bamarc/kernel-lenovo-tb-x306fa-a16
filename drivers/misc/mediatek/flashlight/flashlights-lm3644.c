@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
@@ -58,6 +50,7 @@
 #define LM3644_REG_FLASH_LEVEL_LED1 (0x03)
 #define LM3644_REG_TORCH_LEVEL_LED2 (0x06)
 #define LM3644_REG_FLASH_LEVEL_LED2 (0x04)
+#define LM3644_DEVICE_ID (0x0C)
 
 #define LM3644_REG_TIMING_CONF (0x08)
 #define LM3644_TORCH_RAMP_TIME (0x00)
@@ -106,6 +99,8 @@ struct lm3644_platform_data {
 	struct flashlight_device_id *dev_id;
 };
 
+static struct lm3644_platform_data *lm3644_pdata;
+
 /* lm3644 chip data */
 struct lm3644_chip_data {
 	struct i2c_client *client;
@@ -124,21 +119,23 @@ static int lm3644_pinctrl_init(struct platform_device *pdev)
 	/* get pinctrl */
 	lm3644_pinctrl = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR(lm3644_pinctrl)) {
-		pr_err("Failed to get flashlight pinctrl.\n");
+		pr_info("Failed to get flashlight pinctrl.\n");
 		ret = PTR_ERR(lm3644_pinctrl);
+		return ret;
 	}
 
 	/* Flashlight HWEN pin initialization */
 	lm3644_hwen_high = pinctrl_lookup_state(
 			lm3644_pinctrl, LM3644_PINCTRL_STATE_HWEN_HIGH);
 	if (IS_ERR(lm3644_hwen_high)) {
-		pr_err("Failed to init (%s)\n", LM3644_PINCTRL_STATE_HWEN_HIGH);
+		pr_info("Failed to init (%s)\n",
+			LM3644_PINCTRL_STATE_HWEN_HIGH);
 		ret = PTR_ERR(lm3644_hwen_high);
 	}
 	lm3644_hwen_low = pinctrl_lookup_state(
 			lm3644_pinctrl, LM3644_PINCTRL_STATE_HWEN_LOW);
 	if (IS_ERR(lm3644_hwen_low)) {
-		pr_err("Failed to init (%s)\n", LM3644_PINCTRL_STATE_HWEN_LOW);
+		pr_info("Failed to init (%s)\n", LM3644_PINCTRL_STATE_HWEN_LOW);
 		ret = PTR_ERR(lm3644_hwen_low);
 	}
 
@@ -150,7 +147,7 @@ static int lm3644_pinctrl_set(int pin, int state)
 	int ret = 0;
 
 	if (IS_ERR(lm3644_pinctrl)) {
-		pr_err("pinctrl is not available\n");
+		pr_info("pinctrl is not available\n");
 		return -1;
 	}
 
@@ -163,10 +160,10 @@ static int lm3644_pinctrl_set(int pin, int state)
 				!IS_ERR(lm3644_hwen_high))
 			pinctrl_select_state(lm3644_pinctrl, lm3644_hwen_high);
 		else
-			pr_err("set err, pin(%d) state(%d)\n", pin, state);
+			pr_info("set err, pin(%d) state(%d)\n", pin, state);
 		break;
 	default:
-		pr_err("set err, pin(%d) state(%d)\n", pin, state);
+		pr_info("set err, pin(%d) state(%d)\n", pin, state);
 		break;
 	}
 	pr_debug("pin(%d) state(%d)\n", pin, state);
@@ -239,7 +236,7 @@ static int lm3644_write_reg(struct i2c_client *client, u8 reg, u8 val)
 	mutex_unlock(&chip->lock);
 
 	if (ret < 0)
-		pr_err("failed writing at 0x%02x\n", reg);
+		pr_info("failed writing at 0x%02x\n", reg);
 
 	return ret;
 }
@@ -298,7 +295,7 @@ static int lm3644_enable(int channel)
 	else if (channel == LM3644_CHANNEL_CH2)
 		lm3644_enable_ch2();
 	else {
-		pr_err("Error channel\n");
+		pr_info("Error channel\n");
 		return -1;
 	}
 
@@ -347,7 +344,7 @@ static int lm3644_disable(int channel)
 	else if (channel == LM3644_CHANNEL_CH2)
 		lm3644_disable_ch2();
 	else {
-		pr_err("Error channel\n");
+		pr_info("Error channel\n");
 		return -1;
 	}
 
@@ -412,7 +409,7 @@ static int lm3644_set_level(int channel, int level)
 	else if (channel == LM3644_CHANNEL_CH2)
 		lm3644_set_level_ch2(level);
 	else {
-		pr_err("Error channel\n");
+		pr_info("Error channel\n");
 		return -1;
 	}
 
@@ -501,7 +498,7 @@ static int lm3644_timer_start(int channel, ktime_t ktime)
 	else if (channel == LM3644_CHANNEL_CH2)
 		hrtimer_start(&lm3644_timer_ch2, ktime, HRTIMER_MODE_REL);
 	else {
-		pr_err("Error channel\n");
+		pr_info("Error channel\n");
 		return -1;
 	}
 
@@ -515,7 +512,7 @@ static int lm3644_timer_cancel(int channel)
 	else if (channel == LM3644_CHANNEL_CH2)
 		hrtimer_cancel(&lm3644_timer_ch2);
 	else {
-		pr_err("Error channel\n");
+		pr_info("Error channel\n");
 		return -1;
 	}
 
@@ -539,7 +536,7 @@ static int lm3644_ioctl(unsigned int cmd, unsigned long arg)
 
 	/* verify channel */
 	if (channel < 0 || channel >= LM3644_CHANNEL_NUM) {
-		pr_err("Failed with error channel\n");
+		pr_info("Failed with error channel\n");
 		return -EINVAL;
 	}
 
@@ -734,16 +731,15 @@ err_node_put:
 static int lm3644_i2c_probe(
 		struct i2c_client *client, const struct i2c_device_id *id)
 {
-	struct lm3644_platform_data *pdata = dev_get_platdata(&client->dev);
 	struct lm3644_chip_data *chip;
 	int err;
 	int i;
 
-	pr_debug("Probe start.\n");
+	pr_debug("i2c probe start.\n");
 
 	/* check i2c */
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
-		pr_err("Failed to check i2c functionality.\n");
+		pr_info("Failed to check i2c functionality.\n");
 		err = -ENODEV;
 		goto err_out;
 	}
@@ -756,63 +752,34 @@ static int lm3644_i2c_probe(
 	}
 	chip->client = client;
 
-	/* init platform data */
-	if (!pdata) {
-		pdata = devm_kzalloc(&client->dev, sizeof(*pdata), GFP_KERNEL);
-		if (!pdata) {
-			err = -ENOMEM;
-			goto err_free;
-		}
-		client->dev.platform_data = pdata;
-		err = lm3644_parse_dt(&client->dev, pdata);
-		if (err)
-			goto err_free;
-	}
-	chip->pdata = pdata;
 	i2c_set_clientdata(client, chip);
 	lm3644_i2c_client = client;
 
 	/* init mutex and spinlock */
 	mutex_init(&chip->lock);
 
-	/* init work queue */
-	INIT_WORK(&lm3644_work_ch1, lm3644_work_disable_ch1);
-	INIT_WORK(&lm3644_work_ch2, lm3644_work_disable_ch2);
-
-	/* init timer */
-	hrtimer_init(&lm3644_timer_ch1, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	lm3644_timer_ch1.function = lm3644_timer_func_ch1;
-	hrtimer_init(&lm3644_timer_ch2, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	lm3644_timer_ch2.function = lm3644_timer_func_ch2;
-	lm3644_timeout_ms[LM3644_CHANNEL_CH1] = 100;
-	lm3644_timeout_ms[LM3644_CHANNEL_CH2] = 100;
-
 	/* init chip hw */
 	lm3644_chip_init(chip);
 
-	/* clear usage count */
-	use_count = 0;
-
-	/* register flashlight device */
-	if (pdata->channel_num) {
-		for (i = 0; i < pdata->channel_num; i++)
-			if (flashlight_dev_register_by_device_id(
-						&pdata->dev_id[i],
-						&lm3644_ops)) {
-				err = -EFAULT;
-				goto err_free;
-			}
-	} else {
-		if (flashlight_dev_register(LM3644_NAME, &lm3644_ops)) {
-			err = -EFAULT;
-			goto err_free;
+	/* check flashlight device */
+	pr_info("lm3644 LM3644_DEVICE_ID = %d\n",
+		lm3644_read_reg(lm3644_i2c_client, LM3644_DEVICE_ID));
+	if (lm3644_read_reg(lm3644_i2c_client, LM3644_DEVICE_ID) != 0x02) {
+		pr_info("lm3644 in not available\n");
+		if (lm3644_pdata->channel_num) {
+			for (i = 0; i < lm3644_pdata->channel_num; i++)
+				flashlight_dev_unregister_by_device_id(
+					&lm3644_pdata->dev_id[i]);
 		}
+		if (lm3644_pinctrl)
+			devm_pinctrl_put(lm3644_pinctrl);
+		err = -EFAULT;
+		goto err_free;
 	}
 
-	pr_debug("Probe done.\n");
+	pr_debug("i2c probe done.\n");
 
 	return 0;
-
 err_free:
 	i2c_set_clientdata(client, NULL);
 	kfree(chip);
@@ -822,25 +789,11 @@ err_out:
 
 static int lm3644_i2c_remove(struct i2c_client *client)
 {
-	struct lm3644_platform_data *pdata = dev_get_platdata(&client->dev);
 	struct lm3644_chip_data *chip = i2c_get_clientdata(client);
-	int i;
 
 	pr_debug("Remove start.\n");
 
 	client->dev.platform_data = NULL;
-
-	/* unregister flashlight device */
-	if (pdata && pdata->channel_num)
-		for (i = 0; i < pdata->channel_num; i++)
-			flashlight_dev_unregister_by_device_id(
-					&pdata->dev_id[i]);
-	else
-		flashlight_dev_unregister(LM3644_NAME);
-
-	/* flush work queue */
-	flush_work(&lm3644_work_ch1);
-	flush_work(&lm3644_work_ch2);
 
 	/* free resource */
 	kfree(chip);
@@ -878,12 +831,16 @@ static struct i2c_driver lm3644_i2c_driver = {
 /******************************************************************************
  * Platform device and driver
  *****************************************************************************/
-static int lm3644_probe(struct platform_device *dev)
+static int lm3644_probe(struct platform_device *pdev)
 {
+	struct lm3644_platform_data *pdata = dev_get_platdata(&pdev->dev);
+	int err;
+	int i;
+
 	pr_debug("Probe start.\n");
 
 	/* init pinctrl */
-	if (lm3644_pinctrl_init(dev)) {
+	if (lm3644_pinctrl_init(pdev)) {
 		pr_debug("Failed to init pinctrl.\n");
 		return -1;
 	}
@@ -893,16 +850,80 @@ static int lm3644_probe(struct platform_device *dev)
 		return -1;
 	}
 
+	/* init platform data */
+	if (!pdata) {
+		pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata), GFP_KERNEL);
+		if (!pdata) {
+			err = -ENOMEM;
+			goto err_free;
+		}
+		pdev->dev.platform_data = pdata;
+		err = lm3644_parse_dt(&pdev->dev, pdata);
+		if (err)
+			goto err_free;
+	}
+	lm3644_pdata = pdata;
+
+	/* init work queue */
+	INIT_WORK(&lm3644_work_ch1, lm3644_work_disable_ch1);
+	INIT_WORK(&lm3644_work_ch2, lm3644_work_disable_ch2);
+
+	/* init timer */
+	hrtimer_init(&lm3644_timer_ch1, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	lm3644_timer_ch1.function = lm3644_timer_func_ch1;
+	hrtimer_init(&lm3644_timer_ch2, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	lm3644_timer_ch2.function = lm3644_timer_func_ch2;
+	lm3644_timeout_ms[LM3644_CHANNEL_CH1] = 100;
+	lm3644_timeout_ms[LM3644_CHANNEL_CH2] = 100;
+
+	/* clear usage count */
+	use_count = 0;
+
+	/* register flashlight device */
+	if (pdata->channel_num) {
+		for (i = 0; i < pdata->channel_num; i++)
+			if (flashlight_dev_register_by_device_id(
+						&pdata->dev_id[i],
+						&lm3644_ops)) {
+				err = -EFAULT;
+				goto err_free;
+			}
+	} else {
+		if (flashlight_dev_register(LM3644_NAME, &lm3644_ops)) {
+			err = -EFAULT;
+			goto err_free;
+		}
+	}
+
 	pr_debug("Probe done.\n");
 
 	return 0;
+err_free:
+	return err;
 }
 
-static int lm3644_remove(struct platform_device *dev)
+static int lm3644_remove(struct platform_device *pdev)
 {
+	struct lm3644_platform_data *pdata = dev_get_platdata(&pdev->dev);
+	int i;
+
 	pr_debug("Remove start.\n");
 
 	i2c_del_driver(&lm3644_i2c_driver);
+
+	pdev->dev.platform_data = NULL;
+
+	/* unregister flashlight device */
+	if (pdata && pdata->channel_num)
+		for (i = 0; i < pdata->channel_num; i++)
+			flashlight_dev_unregister_by_device_id(
+					&pdata->dev_id[i]);
+	else
+		flashlight_dev_unregister(LM3644_NAME);
+
+	/* flush work queue */
+	flush_work(&lm3644_work_ch1);
+	flush_work(&lm3644_work_ch2);
 
 	pr_debug("Remove done.\n");
 
@@ -948,14 +969,14 @@ static int __init flashlight_lm3644_init(void)
 #ifndef CONFIG_OF
 	ret = platform_device_register(&lm3644_platform_device);
 	if (ret) {
-		pr_err("Failed to register platform device\n");
+		pr_info("Failed to register platform device\n");
 		return ret;
 	}
 #endif
 
 	ret = platform_driver_register(&lm3644_platform_driver);
 	if (ret) {
-		pr_err("Failed to register platform driver\n");
+		pr_info("Failed to register platform driver\n");
 		return ret;
 	}
 

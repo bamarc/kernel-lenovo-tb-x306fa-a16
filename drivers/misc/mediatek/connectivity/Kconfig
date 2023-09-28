@@ -2,6 +2,9 @@ config MTK_COMBO
 	tristate "MediaTek Connectivity Combo Chip Support"
 	help
 	  MTK connectivity combo chip driver for MT66xx
+	  This config
+	  is used to
+	  turn on/off connsys
 
 #
 # MTK Combo Chip Selection
@@ -10,6 +13,11 @@ config MTK_COMBO
 choice
 	prompt "Select Chip"
 	depends on MTK_COMBO
+	help
+	  This is used to select chip.
+	  When MTK_COMBO is y,
+	  we need to choose
+	  a chip.
 
 config MTK_COMBO_CHIP_MT6620
 	bool "MT6620"
@@ -46,7 +54,8 @@ config MTK_COMBO_CHIP_MT6630
 config MTK_COMBO_CHIP_MT6632
 	bool "Mediatek MT6632 device driver support"
 	help
-	  This driver supports the built-in smart phone found in the Mediatek MT6632 chipset.
+	  This driver supports the built-in smart phone found
+	  in the Mediatek MT6632 chipset.
 	  If you want to use MT6632 driver supprt, say Y.
 	  If unsure, say N.
 	  Mediatek MT6632 module includes BT, FM, GPS, WIFI.
@@ -99,21 +108,21 @@ config MTK_COMBO_CHIP_CONSYS_6761
 	  is
 	  MT6761(BT/WIFI/GPS/FM combo chip)
 
-config MTK_COMBO_CHIP_CONSYS_8163
-	bool "CONSYS_8163"
+config MTK_COMBO_CHIP_CONSYS_8167
+	bool "MTK MT8167 combo chip support"
 	help
 	  this config is used to decided SOC consys version
 	  in current platform
 	  is
-	  MT8163
+	  MT8167(BT/WIFI/GPS/FM combo chip)
 
-config MTK_COMBO_CHIP_CONSYS_8167
-        bool "MTK MT8167 combo chip support"
-        help
-          this config is used to decided SOC consys version
-          in current platform
-          is
-          MT8167(BT/WIFI/GPS/FM combo chip)
+config MTK_COMBO_CHIP_CONSYS_8168
+	bool "MTK MT8168 combo chip support"
+	help
+	  this config is used to decided SOC consys version
+	  in current platform
+	  is
+          MT8168(BT/WIFI/GPS/FM combo chip)
 
 config MTK_COMBO_CHIP_CONSYS_3967
 	bool "MTK MT3967 combo chip support"
@@ -122,6 +131,22 @@ config MTK_COMBO_CHIP_CONSYS_3967
 	  in current platform
 	  is
 	  MT3967(BT/WIFI/GPS/FM combo chip)
+
+config MTK_COMBO_CHIP_CONSYS_6771
+	bool "MTK MT6771 combo chip support"
+	help
+	  this config is used to decided SOC consys version
+	  in current platform
+	  is
+	  MT6771(BT/WIFI/GPS/FM combo chip)
+
+config MTK_COMBO_CHIP_CONSYS_6739
+	bool "MTK MT6739 combo chip support"
+	help
+	  this config is used to decided SOC consys version
+	  in current platform
+	  is
+	  MT6739(BT/WIFI/GPS/FM combo chip)
 
 config MTK_COMBO_CHIP_CONSYS_6779
 	bool "MTK MT6779 combo chip support"
@@ -146,9 +171,10 @@ config MTK_COMBO_CHIP
 	default "CONSYS_6759" if MTK_COMBO_CHIP_CONSYS_6759
 	default "CONSYS_6765" if MTK_COMBO_CHIP_CONSYS_6765
 	default "CONSYS_6761" if MTK_COMBO_CHIP_CONSYS_6761
-	default "CONSYS_8163" if MTK_COMBO_CHIP_CONSYS_8163
 	default "CONSYS_8167" if MTK_COMBO_CHIP_CONSYS_8167
 	default "CONSYS_3967" if MTK_COMBO_CHIP_CONSYS_3967
+	default "CONSYS_6771" if MTK_COMBO_CHIP_CONSYS_6771
+	default "CONSYS_6739" if MTK_COMBO_CHIP_CONSYS_6739
 	default "CONSYS_6779" if MTK_COMBO_CHIP_CONSYS_6779
 	help
 	  this feature is used to identify combo chip version or SOC chip
@@ -173,13 +199,6 @@ config MTK_COMBO_COMM
 	tristate "MediaTek Combo Chip Common part driver"
 	help
 	  MediaTek combo chip common part driver
-
-#config MTK_COMBO_COMM_PS
-#	depends on MTK_COMBO_COMM
-#	bool "Enable PS support"
-#	default n
-#	help
-#	  Enable PS support of common UART interface
 
 config MTK_COMBO_COMM_UART
 	depends on MTK_COMBO_COMM
@@ -255,7 +274,7 @@ config MTK_WIFI_MCC_SUPPORT
 	default y
 	help
 	  if it is set to TRUE, wlan will support Multi-Channel Concurrency,
-	   otherwise, only support Single Channel Concurrency
+	  otherwise, only support Single Channel Concurrency
 
 config MTK_DHCPV6C_WIFI
 	bool "MTK_DHCPV6C_WIFI"
@@ -264,31 +283,18 @@ config MTK_DHCPV6C_WIFI
 
 config MTK_CONN_LTE_IDC_SUPPORT
 	bool "MediaTek CONN LTE IDC support"
-	select MTK_CONN_MD
 	default y if MTK_ECCCI_DRIVER
 	help
 	  This option enables CONN LTE IDC support
 
 menuconfig GPS
 	tristate "GPS drivers"
-	default y
+	default n
 	---help---
 	  Say Y here for supporting GPS.
 
-if GPS
-config MTK_GPS
-	tristate "MediaTek GPS driver"
-	default y
-	---help---
-	  MTK GPS driver
-	  To switch gps nmea port driver.
-	  Set "yes" to turn on.
-	  Set "no" to turn off.
-endif # GPS
-
 config MTK_GPS_SUPPORT
-	tristate "MediaTek GPS driver"
-	select MTK_GPS
+	tristate "support MediaTek GPS driver"
 	help
 	  to switch GPS feature on the platform.
 	  Set "yes" to turn on and set "no"
@@ -317,7 +323,7 @@ config MTK_FMRADIO
 	  otherwise will not compile fmradio folder.
 
 config MTK_FM_CHIP
-	string "MTK_FM_CHIP"
+	string "MTK FM CHIP"
 	depends on MTK_FMRADIO
 	help
 	  This config is used to choose
@@ -326,7 +332,7 @@ config MTK_FM_CHIP
 	  for control to use which platform code.
 
 config MTK_FM_50KHZ_SUPPORT
-	bool "MTK_FM_50KHZ_SUPPORT"
+	bool "support MTK FM 50KHZ"
 	depends on MTK_FMRADIO
 	help
 	  This config is used to choose
@@ -336,7 +342,7 @@ config MTK_FM_50KHZ_SUPPORT
 	  otherwise will not support 50KHz step.
 
 config MTK_MERGE_INTERFACE_SUPPORT
-	bool "MTK_MERGE_INTERFACE_SUPPORT"
+	bool "support MTK MERGE INTERFACE"
 	help
 	  This config is used to control FM Audio
 	  path. FM audio path will use PCM/I2S merge
@@ -356,7 +362,7 @@ config MTK_COMBO_CHIP_DEEP_SLEEP_SUPPORT
 config MTK_CONN_MT3337_CHIP_SUPPORT
 	bool "Mediatek MT3337 device driver support"
 	help
-	  This config is used to enable or disble chip 3337's gps driver.
+	  This config is used to enable or disable chip 3337's gps driver.
 	  MT3337 is gps only chip without BT and wifi,
 	  it is powered on by new gps driver.
 	  Otherwise we must close this config.
@@ -366,7 +372,7 @@ config MTK_CONNSYS_DEDICATED_LOG_PATH
 	default n
 	help
 	  This will enable connsys log using dedicated path
-	  1. There would be a common debug utility for collecting log from connsys
-	     (by EMI or other specific path)
+	  1. There would be a common debug utility for collecting log
+	     from connsys (by EMI or other specific path)
 	  2. The scope may include (but not limited) Wi-Fi firmware log,
 	     BT firmware log, GPS firmware log etc.

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "ccci_fsm_internal.h"
@@ -18,18 +10,6 @@ static char *fsm_monitor_name[MAX_MD_NUM] = {
 	"ccci2_monitor",
 	"ccci3_monitor",
 };
-
-static int mdinit_killed;
-
-static void set_mdinit_killed(int killed)
-{
-	mdinit_killed = killed;
-}
-
-int get_mdinit_killed(void)
-{
-	return mdinit_killed;
-}
 
 static int dev_char_open(struct inode *inode, struct file *file)
 {
@@ -65,9 +45,6 @@ static int dev_char_close(struct inode *inode, struct file *file)
 	}
 	CCCI_NORMAL_LOG(monitor_ctl->md_id, FSM,
 		"monitor close, clear_cnt=%d\n", clear_cnt);
-
-	set_mdinit_killed(1);
-
 	ret = force_md_stop(monitor_ctl);
 	if (ret)
 		CCCI_ERROR_LOG(monitor_ctl->md_id, FSM, "force stop MD fail\n");
@@ -143,7 +120,7 @@ static const struct file_operations char_dev_fops = {
 #endif
 };
 
-int fsm_monitor_send_message(int md_id, CCCI_MD_MSG msg, u32 resv)
+int fsm_monitor_send_message(int md_id, enum CCCI_MD_MSG msg, u32 resv)
 {
 	struct sk_buff *skb = NULL;
 	struct ccci_header *ccci_h;
@@ -179,6 +156,11 @@ int fsm_monitor_init(struct ccci_fsm_monitor *monitor_ctl)
 	int ret = 0;
 
 	monitor_ctl->md_id = ctl->md_id;
+	if (monitor_ctl->md_id < 0 || monitor_ctl->md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, FSM,
+			"invalid md_id = %d\n", monitor_ctl->md_id);
+		return -1;
+	}
 	ccci_skb_queue_init(&monitor_ctl->rx_skb_list, 16, 1024, 0);
 	init_waitqueue_head(&monitor_ctl->rx_wq);
 	atomic_set(&monitor_ctl->usage_cnt, 0);

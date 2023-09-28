@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __SITUATION_H__
@@ -26,8 +18,7 @@
 #include "sensor_event.h"
 #include <linux/pm_wakeup.h>
 
-
-typedef enum {
+enum situation_index_table {
 	inpocket = 0,
 	stationary,
 	wake_gesture,
@@ -40,7 +31,7 @@ typedef enum {
 	flat,
 	sar,
 	max_situation_support,
-} situation_index_table;
+};
 
 struct situation_control_path {
 	int (*open_report_data)(int open);
@@ -78,11 +69,14 @@ struct situation_context {
 	struct mutex situation_op_mutex;
 	struct situation_data_control_context
 		ctl_context[max_situation_support];
-	struct wakeup_source ws[max_situation_support];
+	struct wakeup_source *ws[max_situation_support];
 	char *wake_lock_name[max_situation_support];
 };
 
+extern int situation_data_report_t(int handle, uint32_t one_sample_data,
+	int64_t time_stamp);
 extern int situation_data_report(int handle, uint32_t one_sample_data);
+extern int situation_notify_t(int handle, int64_t time_stamp);
 extern int situation_notify(int handle);
 extern int situation_flush_report(int handle);
 extern int situation_driver_add(struct situation_init_info *obj, int handle);
@@ -91,5 +85,5 @@ extern int situation_register_control_path(
 extern int situation_register_data_path(struct situation_data_path *data,
 	int handle);
 extern int sar_data_report(int32_t value[3]);
-
+extern int sar_data_report_t(int32_t value[3], int64_t time_stamp);
 #endif

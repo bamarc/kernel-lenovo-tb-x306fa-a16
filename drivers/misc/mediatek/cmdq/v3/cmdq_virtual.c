@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include "cmdq_helper_ext.h"
@@ -349,11 +341,6 @@ int cmdq_virtual_disp_thread(enum CMDQ_SCENARIO_ENUM scenario)
 int cmdq_virtual_get_thread_index(enum CMDQ_SCENARIO_ENUM scenario,
 	const bool secure)
 {
-#ifdef CMDQ_TIMER_ENABLE
-	if (scenario == CMDQ_SCENARIO_TIMER_LOOP)
-		return CMDQ_DELAY_THREAD_ID;
-#endif
-
 	if (!secure)
 		return cmdq_get_func()->dispThread(scenario);
 
@@ -385,10 +372,17 @@ int cmdq_virtual_get_thread_index(enum CMDQ_SCENARIO_ENUM scenario,
 		 * secure thread is enough
 		 */
 		return CMDQ_THREAD_SEC_MDP;
+#if IS_ENABLED(CONFIG_MACH_MT6765)
 	case CMDQ_SCENARIO_ISP_FDVT:
+	case CMDQ_SCENARIO_ISP_FDVT_OFF:
+		return CMDQ_THREAD_SEC_SUB_DISP;
+#else
+	case CMDQ_SCENARIO_ISP_FDVT:
+	case CMDQ_SCENARIO_ISP_FDVT_OFF:
 		return CMDQ_THREAD_SEC_ISP;
+#endif
 	default:
-		CMDQ_ERR("no dedicated secure thread for senario:%d\n",
+		CMDQ_ERR("no dedicated secure thread for scenario:%d\n",
 			scenario);
 		return CMDQ_INVALID_THREAD;
 	}
@@ -623,6 +617,11 @@ const char *cmdq_virtual_module_from_event_id(const s32 event,
 		group = CMDQ_GROUP_ISP;
 		break;
 
+	case CMDQ_EVENT_OCC_DONE:
+		module = "OWE";
+		group = CMDQ_GROUP_ISP;
+		break;
+
 	case CMDQ_EVENT_FDVT_DONE:
 		module = "FDVT";
 		group = CMDQ_GROUP_ISP;
@@ -787,13 +786,13 @@ void cmdq_virtual_enable_common_clock_locked(bool enable)
 		CMDQ_VERBOSE("[CLOCK] Enable SMI & LARB0 Clock\n");
 		/* Use SMI clock API */
 #ifdef CONFIG_MTK_SMI_EXT
-		smi_bus_prepare_enable(SMI_LARB0_REG_INDX, "CMDQ", true);
+		smi_bus_prepare_enable(SMI_LARB0, "CMDQ");
 #endif
 	} else {
 		CMDQ_VERBOSE("[CLOCK] Disable SMI & LARB0 Clock\n");
 		/* disable, reverse the sequence */
 #ifdef CONFIG_MTK_SMI_EXT
-		smi_bus_disable_unprepare(SMI_LARB0_REG_INDX, "CMDQ", true);
+		smi_bus_disable_unprepare(SMI_LARB0, "CMDQ");
 #endif
 	}
 #endif				/* CMDQ_PWR_AWARE */
@@ -851,8 +850,7 @@ int cmdq_virtual_dump_smi(const int showSmiDump)
 
 #if defined(CONFIG_MTK_SMI_EXT) && !defined(CONFIG_FPGA_EARLY_PORTING) && \
 	!defined(CONFIG_MTK_SMI_VARIANT)
-	isSMIHang = smi_debug_bus_hang_detect(SMI_PARAM_BUS_OPTIMIZATION,
-		showSmiDump, showSmiDump, showSmiDump);
+	isSMIHang = smi_debug_bus_hang_detect(showSmiDump, "CMDQ");
 	CMDQ_ERR("SMI Hang? = %d\n", isSMIHang);
 #else
 	CMDQ_LOG("[WARNING]not enable SMI dump now\n");

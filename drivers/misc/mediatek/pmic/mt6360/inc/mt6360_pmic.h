@@ -1,17 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- *  drivers/misc/mediatek/pmic/mt6360/inc/mt6360_pmic.h
- *
- *  Copyright (C) 2018 Mediatek Technology Corp.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __MT6360_PMIC_H
@@ -48,11 +37,7 @@ struct mt6360_pmic_platform_data {
 	int irq_res_cnt;
 	u32 buck1_lp_vout;
 	u32 buck2_lp_vout;
-	u8 sys_ctrls[MT6360_SYS_CTRLS_NUM];
-	u8 buck1_ctrls[MT6360_BUCK_CTRLS_NUM];
-	u8 buck2_ctrls[MT6360_BUCK_CTRLS_NUM];
-	u8 ldo6_ctrls[MT6360_LDO_CTRLS_NUM];
-	u8 ldo7_ctrls[MT6360_LDO_CTRLS_NUM];
+	u8 pwr_off_seq[MT6360_PMIC_MAX];
 };
 
 struct mt6360_pmic_info {

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/videodev2.h>
@@ -53,6 +45,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 2016,
 		.grabwindow_height = 1508,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 278000000,
 		/*	 following for GetDefaultFramerateByScenario()	*/
 		.max_framerate = 300,
 	},
@@ -65,27 +58,13 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 4032,
 		.grabwindow_height = 3016,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 513000000,
 		/*	 following for GetDefaultFramerateByScenario()	*/
 		.max_framerate = 300,
 	},
-	/* capture1 mode must use same framelength,
-	 * linelength with Capture mode for shutter calculate
-	 */
-	.cap1 = {
-		.pclk = 400000000,
-		.linelength  = 4704,
-		.framelength = 3536,
-		.startx = 0,
-		.starty = 0,
-		.grabwindow_width  = 4208,
-		.grabwindow_height = 3120,
-		.mipi_data_lp2hs_settle_dc = 85,
-		/*	 following for GetDefaultFramerateByScenario()	*/
-		.max_framerate = 240,
-	},
 	.custom1 = {
 	/*stereo camera bayer setting */
-	  .pclk = 433300000,
+		.pclk = 433300000,
 		.linelength  = 4296,
 		.framelength = 3300,
 		.startx = 0,
@@ -93,6 +72,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 4032,
 		.grabwindow_height = 3016,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 513000000,
 		.max_framerate = 300,
 	},
 	.custom2 = {
@@ -105,6 +85,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 4032,
 		.grabwindow_height = 3016,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 358000000,
 		.max_framerate = 300,
 	},
 	.custom3 = {
@@ -117,6 +98,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 4032,
 		.grabwindow_height = 2256,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 358000000,
 		.max_framerate = 300,
 	},
 	.normal_video = {
@@ -128,6 +110,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 4032,
 		.grabwindow_height = 3016,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 513000000,
 		.max_framerate = 300,
 	},
 	.hs_video = {
@@ -139,6 +122,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 1296,
 		.grabwindow_height = 736,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 486000000,
 		.max_framerate = 1200,
 	},
 	.slim_video = {
@@ -150,11 +134,17 @@ static struct imgsensor_info_struct imgsensor_info = {
 		.grabwindow_width  = 1296,
 		.grabwindow_height = 736,
 		.mipi_data_lp2hs_settle_dc = 85,
+		.mipi_pixel_rate = 484000000,
 		.max_framerate = 300,
 	},
 
 	.margin = 10,
 	.min_shutter = 2,
+	.min_gain = 64, /*1x gain*/
+	.max_gain = 1024, /*8x gain*/
+	.min_gain_iso = 100,
+	.gain_step = 1,
+	.gain_type = 0,
 	.max_frame_length = 0xFFFE,
 	.ae_shut_delay_frame = 0,
 	.ae_sensor_gain_delay_frame = 0,
@@ -411,9 +401,11 @@ static void set_shutter(kal_uint32 shutter)
 			imgsensor_info.margin);
 		if (shutter % (imgsensor_info.max_frame_length -
 			imgsensor_info.margin))
-		long_exp_times++;
+			long_exp_times++;
 		if (long_exp_times > 128)
 			long_exp_times = 128;
+		if (long_exp_times < 1)
+			long_exp_times = 1;
 		long_exp_shift = fls(long_exp_times) - 1;
 		if (long_exp_times & (~(1 << long_exp_shift)))
 			long_exp_shift++;
@@ -486,7 +478,7 @@ static void set_shutter(kal_uint32 shutter)
 		, shutter, imgsensor.frame_length, line_length, long_exp_shift);
 }
 static void set_shutter_frame_length(kal_uint32 shutter,
-	kal_uint32 frame_length)
+	kal_uint32 frame_length, kal_bool auto_extend_en)
 {
 	unsigned long flags;
 	kal_uint16 realtime_fps = 0;
@@ -521,9 +513,11 @@ static void set_shutter_frame_length(kal_uint32 shutter,
 			imgsensor_info.margin);
 		if (shutter % (imgsensor_info.max_frame_length -
 			imgsensor_info.margin))
-		long_exp_times++;
+			long_exp_times++;
 		if (long_exp_times > 128)
 			long_exp_times = 128;
+		if (long_exp_times < 1)
+			long_exp_times = 1;
 		long_exp_shift = fls(long_exp_times) - 1;
 		if (long_exp_times & (~(1 << long_exp_shift)))
 			long_exp_shift++;
@@ -589,7 +583,10 @@ static void set_shutter_frame_length(kal_uint32 shutter,
 	}
 
 	/* Update Shutter */
-	write_cmos_sensor(0x0350, 0x00); /* Disable auto extend */
+	if (auto_extend_en)
+		write_cmos_sensor(0x0350, 0x01); /* Enable auto extend */
+	else
+		write_cmos_sensor(0x0350, 0x00); /* Disable auto extend */
 	write_cmos_sensor_w(0x0202, shutter & 0xFFFF);
 	write_cmos_sensor(0x0104, 0x00);
 	LOG_INF("shutter=%d, framelength=%d, length=%d, shift:%d\n"
@@ -897,12 +894,12 @@ static kal_uint16 set_gain(kal_uint16 gain)
 	kal_uint16 reg_gain = 0x0000;
 
 	LOG_INF("set gain = %d\n", gain);
-	if (gain < BASEGAIN || gain > 16 * BASEGAIN) {
+	if (gain < imgsensor_info.min_gain || gain > imgsensor_info.max_gain) {
 		LOG_INF("Error gain setting");
-		if (gain < BASEGAIN)
-			gain = BASEGAIN;
-		else if (gain > 16 * BASEGAIN)
-			gain = 16 * BASEGAIN;
+		if (gain < imgsensor_info.min_gain)
+			gain = imgsensor_info.min_gain;
+		else
+			gain = imgsensor_info.max_gain;
 	}
 
 	reg_gain = gain2reg(gain);
@@ -1860,8 +1857,9 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 		spin_unlock(&imgsensor_drv_lock);
 		do {
 			*sensor_id = return_sensor_id();
-			if  (*sensor_id == imgsensor_info.sensor_id) {
-			LOG_INF("Get imx386 mono! id=0x%x, sensor id: 0x%x\n"
+			if (*sensor_id == imgsensor_info.sensor_id) {
+				LOG_INF(
+				"Get imx386 mono! id=0x%x, sensor id: 0x%x\n"
 					, imgsensor.i2c_write_id, *sensor_id);
 			*sensor_id = IMX386_MONO_SENSOR_ID;
 			return ERROR_NONE;
@@ -2612,6 +2610,18 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	struct SET_PD_BLOCK_INFO_T *PDAFinfo;
 
 	switch (feature_id) {
+	case SENSOR_FEATURE_GET_GAIN_RANGE_BY_SCENARIO:
+		*(feature_data + 1) = imgsensor_info.min_gain;
+		*(feature_data + 2) = imgsensor_info.max_gain;
+		break;
+	case SENSOR_FEATURE_GET_BASE_GAIN_ISO_AND_STEP:
+		*(feature_data + 0) = imgsensor_info.min_gain_iso;
+		*(feature_data + 1) = imgsensor_info.gain_step;
+		*(feature_data + 2) = imgsensor_info.gain_type;
+		break;
+	case SENSOR_FEATURE_GET_MIN_SHUTTER_BY_SCENARIO:
+		*(feature_data + 1) = imgsensor_info.min_shutter;
+		break;
 	case SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ_BY_SCENARIO:
 		switch (*feature_data) {
 		case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
@@ -2708,7 +2718,17 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 		break;
 	case SENSOR_FEATURE_SET_SHUTTER_FRAME_TIME:
 		set_shutter_frame_length((UINT32)*feature_data,
-			(UINT32)*(feature_data+1));
+			(UINT32)*(feature_data + 1),
+			(BOOL) (*(feature_data + 2)));
+		break;
+	case SENSOR_FEATURE_GET_FRAME_CTRL_INFO_BY_SCENARIO:
+		/*
+		 * 1, if driver support new sw frame sync
+		 * set_shutter_frame_length() support third para auto_extend_en
+		 */
+		*(feature_data + 1) = 1;
+		/* margin info by scenario */
+		*(feature_data + 2) = imgsensor_info.margin;
 		break;
 	case SENSOR_FEATURE_SET_NIGHTMODE:
 		night_mode((BOOL)*feature_data);
@@ -2946,6 +2966,45 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			set_shutter(*feature_data);
 		streaming_control(KAL_TRUE);
 		break;
+	case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
+	{
+		switch (*feature_data) {
+		case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1))
+				= imgsensor_info.cap.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1))
+				= imgsensor_info.normal_video.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1))
+				= imgsensor_info.hs_video.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_SLIM_VIDEO:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+				imgsensor_info.slim_video.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_CUSTOM1:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+				imgsensor_info.custom1.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_CUSTOM2:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+				imgsensor_info.custom2.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_CUSTOM3:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+				imgsensor_info.custom3.mipi_pixel_rate;
+			break;
+		case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
+		default:
+			*(MUINT32 *)(uintptr_t)(*(feature_data + 1))
+				= imgsensor_info.pre.mipi_pixel_rate;
+			break;
+		}
+	}
+	break;
 	default:
 		break;
 	}

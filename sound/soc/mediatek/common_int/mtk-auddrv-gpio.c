@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -58,8 +47,6 @@
 
 #include <linux/of_address.h>
 #include <linux/of_gpio.h>
-
-#if 1
 struct pinctrl *pinctrlaud;
 
 #define MT6755_PIN 1
@@ -81,7 +68,7 @@ enum audio_system_gpio_type {
 	GPIO_VOW_CLK_MISO_ON,
 	GPIO_SMARTPA_RESET,
 	GPIO_SMARTPA_ON,
-        GPIO_SMARTPA_AC107_ON,
+	GPIO_SMARTPA_AC107_ON,
 	GPIO_SMARTPA_OFF,
 	GPIO_TDM_MODE0,
 	GPIO_TDM_MODE1,
@@ -135,7 +122,7 @@ static struct audio_gpio_attr aud_gpios[GPIO_NUM] = {
 
 		[GPIO_SMARTPA_RESET] = {"aud_smartpa_reset", false, NULL},
 		[GPIO_SMARTPA_ON] = {"aud_smartpa_on", false, NULL},
-                [GPIO_SMARTPA_AC107_ON] = {"aud_smartpa_ac107_on", false, NULL},
+		[GPIO_SMARTPA_AC107_ON] = {"aud_smartpa_ac107_on", false, NULL},
 		[GPIO_SMARTPA_OFF] = {"aud_smartpa_off", false, NULL},
 		[GPIO_TDM_MODE0] = {"aud_tdm_mode0", false, NULL},
 		[GPIO_TDM_MODE1] = {"aud_tdm_mode1", false, NULL},
@@ -167,9 +154,9 @@ static struct audio_gpio_attr aud_gpios[GPIO_NUM] = {
 		[GPIO_DBMDX_I2S_OFF] = {"aud_dbmdx_off", false, NULL},
 		/*DSPG M10 end */
 };
-#endif
 
 static unsigned int extbuck_fan53526_exist;
+
 static spinlock_t gpio_lock;
 
 static DEFINE_MUTEX(gpio_request_mutex);
@@ -178,7 +165,6 @@ int extamp_2 = -1;
 
 void AudDrv_GPIO_probe(void *dev)
 {
-#if 1
 	int ret;
 	int i = 0;
 
@@ -221,7 +207,6 @@ void AudDrv_GPIO_probe(void *dev)
 			aud_gpios[i].gpio_prepare = true;
 		}
 	}
-#endif
 }
 
 static int AudDrv_GPIO_Select(enum audio_system_gpio_type _type)
@@ -395,7 +380,7 @@ int AudDrv_GPIO_Request(bool _enable, enum soc_aud_digital_block _usage)
 int AudDrv_GPIO_SMARTPA_Select(int mode)
 {
 	int retval = 0;
-        extern u8 ac107_chip_id;
+	extern u8 ac107_chip_id;
 	mutex_lock(&gpio_request_mutex);
 	switch (mode) {
 	case 0:
@@ -405,8 +390,8 @@ int AudDrv_GPIO_SMARTPA_Select(int mode)
 	case 1:
 		if (AudDrv_GPIO_IsValid(GPIO_SMARTPA_ON))
 			retval = AudDrv_GPIO_Select(GPIO_SMARTPA_ON);
-                if (AudDrv_GPIO_IsValid(GPIO_SMARTPA_AC107_ON) && (ac107_chip_id == 0x4B))
-                        retval = AudDrv_GPIO_Select(GPIO_SMARTPA_AC107_ON);
+		if (AudDrv_GPIO_IsValid(GPIO_SMARTPA_AC107_ON) && (ac107_chip_id == 0x4B))
+			retval = AudDrv_GPIO_Select(GPIO_SMARTPA_AC107_ON);
 		break;
 	default:
 		pr_err("%s(), invalid mode = %d", __func__, mode);
@@ -419,24 +404,9 @@ int AudDrv_GPIO_SMARTPA_Select(int mode)
 int AudDrv_GPIO_TDM_Select(int mode)
 {
 	int retval = 0;
+
 	mutex_lock(&gpio_request_mutex);
-#if 0
-	switch (mode) {
-	case 0:
-		mt_set_gpio_mode(135 | 0x80000000, GPIO_MODE_00);
-		mt_set_gpio_mode(136 | 0x80000000, GPIO_MODE_00);
-		mt_set_gpio_mode(138 | 0x80000000, GPIO_MODE_00);
-		break;
-	case 1:
-		mt_set_gpio_mode(135 | 0x80000000, GPIO_MODE_01);
-		mt_set_gpio_mode(136 | 0x80000000, GPIO_MODE_01);
-		mt_set_gpio_mode(138 | 0x80000000, GPIO_MODE_01);
-		break;
-	default:
-		pr_err("%s(), invalid mode = %d", __func__, mode);
-		retval = -1;
-}
-#else
+
 	switch (mode) {
 	case 0:
 		AudDrv_GPIO_Select(GPIO_TDM_MODE0);
@@ -448,7 +418,7 @@ int AudDrv_GPIO_TDM_Select(int mode)
 		pr_err("%s(), invalid mode = %d", __func__, mode);
 		retval = -1;
 	}
-#endif
+
 	mutex_unlock(&gpio_request_mutex);
 	return retval;
 }
@@ -456,9 +426,9 @@ int AudDrv_GPIO_TDM_Select(int mode)
 int AudDrv_GPIO_PMIC_Select(int bEnable)
 {
 	int retval = 0;
+
 #if MT6755_PIN
 	spin_lock_irq(&gpio_lock);
-
 	mutex_lock(&gpio_request_mutex);
 	if (bEnable == 1) {
 		if (aud_gpios[GPIO_PMIC_MODE1].gpio_prepare) {
@@ -485,6 +455,7 @@ int AudDrv_GPIO_PMIC_Select(int bEnable)
 int AudDrv_GPIO_I2S_Select(int bEnable)
 {
 	int retval = 0;
+
 	mutex_lock(&gpio_request_mutex);
 #if MT6755_PIN
 	if (bEnable == 1) {
@@ -533,46 +504,15 @@ int AudDrv_GPIO_EXTAMP_Select(int bEnable, int mode)
 		}
 		else
 		{
-			gpio_set_value(extamp_1,0); //  1
+			gpio_set_value(extamp_1,0);
 			udelay(1);
 			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 2
+			gpio_set_value(extamp_1,0);
 			udelay(1);
 			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 3
+			gpio_set_value(extamp_1,0);
 			udelay(1);
 			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 4
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 5
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 6
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 7
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  // 8
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0);  //9
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
-			gpio_set_value(extamp_1,0); //  10
-			udelay(1);
-			gpio_set_value(extamp_1,1);
-
 		}
 	}
 	else
@@ -662,45 +602,13 @@ int AudDrv_GPIO_EXTAMP2_Select(int bEnable, int mode)
 		}
 		else
 		{
-			gpio_set_value(extamp_2,0);  // 1
+			gpio_set_value(extamp_2,0);
 			udelay(1);
 			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 2
+			gpio_set_value(extamp_2,0);
 			udelay(1);
 			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 3
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-
-			gpio_set_value(extamp_2,0);  // 4
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 5
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);   // 6
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-
-			gpio_set_value(extamp_2,0);  //7
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 8
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 9
-			udelay(1);
-			gpio_set_value(extamp_2,1);
-
-			gpio_set_value(extamp_2,0);  // 10
+			gpio_set_value(extamp_2,0);
 			udelay(1);
 			gpio_set_value(extamp_2,1);
 		}
@@ -746,6 +654,7 @@ int AudDrv_GPIO_RCVSPK_Select(int bEnable)
 int AudDrv_GPIO_HPDEPOP_Select(int bEnable)
 {
 	int retval = 0;
+
 	mutex_lock(&gpio_request_mutex);
 	if (bEnable == 1)
 		AudDrv_GPIO_Select(GPIO_HPDEPOP_LOW);
@@ -758,6 +667,7 @@ int AudDrv_GPIO_HPDEPOP_Select(int bEnable)
 int audio_drv_gpio_aud_clk_pull(bool high)
 {
 	int retval = 0;
+
 	mutex_lock(&gpio_request_mutex);
 	pr_debug("%s, high = %d\n", __func__, high);
 
@@ -793,6 +703,7 @@ static int __init dt_get_extbuck_info(unsigned long node, const char *uname,
 	}
 	return 0;
 }
+
 static int audio_pa_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;

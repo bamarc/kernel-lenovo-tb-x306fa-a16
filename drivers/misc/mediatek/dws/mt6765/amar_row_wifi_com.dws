@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--dct_version="2.5" buid_sn="161102" dws_modification_time="07.08.2019.10:46:22"-->
+<!--dct_version="2.5" buid_sn="161102" dws_modification_time="09.28.2020.19:38:41"-->
 <dct_cfg>
     <general chip="MT6765">
-        <proj>Cervino</proj>
+        <proj>amar_row_wifi_com</proj>
         <module name="adc">
             <count>5</count>
             <adc0>
@@ -100,6 +100,16 @@
         </module>
         <module name="gpio">
             <count>180</count>
+            <gpio0>
+                <eint_mode>false</eint_mode>
+                <def_mode>0</def_mode>
+                <inpull_en>true</inpull_en>
+                <inpull_selhigh>true</inpull_selhigh>
+                <def_dir>OUT</def_dir>
+                <out_high>false</out_high>
+                <smt>true</smt>
+                <ies>true</ies>
+            </gpio0>
             <gpio1>
                 <eint_mode>true</eint_mode>
                 <def_mode>0</def_mode>
@@ -139,7 +149,7 @@
                 <inpull_selhigh>true</inpull_selhigh>
                 <def_dir>IN</def_dir>
                 <out_high>false</out_high>
-                <varName0>GPIO_HALL_1_PIN</varName0>
+		<varName0>GPIO_HALL_1_PIN</varName0>
                 <smt>false</smt>
                 <ies>true</ies>
             </gpio4>
@@ -1966,14 +1976,13 @@
             <device5>
                 <varName>CAMERA_MAIN_EEPROM</varName>
                 <channel>I2C_CHANNEL_2</channel>
-                <address>0x50</address>
+                <address>0x58</address>
             </device5>
             <device6>
                 <varName>CAMERA_MAIN_AF</varName>
                 <channel>I2C_CHANNEL_2</channel>
                 <address>0x0C</address>
             </device6>
-
             <device11>
                 <varName>SLAVE_CHARGER</varName>
                 <channel>I2C_CHANNEL_3</channel>
@@ -2044,8 +2053,6 @@
             <pmic0>
                 <ldoVar>VCAMA</ldoVar>
                 <defEn>OFF</defEn>
-                <varName0>MAIN_CAMERA_POWER_A</varName0>
-                <varName1>SUB_CAMERA_POWER_A</varName1>
             </pmic0>
             <pmic1>
                 <ldoVar>VSIM1</ldoVar>
@@ -2058,20 +2065,14 @@
             <pmic3>
                 <ldoVar>VCAMD</ldoVar>
                 <defEn>OFF</defEn>
-                <varName0>MAIN_CAMERA_2_POWER_D</varName0>
-                <varName1>SUB_CAMERA_POWER_D</varName1>
             </pmic3>
             <pmic4>
                 <ldoVar>VCAMIO</ldoVar>
                 <defEn>OFF</defEn>
-                <varName0>MAIN_CAMERA_POWER_IO</varName0>
-                <varName1>SUB_CAMERA_POWER_IO</varName1>
-                <varName2>MAIN_CAMERA_2_POWER_IO</varName2>
             </pmic4>
             <pmic5>
                 <ldoVar>VLDO28</ldoVar>
                 <defEn>OFF</defEn>
-                <varName0>MAIN_CAMERA_POWER_AF</varName0>
             </pmic5>
         </module>
         <module name="kpd">

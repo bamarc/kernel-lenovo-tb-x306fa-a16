@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/uaccess.h>
@@ -59,7 +51,7 @@ int check_proc_write(int *data, const char *ubuf, size_t cnt)
 	return 0;
 }
 
-int check_boot_boost_proc_write(int *cgroup, int *data,
+int check_group_proc_write(int *cgroup, int *data,
 		const char *ubuf, size_t cnt)
 {
 	char buf[128];
@@ -85,36 +77,33 @@ static inline void __mt_update_tracing_mark_write_addr(void)
 			kallsyms_lookup_name("tracing_mark_write");
 }
 
-#ifdef CONFIG_MTK_BASE_POWER
 void perfmgr_trace_count(int val, const char *fmt, ...)
 {
-	char log[32];
+	char log[128];
 	va_list args;
+	int len;
 
-	if (!strstr(CONFIG_MTK_PLATFORM, "mt8")) {
-		if (powerhal_tid <= 0)
-			return;
-	}
+	if (powerhal_tid <= 0)
+		return;
 
 	memset(log, ' ', sizeof(log));
 	va_start(args, fmt);
-	vsnprintf(log, sizeof(log), fmt, args);
+	len = vsnprintf(log, sizeof(log), fmt, args);
 	va_end(args);
+
+	if (unlikely(len < 0))
+		return;
+	else if (unlikely(len == 128))
+		log[127] = '\0';
 
 	__mt_update_tracing_mark_write_addr();
 	preempt_disable();
 
-	if (!strstr(CONFIG_MTK_PLATFORM, "mt8")) {
-		event_trace_printk(tracing_mark_write_addr, "C|%d|%s|%d\n",
-			powerhal_tid, log, val);
-	} else {
-		event_trace_printk(tracing_mark_write_addr, "C|%s|%d\n",
-			log, val);
-	}
+	event_trace_printk(tracing_mark_write_addr, "C|%d|%s|%d\n",
+		powerhal_tid, log, val);
 
 	preempt_enable();
 }
-#endif
 
 void perfmgr_trace_printk(char *module, char *string)
 {
@@ -148,7 +137,6 @@ void perfmgr_trace_log(char *module, const char *fmt, ...)
 	va_list args;
 	int len;
 
-
 	va_start(args, fmt);
 	len = vsnprintf(log, sizeof(log), fmt, args);
 
@@ -159,3 +147,4 @@ void perfmgr_trace_log(char *module, const char *fmt, ...)
 }
 
 #endif
+

@@ -1,26 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2011-2014 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the
- * GNU General Public License version 2 as published by the Free Software
- * Foundation.
- *
- * This program is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY;
- * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
- * PARTICULAR PURPOSE.
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along with
- * this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (C) 2016 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "<sensor_event> " fmt
 
 #include "sensor_event.h"
 #include "hwmsensor.h"
+#include "sensor_attr.h"
 #include <linux/init.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -110,7 +97,7 @@ ssize_t sensor_event_read(unsigned char handle, struct file *file,
 	size_t read = 0;
 
 	if (count != 0 && count < sizeof(struct sensor_event)) {
-		pr_err("sensor_event_read handle: %d err count(%d)\n",
+		pr_err("%s handle: %d err count(%d)\n", __func__,
 			  handle, (int)count);
 		return -EINVAL;
 	}
@@ -119,7 +106,7 @@ ssize_t sensor_event_read(unsigned char handle, struct file *file,
 		if (client->head == client->tail)
 			return 0;
 		if (count == 0) {
-			pr_debug("sensor_event_read count: %d\n", (int)count);
+			pr_debug("%s count: %d\n", __func__, (int)count);
 			break;
 		}
 
@@ -244,7 +231,7 @@ unsigned int sensor_event_deregister(unsigned char handle)
 {
 	struct sensor_event_obj *obj = event_obj;
 
-	kfree(obj->client[handle].buffer);
+	vfree(obj->client[handle].buffer);
 	return 0;
 }
 

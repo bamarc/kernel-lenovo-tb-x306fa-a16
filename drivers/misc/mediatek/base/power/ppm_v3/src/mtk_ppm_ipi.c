@@ -1,21 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include "mtk_ppm_internal.h"
 
 #ifdef PPM_SSPM_SUPPORT
 #include <linux/ktime.h>
-#include "sspm_ipi.h"
+#include <sspm_ipi.h>
 
 
 static int ppm_ipi_to_sspm_command(unsigned char cmd,
@@ -24,6 +16,8 @@ static int ppm_ipi_to_sspm_command(unsigned char cmd,
 	int ack_data = 0, ret = 0, i, opt;
 	ktime_t now;
 	unsigned long long delta;
+
+	BUILD_BUG_ON(sizeof(struct ppm_ipi_data) != PPM_D_LEN * sizeof(int));
 
 	ppm_dbg(IPI, "@%s: cmd=0x%x\n", __func__, cmd);
 

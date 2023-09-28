@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -20,6 +13,8 @@
 #include "mt-plat/mtk_thermal_monitor.h"
 #include "mach/mtk_thermal.h"
 #include "mt-plat/mtk_thermal_platform.h"
+#include <mtk_cooler_setting.h>
+#if FEATURE_SPA
 #include "mtk_ts_imgsensor.h"
 #include "mtk_ts_pa.h"
 #include "mtk_ts_wmt.h"
@@ -27,7 +22,7 @@
 #include "mtk_cooler_fps.h"
 #include "mtk_cooler_bcct.h"
 #include "mtk_cooler_bcct_v1.h"
-#include <mtk_cooler_setting.h>
+#endif
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <tscpu_settings.h>
@@ -60,7 +55,7 @@ static int mtkts_ta_debug_log;
 /* ************************************ */
 /* Weak functions */
 /* ************************************ */
-	int __attribute__ ((weak))
+int __attribute__ ((weak))
 get_image_sensor_state(void)
 {
 	return -1;
@@ -81,7 +76,8 @@ static int g_tad_ttj;
 struct SPA_T thermal_spa_t;
 struct DCTM_T thermal_dctm_t;
 static struct tad_nl_msg_t tad_ret_msg;
-
+static unsigned int g_ta_status;
+static int g_ta_counter;
 /*=============================================================
  *Local function prototype
  *=============================================================
@@ -107,7 +103,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 
 	/*tsta_dprintk(
 	 *	"[atm_ctrl_cmd_from_user] tad_cmd = %d, tad_data_len = %d\n",
-	 *	msg->tad_cmd , msg->tad_data_len);
+	 *msg->tad_cmd , msg->tad_data_len);
 	 */
 
 	ret_msg->tad_cmd = msg->tad_cmd;
@@ -121,7 +117,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 			ret_msg->tad_data_len += sizeof(thermal_atm_t);
 
 			tsta_dprintk(
-			"[atm_ctrl_cmd_from_user] ret_msg->tad_data_len %d\n",
+			"[%s] ret_msg->tad_data_len %d\n", __func__,
 			ret_msg->tad_data_len);
 		}
 		break;
@@ -132,7 +128,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 							sizeof(init_flag));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] init_flag = %d\n",
+				"[%s] init_flag = %d\n", __func__,
 				init_flag);
 		}
 		break;
@@ -146,7 +142,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 						sizeof(curr_tpcb));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] curr_tpcb = %d\n",
+				"[%s] curr_tpcb = %d\n", __func__,
 								curr_tpcb);
 		}
 		break;
@@ -159,7 +155,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 			ret_msg->tad_data_len += sizeof(thermal_dctm_t);
 
 			tsta_dprintk(
-			"[atm_ctrl_cmd_from_user] ret_msg->tad_data_len %d\n",
+			"[%s] ret_msg->tad_data_len %d\n", __func__,
 			ret_msg->tad_data_len);
 		}
 		break;
@@ -174,7 +170,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 						sizeof(curr_tdctm));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] curr_tdctm = %d\n",
+				"[%s] curr_tdctm = %d\n", __func__,
 						curr_tdctm);
 		}
 		break;
@@ -189,7 +185,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 						sizeof(curr_tscpu));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] curr_tscpu = %d\n",
+				"[%s] curr_tscpu = %d\n", __func__,
 								curr_tscpu);
 		}
 		break;
@@ -200,7 +196,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 						sizeof(g_tad_pid));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] g_tad_pid = %d\n",
+				"[%s] g_tad_pid = %d\n", __func__,
 								g_tad_pid);
 		}
 		break;
@@ -210,7 +206,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 						sizeof(g_tad_ttj));
 
 			tsta_dprintk(
-				"[atm_ctrl_cmd_from_user] g_tad_ttj = %d\n",
+				"[%s] g_tad_ttj = %d\n", __func__,
 								g_tad_ttj);
 		}
 		break;
@@ -269,7 +265,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 			ret_msg->tad_data_len += sizeof(thermal_spa_t);
 
 			tsta_dprintk(
-			"[atm_ctrl_cmd_from_user] ret_msg->tad_data_len %d\n",
+			"[%s] ret_msg->tad_data_len %d\n", __func__,
 				ret_msg->tad_data_len);
 		}
 		break;
@@ -277,6 +273,7 @@ void atm_ctrl_cmd_from_user(void *nl_data, struct tad_nl_msg_t *ret_msg)
 	default:
 		tsta_warn("bad TA_DAEMON_CTRL_CMD_FROM_USER 0x%x\n",
 							msg->tad_cmd);
+				g_ta_status = g_ta_status | 0x01000000;
 		break;
 	}
 
@@ -300,9 +297,10 @@ static void ta_nl_send_to_user(int pid, int seq, struct tad_nl_msg_t *reply_msg)
 	int ret;
 
 	skb = alloc_skb(len, GFP_ATOMIC);
-	if (!skb)
+	if (!skb) {
+		g_ta_status = g_ta_status | 0x00010000;
 		return;
-
+	}
 	nlh = nlmsg_put(skb, pid, seq, 0, size, 0);
 	data = NLMSG_DATA(nlh);
 	memcpy(data, reply_msg, size);
@@ -310,16 +308,19 @@ static void ta_nl_send_to_user(int pid, int seq, struct tad_nl_msg_t *reply_msg)
 	NETLINK_CB(skb).dst_group = 0; /* unicast */
 
 	tsta_dprintk(
-	"[ta_nl_send_to_user] netlink_unicast size=%d tad_cmd=%d pid=%d\n",
+	"[%s] netlink_unicast size=%d tad_cmd=%d pid=%d\n", __func__,
 		size, reply_msg->tad_cmd, pid);
 
 
 	ret = netlink_unicast(daemo_nl_sk, skb, pid, MSG_DONTWAIT);
-	if (ret < 0)
-		pr_notice("[ta_nl_send_to_user] send failed %d\n", ret);
+	if (ret < 0) {
+		g_ta_status = g_ta_status | 0x00000010;
+		pr_notice("[%s] send failed %d\n", __func__, ret);
+		return;
+	}
 
 
-	tsta_dprintk("[ta_nl_send_to_user] netlink_unicast- ret=%d\n", ret);
+	tsta_dprintk("[%s] netlink_unicast- ret=%d\n", __func__, ret);
 
 }
 
@@ -347,7 +348,8 @@ static void ta_nl_data_handler(struct sk_buff *skb)
 
 	tad_msg = (struct tad_nl_msg_t *)data;
 	if (tad_msg->tad_ret_data_len >= TAD_NL_MSG_MAX_LEN) {
-		tsta_warn("[ta_nl_data_handler] tad_msg->=ad_ret_data_len=%d\n",
+		g_ta_status = g_ta_status | 0x00000100;
+		tsta_warn("[%s] tad_msg->=ad_ret_data_len=%d\n", __func__,
 		tad_msg->tad_ret_data_len);
 		return;
 	}
@@ -358,7 +360,7 @@ static void ta_nl_data_handler(struct sk_buff *skb)
 
 	atm_ctrl_cmd_from_user(data, &tad_ret_msg);
 	ta_nl_send_to_user(pid, seq, &tad_ret_msg);
-	tsta_dprintk("[ta_nl_data_handler] send to user space process done\n");
+	tsta_dprintk("[%s] send to user space process done\n", __func__);
 
 
 
@@ -366,9 +368,16 @@ static void ta_nl_data_handler(struct sk_buff *skb)
 
 int wakeup_ta_algo(int flow_state)
 {
-	tsta_dprintk("[wakeup_ta_algo]g_tad_pid=%d, state=%d\n", g_tad_pid,
+	tsta_dprintk("[%s]g_tad_pid=%d, state=%d\n", __func__, g_tad_pid,
 								flow_state);
 
+	/*Avoid print log too much*/
+	if (g_ta_counter >= 3) {
+		g_ta_counter = 0;
+		if (g_ta_status != 0)
+			tsta_warn("[%s] status: 0x%x\n", __func__, g_ta_status);
+	}
+	g_ta_counter++;
 	if (g_tad_pid != 0) {
 		struct tad_nl_msg_t *tad_msg = NULL;
 		int size = TAD_NL_MSG_T_HDR_LEN + sizeof(flow_state);
@@ -376,10 +385,11 @@ int wakeup_ta_algo(int flow_state)
 		/*tad_msg = (struct tad_nl_msg_t *)vmalloc(size);*/
 		tad_msg = kmalloc(size, GFP_KERNEL);
 
-		if (tad_msg == NULL)
+		if (tad_msg == NULL) {
+			g_ta_status = g_ta_status | 0x00100000;
 			return -ENOMEM;
-
-		tsta_dprintk("[wakeup_ta_algo] malloc size=%d\n", size);
+		}
+		tsta_dprintk("[%s] malloc size=%d\n", __func__, size);
 		memset(tad_msg, 0, size);
 		tad_msg->tad_cmd = TA_DAEMON_CMD_NOTIFY_DAEMON;
 		memcpy(tad_msg->tad_data, &flow_state, sizeof(flow_state));
@@ -387,15 +397,16 @@ int wakeup_ta_algo(int flow_state)
 		ta_nl_send_to_user(g_tad_pid, 0, tad_msg);
 		kfree(tad_msg);
 		return 0;
-	} else {
-		return -1;
 	}
+	tsta_warn("[%s] error,g_tad_pid=0\n", __func__);
+	g_ta_status = g_ta_status | 0x00001000;
+	return -1;
 }
 
 static int tsta_read_log(struct seq_file *m, void *v)
 {
 
-	seq_printf(m, "[ tsta_read_log] log = %d\n", mtkts_ta_debug_log);
+	seq_printf(m, "[ %s] log = %d\n", __func__, mtkts_ta_debug_log);
 
 
 	return 0;
@@ -421,7 +432,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		return count;
 	}
 
-	tsta_warn("tscpu_write_log bad argument\n");
+	tsta_warn("%s bad argument\n", __func__);
 
 
 	return -EINVAL;
@@ -521,6 +532,7 @@ static int __init ta_init(void)
 	g_tad_pid = 0;
 	init_flag = false;
 	g_tad_ttj = 0;
+	g_ta_status = 0;
 
 	/*add by willcai for the userspace to kernelspace*/
 	daemo_nl_sk = NULL;
@@ -529,13 +541,14 @@ static int __init ta_init(void)
 	tsta_dprintk("netlink_kernel_create protol= %d\n", NETLINK_TAD);
 
 	if (daemo_nl_sk == NULL) {
-		tsta_warn("[ta_init] netlink_kernel_create error\n");
+		tsta_warn("[%s] netlink_kernel_create error\n", __func__);
+		g_ta_status = 0x00000001;
 		return -1;
 	}
 
 	tsta_create_fs();
 
-	tsta_dprintk("[ta_init] Initialization : DONE\n");
+	tsta_dprintk("[%s] Initialization : DONE\n", __func__);
 
 	return 0;
 

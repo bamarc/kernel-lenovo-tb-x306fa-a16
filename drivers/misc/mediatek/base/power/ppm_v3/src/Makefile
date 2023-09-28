@@ -17,6 +17,8 @@ ccflags-y += \
 	-I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(CONFIG_MTK_PLATFORM)/include	\
 	-I$(srctree)/drivers/misc/mediatek/base/power/include	\
 	-I$(srctree)/drivers/misc/mediatek/base/power/$(CONFIG_MTK_PLATFORM)	\
+	-I$(srctree)/drivers/gpu/mediatek/gpufreq/include	\
+	-I$(srctree)/drivers/misc/mediatek/power_throttling       \
 
 ifeq ($(CONFIG_MTK_TINYSYS_SSPM_SUPPORT), y)
 ccflags-y += \
@@ -37,7 +39,7 @@ obj-y += mtk_ppm_profile.o
 obj-y += mtk_ppm_ipi.o
 
 # for CPI
-obj-y += mtk_ppm_cpi.o
+# obj-y += mtk_ppm_cpi.o
 
 # policies
 obj-y += mtk_ppm_policy_dlpt.o

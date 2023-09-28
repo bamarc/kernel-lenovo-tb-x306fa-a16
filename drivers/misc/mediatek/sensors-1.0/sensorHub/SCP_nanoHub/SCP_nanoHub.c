@@ -1,15 +1,6 @@
-/* SCP sensor hub driver
- *
+// SPDX-License-Identifier: GPL-2.0
+/*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #define pr_fmt(fmt) "[sensorHub] " fmt
@@ -32,10 +23,8 @@
 #include <asm/arch_timer.h>
 #include <linux/pm_wakeup.h>
 #include <linux/suspend.h>
-#include <scp_ipi.h>
-#include "scp_helper.h"
-#include "scp_excep.h"
 #include <linux/time.h>
+#include "include/scp.h"
 #include "cust_sensorHub.h"
 #include "hwmsensor.h"
 #include "sensors_io.h"
@@ -47,6 +36,8 @@
 #include "SCP_power_monitor.h"
 #include <asm/arch_timer.h>
 #include <linux/math64.h>
+#include <linux/timekeeping.h>
+#include <uapi/linux/sched/types.h>
 
 /* ALGIN TO SCP SENSOR_IPI_SIZE AT FILE CONTEXTHUB_FW.H, ALGIN
  * TO SCP_SENSOR_HUB_DATA UNION, ALGIN TO STRUCT DATA_UNIT_T
@@ -94,7 +85,7 @@ struct SCP_sensorHub_data {
 	struct workqueue_struct	*direct_push_workqueue;
 	struct timer_list sync_time_timer;
 	struct work_struct sync_time_worker;
-	struct wakeup_source ws;
+	struct wakeup_source *ws;
 
 	struct sensorFIFO *SCP_sensorFIFO;
 	struct curr_wp_queue wp_queue;
@@ -114,7 +105,6 @@ static DEFINE_SPINLOCK(scp_state_lock);
 static uint8_t scp_system_ready;
 static uint8_t scp_chre_ready;
 static struct SCP_sensorHub_data *obj_data;
-
 enum scp_ipi_status __attribute__((weak)) scp_ipi_registration(enum ipi_id id,
 	void (*ipi_handler)(int id, void *data, unsigned int len),
 	const char *name)
@@ -211,7 +201,7 @@ static uint64_t get_filter_output(struct moving_average *filter)
 
 struct SCP_sensorHub_Cmd {
 	uint32_t reason;
-	void (*handler)(SCP_SENSOR_HUB_DATA_P rsp, int rx_len);
+	void (*handler)(union SCP_SENSOR_HUB_DATA *rsp, int rx_len);
 };
 
 #define SCP_SENSORHUB_CMD(_reason, _handler) \
@@ -272,7 +262,8 @@ static int ipi_txrx_bufs(struct ipi_transfer *t)
 	unsigned long flags;
 	struct scp_send_ipi *hw = &txrx_cmd;
 
-	/* SCP_SENSOR_HUB_DATA_P req = (SCP_SENSOR_HUB_DATA_P)t->tx_buf;
+	/* union SCP_SENSOR_HUB_DATA *req =
+	 *		(union SCP_SENSOR_HUB_DATA *)t->tx_buf;
 	 * pr_err("sensorType:%d, action:%d\n",
 	 *req->req.sensorType, req->req.action);
 	 */
@@ -424,7 +415,7 @@ static int SCP_sensorHub_ipi_master_init(void)
 	return 0;
 }
 
-int scp_sensorHub_req_send(SCP_SENSOR_HUB_DATA_P data,
+int scp_sensorHub_req_send(union SCP_SENSOR_HUB_DATA *data,
 	uint *len, unsigned int wait)
 {
 	int ret = 0;
@@ -472,7 +463,8 @@ int scp_sensorHub_data_registration(uint8_t sensor,
 
 	return 0;
 }
-static void SCP_sensorHub_write_wp_queue(SCP_SENSOR_HUB_DATA_P rsp)
+
+static void SCP_sensorHub_write_wp_queue(union SCP_SENSOR_HUB_DATA *rsp)
 {
 	struct SCP_sensorHub_data *obj = obj_data;
 	struct curr_wp_queue *wp_queue = &obj->wp_queue;
@@ -523,9 +515,9 @@ static void SCP_sensorHub_sync_time_work(struct work_struct *work)
 		jiffies +  msecs_to_jiffies(SYNC_TIME_CYCLC));
 }
 
-static void SCP_sensorHub_sync_time_func(unsigned long data)
+static void SCP_sensorHub_sync_time_func(struct timer_list *t)
 {
-	struct SCP_sensorHub_data *obj = obj_data;
+	struct SCP_sensorHub_data *obj = from_timer(obj, t, sync_time_timer);
 
 	schedule_work(&obj->sync_time_worker);
 }
@@ -541,10 +533,11 @@ static int SCP_sensorHub_direct_push_work(void *data)
 	}
 	return 0;
 }
-static void SCP_sensorHub_xcmd_putdata(SCP_SENSOR_HUB_DATA_P rsp,
+
+static void SCP_sensorHub_xcmd_putdata(union SCP_SENSOR_HUB_DATA *rsp,
 			int rx_len)
 {
-	SCP_SENSOR_HUB_DATA_P req;
+	union SCP_SENSOR_HUB_DATA *req;
 	struct scp_send_ipi *hw = &txrx_cmd;
 
 	spin_lock(&txrx_cmd_lock);
@@ -553,7 +546,7 @@ static void SCP_sensorHub_xcmd_putdata(SCP_SENSOR_HUB_DATA_P rsp,
 		goto out;
 	}
 
-	req = (SCP_SENSOR_HUB_DATA_P)hw->tx;
+	req = (union SCP_SENSOR_HUB_DATA *)hw->tx;
 
 	if (req->req.sensorType != rsp->rsp.sensorType ||
 		req->req.action != rsp->rsp.action) {
@@ -568,58 +561,61 @@ static void SCP_sensorHub_xcmd_putdata(SCP_SENSOR_HUB_DATA_P rsp,
 out:
 	spin_unlock(&txrx_cmd_lock);
 }
-static void SCP_sensorHub_enable_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+
+static void SCP_sensorHub_enable_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 					int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_set_delay_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_set_delay_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 						int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_get_data_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_get_data_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 						int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_batch_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_batch_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 					int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_set_cfg_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_set_cfg_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 					int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_set_cust_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_set_cust_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 						int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
 static void
-SCP_sensorHub_batch_timeout_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+SCP_sensorHub_batch_timeout_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 					int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
 static void
-SCP_sensorHub_set_timestamp_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+SCP_sensorHub_set_timestamp_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 					int rx_len)
 {
 	SCP_sensorHub_xcmd_putdata(rsp, rx_len);
 }
-static void SCP_sensorHub_moving_average(SCP_SENSOR_HUB_DATA_P rsp)
+
+static void SCP_sensorHub_moving_average(union SCP_SENSOR_HUB_DATA *rsp)
 {
 	uint64_t ap_now_time = 0, arch_counter = 0;
 	uint64_t scp_raw_time = 0, scp_now_time = 0;
 	uint64_t ipi_transfer_time = 0;
 
-	if (!timekeeping_rtc_skipresume()) {
-		if (READ_ONCE(rtc_compensation_suspend))
-			return;
-	}
+	/* if (!timekeeping_rtc_skipresume()) {
+	 *	if (READ_ONCE(rtc_compensation_suspend))
+	 *	return;
+	 * }
+	 */
 	ap_now_time = ktime_get_boot_ns();
 	arch_counter = arch_counter_get_cntvct();
 	scp_raw_time = rsp->notify_rsp.scp_timestamp;
@@ -628,14 +624,15 @@ static void SCP_sensorHub_moving_average(SCP_SENSOR_HUB_DATA_P rsp)
 	scp_now_time = scp_raw_time + ipi_transfer_time;
 	moving_average_filter(&moving_average_algo, ap_now_time, scp_now_time);
 }
-static void SCP_sensorHub_notify_cmd(SCP_SENSOR_HUB_DATA_P rsp,
+static void SCP_sensorHub_notify_cmd(union SCP_SENSOR_HUB_DATA *rsp,
 	int rx_len)
 {
 	/* struct SCP_sensorHub_data *obj = obj_data; */
-#if 0
-	struct data_unit_t *event;
-	int handle = 0;
-#endif
+	/*
+	 *struct data_unit_t *event;
+	 *int handle = 0;
+	 */
+
 	unsigned long flags = 0;
 
 	switch (rsp->notify_rsp.event) {
@@ -658,21 +655,21 @@ static void SCP_sensorHub_notify_cmd(SCP_SENSOR_HUB_DATA_P rsp,
 		wake_up(&chre_kthread_wait);
 		break;
 	case SCP_NOTIFY:
-#if 0
-		handle = rsp->rsp.sensorType;
-		if (handle > ID_SENSOR_MAX_HANDLE) {
-			pr_err("invalid sensor %d\n", handle);
-		} else {
-			event = (struct data_unit_t *)rsp->notify_rsp.int8_Data;
-			if (obj->dispatch_data_cb[handle] != NULL)
-				obj->dispatch_data_cb[handle](event, NULL);
-			else
-				pr_err("type:%d don't support this flow?\n",
-					handle);
-			if (event->flush_action == FLUSH_ACTION)
-				atomic_dec(&mSensorState[handle].flushCnt);
-		}
-#endif
+/*
+ *		handle = rsp->rsp.sensorType;
+ *		if (handle > ID_SENSOR_MAX_HANDLE) {
+ *			pr_err("invalid sensor %d\n", handle);
+ *		} else {
+ *			event = (struct data_unit_t *)rsp->notify_rsp.int8_Data;
+ *			if (obj->dispatch_data_cb[handle] != NULL)
+ *				obj->dispatch_data_cb[handle](event, NULL);
+ *			else
+ *				pr_err("type:%d don't support this flow?\n",
+ *					handle);
+ *			if (event->flush_action == FLUSH_ACTION)
+ *				atomic_dec(&mSensorState[handle].flushCnt);
+ *		}
+ */
 		break;
 	case SCP_INIT_DONE:
 		spin_lock_irqsave(&scp_state_lock, flags);
@@ -729,11 +726,11 @@ const struct SCP_sensorHub_Cmd *
 static void SCP_sensorHub_IPI_handler(int id,
 	void *data, unsigned int len)
 {
-	SCP_SENSOR_HUB_DATA_P rsp = (SCP_SENSOR_HUB_DATA_P) data;
+	union SCP_SENSOR_HUB_DATA *rsp = (union SCP_SENSOR_HUB_DATA *) data;
 	const struct SCP_sensorHub_Cmd *cmd;
 
 	if (len > SENSOR_IPI_SIZE) {
-		pr_err("SCP_sensorHub_IPI_handler len=%d error\n", len);
+		pr_err("%s len=%d error\n", __func__, len);
 		return;
 	}
 	/*pr_err("sensorType:%d, action=%d event:%d len:%d\n",
@@ -906,7 +903,7 @@ static void SCP_sensorHub_init_sensor_state(void)
 }
 
 static void init_sensor_config_cmd(struct ConfigCmd *cmd,
-		int sensor_type)
+		uint8_t sensor_type)
 {
 	uint8_t alt = mSensorState[sensor_type].alt;
 	bool enable = 0;
@@ -1015,7 +1012,8 @@ static int SCP_sensorHub_flush(int handle)
 static int SCP_sensorHub_report_raw_data(struct data_unit_t *data_t)
 {
 	struct SCP_sensorHub_data *obj = obj_data;
-	int err = 0, sensor_type = 0, sensor_id = 0;
+	int err = 0;
+	uint8_t sensor_type = 0, sensor_id = 0;
 	atomic_t *p_flush_count = NULL;
 	bool raw_enable = 0;
 	int64_t raw_enable_time = 0;
@@ -1062,8 +1060,8 @@ static int SCP_sensorHub_report_raw_data(struct data_unit_t *data_t)
 static int SCP_sensorHub_report_alt_data(struct data_unit_t *data_t)
 {
 	struct SCP_sensorHub_data *obj = obj_data;
-	int err = 0, sensor_type = 0, sensor_id = 0, alt_id;
-	uint8_t alt = 0;
+	int err = 0;
+	uint8_t alt = 0, alt_id, sensor_type = 0, sensor_id = 0;
 	atomic_t *p_flush_count = NULL;
 	bool alt_enable = 0;
 	int64_t alt_enable_time = 0;
@@ -1218,7 +1216,7 @@ static int SCP_sensorHub_server_dispatch_data(uint32_t *currWp)
 static int sensor_send_dram_info_to_hub(void)
 {				/* call by init done workqueue */
 	struct SCP_sensorHub_data *obj = obj_data;
-	SCP_SENSOR_HUB_DATA data;
+	union SCP_SENSOR_HUB_DATA data;
 	unsigned int len = 0;
 	int err = 0, retry = 0, total = 10;
 
@@ -1234,19 +1232,19 @@ static int sensor_send_dram_info_to_hub(void)
 	for (retry = 0; retry < total; ++retry) {
 		err = scp_sensorHub_req_send(&data, &len, 1);
 		if (err < 0) {
-			pr_err("sensor_send_dram_info_to_hub fail!\n");
+			pr_err("%s fail!\n", __func__);
 			continue;
 		}
 		break;
 	}
 	if (retry < total)
-		pr_notice("[sensorHub] sensor_send_dram_info_to_hub success\n");
+		pr_notice("[sensorHub] %s success\n", __func__);
 	return SCP_SENSOR_HUB_SUCCESS;
 }
 
 static int sensor_send_timestamp_wake_locked(void)
 {
-	SCP_SENSOR_HUB_DATA req;
+	union SCP_SENSOR_HUB_DATA req;
 	int len;
 	int err = 0;
 	uint64_t now_time, arch_counter;
@@ -1278,9 +1276,9 @@ static int sensor_send_timestamp_to_hub(void)
 		return 0;
 	}
 
-	__pm_stay_awake(&obj->ws);
+	__pm_stay_awake(obj->ws);
 	err = sensor_send_timestamp_wake_locked();
-	__pm_relax(&obj->ws);
+	__pm_relax(obj->ws);
 	return err;
 }
 static void sensor_disable_report_flush(uint8_t handle)
@@ -1480,7 +1478,7 @@ int sensor_selftest_to_hub(uint8_t handle)
 int sensor_get_data_from_hub(uint8_t sensorType,
 	struct data_unit_t *data)
 {
-	SCP_SENSOR_HUB_DATA req;
+	union SCP_SENSOR_HUB_DATA req;
 	struct data_unit_t *data_t;
 	int len = 0, err = 0;
 
@@ -1739,11 +1737,11 @@ int sensor_get_data_from_hub(uint8_t sensorType,
 }
 
 int sensor_set_cmd_to_hub(uint8_t sensorType,
-	CUST_ACTION action, void *data)
+	enum CUST_ACTION action, void *data)
 {
-	SCP_SENSOR_HUB_DATA req;
+	union SCP_SENSOR_HUB_DATA req;
 	int len = 0, err = 0;
-	SCP_SENSOR_HUB_GET_RAW_DATA *pGetRawData;
+	struct SCP_SENSOR_HUB_GET_RAW_DATA *pGetRawData;
 
 	req.get_data_req.sensorType = sensorType;
 	req.get_data_req.action = SENSOR_HUB_SET_CUST;
@@ -1761,8 +1759,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_RESET_CALI:
 			req.set_cust_req.resetCali.action =
 				CUST_ACTION_RESET_CALI;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.resetCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.resetCali);
 			break;
 		case CUST_ACTION_SET_CALI:
 			req.set_cust_req.setCali.action = CUST_ACTION_SET_CALI;
@@ -1772,42 +1770,42 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			    = *((int32_t *) data + SCP_SENSOR_HUB_Y);
 			req.set_cust_req.setCali.int32_data[SCP_SENSOR_HUB_Z]
 			    = *((int32_t *) data + SCP_SENSOR_HUB_Z);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setCali);
 			break;
 		case CUST_ACTION_SET_TRACE:
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SET_DIRECTION:
 			req.set_cust_req.setDirection.action =
 				CUST_ACTION_SET_DIRECTION;
 			req.set_cust_req.setDirection.direction =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setDirection);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+			     custData) + sizeof(req.set_cust_req.setDirection);
 			break;
 		case CUST_ACTION_SET_FACTORY:
 			req.set_cust_req.setFactory.action =
 				CUST_ACTION_SET_FACTORY;
 			req.set_cust_req.setFactory.factory =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setFactory);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setFactory);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action = CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -1820,8 +1818,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_GET_RAW_DATA:
 			req.set_cust_req.getRawData.action =
 				CUST_ACTION_GET_RAW_DATA;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.getRawData);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getRawData);
 			err = scp_sensorHub_req_send(&req, &len, 1);
 			if (err == 0) {
 				if ((req.set_cust_rsp.action !=
@@ -1845,20 +1843,20 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_SHOW_ALSLV:
 			req.set_cust_req.showAlslv.action =
 				CUST_ACTION_SHOW_ALSLV;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showAlslv);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showAlslv);
 			break;
 		case CUST_ACTION_SHOW_ALSVAL:
 			req.set_cust_req.showAlsval.action =
 				CUST_ACTION_GET_RAW_DATA;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showAlsval);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showAlsval);
 			break;
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-				+ sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -1871,27 +1869,27 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_RESET_CALI:
 			req.set_cust_req.resetCali.action =
 				CUST_ACTION_RESET_CALI;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.resetCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.resetCali);
 			break;
 		case CUST_ACTION_SET_CALI:
 			req.set_cust_req.setCali.action = CUST_ACTION_SET_CALI;
 			req.set_cust_req.setCali.int32_data[0] =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setCali);
 			break;
 		case CUST_ACTION_SET_TRACE:
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action = CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		case CUST_ACTION_SET_PS_THRESHOLD:
 			req.set_cust_req.setPSThreshold.action =
@@ -1900,14 +1898,14 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			    = *((int32_t *) data + 0);
 			req.set_cust_req.setPSThreshold.threshold[1]
 			    = *((int32_t *) data + 1);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setPSThreshold);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+			    custData) + sizeof(req.set_cust_req.setPSThreshold);
 			break;
 		case CUST_ACTION_GET_RAW_DATA:
 			req.set_cust_req.getRawData.action =
 				CUST_ACTION_GET_RAW_DATA;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.getRawData);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getRawData);
 			err = scp_sensorHub_req_send(&req, &len, 1);
 			if (err == 0) {
 				if ((req.set_cust_rsp.action !=
@@ -1931,8 +1929,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-				+ sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -1946,19 +1944,19 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action = CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-				+ sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -1971,8 +1969,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_RESET_CALI:
 			req.set_cust_req.resetCali.action =
 				CUST_ACTION_RESET_CALI;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.resetCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.resetCali);
 			break;
 		case CUST_ACTION_SET_CALI:
 			req.set_cust_req.setCali.action = CUST_ACTION_SET_CALI;
@@ -1982,43 +1980,43 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			    = *((int32_t *) data + SCP_SENSOR_HUB_Y);
 			req.set_cust_req.setCali.int32_data[SCP_SENSOR_HUB_Z]
 			    = *((int32_t *) data + SCP_SENSOR_HUB_Z);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setCali);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setCali);
 			break;
 		case CUST_ACTION_SET_TRACE:
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SET_DIRECTION:
 			req.set_cust_req.setDirection.action =
 				CUST_ACTION_SET_DIRECTION;
 			req.set_cust_req.setDirection.direction =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setDirection);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+			     custData) + sizeof(req.set_cust_req.setDirection);
 			break;
 		case CUST_ACTION_SET_FACTORY:
 			req.set_cust_req.setFactory.action =
 				CUST_ACTION_SET_FACTORY;
 			req.set_cust_req.setFactory.factory =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setFactory);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setFactory);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action =
 				CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-				+ sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -2032,13 +2030,13 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action = CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		default:
 			return -1;
@@ -2052,27 +2050,27 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		case CUST_ACTION_SET_DIRECTION:
 			req.set_cust_req.setDirection.action =
 				CUST_ACTION_SET_DIRECTION;
 			req.set_cust_req.setDirection.direction =
 				*((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.setDirection);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+			     custData) + sizeof(req.set_cust_req.setDirection);
 			break;
 		case CUST_ACTION_SHOW_REG:
 			req.set_cust_req.showReg.action = CUST_ACTION_SHOW_REG;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.showReg);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.showReg);
 			break;
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -2085,8 +2083,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 		case CUST_ACTION_GET_SENSOR_INFO:
 			req.set_cust_req.getInfo.action =
 				CUST_ACTION_GET_SENSOR_INFO;
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-			    + sizeof(req.set_cust_req.getInfo);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.getInfo);
 			break;
 		default:
 			return -1;
@@ -2100,8 +2098,8 @@ int sensor_set_cmd_to_hub(uint8_t sensorType,
 			req.set_cust_req.setTrace.action =
 				CUST_ACTION_SET_TRACE;
 			req.set_cust_req.setTrace.trace = *((int32_t *) data);
-			len = offsetof(SCP_SENSOR_HUB_SET_CUST_REQ, custData)
-				+ sizeof(req.set_cust_req.setTrace);
+			len = offsetof(struct SCP_SENSOR_HUB_SET_CUST_REQ,
+				custData) + sizeof(req.set_cust_req.setTrace);
 			break;
 		default:
 			return -1;
@@ -2255,6 +2253,7 @@ static int sensorHub_ready_event(struct notifier_block *this,
 static struct notifier_block sensorHub_ready_notifier = {
 	.notifier_call = sensorHub_ready_event,
 };
+
 static int sensorHub_probe(struct platform_device *pdev)
 {
 	struct SCP_sensorHub_data *obj;
@@ -2283,29 +2282,31 @@ static int sensorHub_probe(struct platform_device *pdev)
 		vzalloc(obj->wp_queue.bufsize * sizeof(uint32_t));
 	if (!obj->wp_queue.ringbuffer) {
 		pr_err("Alloc ringbuffer error!\n");
-		goto exit;
+		goto exit_wp_queue;
 	}
 	/* register ipi interrupt handler */
 	scp_ipi_registration(IPI_SENSOR,
 		SCP_sensorHub_IPI_handler, "SCP_sensorHub");
+
 	/* init receive scp dram data worker */
 	/* INIT_WORK(&obj->direct_push_work, SCP_sensorHub_direct_push_work); */
 	/* obj->direct_push_workqueue = alloc_workqueue("chre_work",
 	 * WQ_MEM_RECLAIM | WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
 	 */
-#if 0
-	obj->direct_push_workqueue = create_singlethread_workqueue("chre_work");
-	if (obj->direct_push_workqueue == NULL) {
-		pr_err("direct_push_workqueue fail\n");
-		return -1;
-	}
-#endif
+	/* obj->direct_push_workqueue =
+	 *		create_singlethread_workqueue("chre_work");
+	 *	if (obj->direct_push_workqueue == NULL) {
+	 *	pr_err("direct_push_workqueue fail\n");
+	 *	return -1;
+	 *}
+	 */
+
 	WRITE_ONCE(chre_kthread_wait_condition, false);
 	task = kthread_run(SCP_sensorHub_direct_push_work,
 		NULL, "chre_kthread");
 	if (IS_ERR(task)) {
 		pr_err("SCP_sensorHub_direct_push_work create fail!\n");
-		goto exit;
+		goto exit_direct_push;
 	}
 	sched_setscheduler(task, SCHED_FIFO, &param);
 	/* init the debug trace flag */
@@ -2316,10 +2317,16 @@ static int sensorHub_probe(struct platform_device *pdev)
 	obj->sync_time_timer.expires =
 		jiffies + msecs_to_jiffies(SYNC_TIME_START_CYCLC);
 	obj->sync_time_timer.function = SCP_sensorHub_sync_time_func;
-	init_timer(&obj->sync_time_timer);
+	timer_setup(&obj->sync_time_timer, SCP_sensorHub_sync_time_func, 0);
 	mod_timer(&obj->sync_time_timer,
 		jiffies + msecs_to_jiffies(SYNC_TIME_START_CYCLC));
-	wakeup_source_init(&obj->ws, "sync_time");
+	obj->ws = wakeup_source_register(NULL, "sync_time");
+	if (!obj->ws) {
+		pr_err("SCP_sensorHub: wakeup source init fail\n");
+		err = -ENOMEM;
+		goto exit_wakeup;
+	}
+
 	/* this call back can get scp power down status */
 	scp_A_register_notify(&sensorHub_ready_notifier);
 	/* this call back can get scp power UP status */
@@ -2328,16 +2335,27 @@ static int sensorHub_probe(struct platform_device *pdev)
 		NULL, "scp_power_reset");
 	if (IS_ERR(task_power_reset)) {
 		pr_err("sensorHub_power_up_work create fail!\n");
-		goto exit;
+		goto exit_kthread_power_up;
 	}
 
 	SCP_sensorHub_init_flag = 0;
 	pr_debug("init done, data_unit_t size: %d,SCP_SENSOR_HUB_DATA size:%d\n",
 		(int)sizeof(struct data_unit_t),
-		(int)sizeof(SCP_SENSOR_HUB_DATA));
+		(int)sizeof(union SCP_SENSOR_HUB_DATA));
 	BUG_ON(sizeof(struct data_unit_t) != SENSOR_DATA_SIZE
-		|| sizeof(SCP_SENSOR_HUB_DATA) != SENSOR_IPI_SIZE);
+		|| sizeof(union SCP_SENSOR_HUB_DATA) != SENSOR_IPI_SIZE);
 	return 0;
+
+exit_kthread_power_up:
+	scp_A_unregister_notify(&sensorHub_ready_notifier);
+	wakeup_source_unregister(obj->ws);
+exit_wakeup:
+	if (!IS_ERR(task))
+		kthread_stop(task);
+exit_direct_push:
+	vfree(obj->wp_queue.ringbuffer);
+exit_wp_queue:
+	kfree(obj);
 exit:
 	pr_err("%s: err = %d\n", __func__, err);
 	SCP_sensorHub_init_flag = -1;
@@ -2346,6 +2364,11 @@ exit:
 
 static int sensorHub_remove(struct platform_device *pdev)
 {
+	struct SCP_sensorHub_data *obj = obj_data;
+
+	if (obj)
+		wakeup_source_unregister(obj->ws);
+
 	return 0;
 }
 
@@ -2386,9 +2409,7 @@ static void sensorHub_shutdown(struct platform_device *pdev)
 	}
 	mutex_unlock(&mSensorState_mtx);
 }
-
-
-static ssize_t nanohub_show_trace(struct device_driver *ddri, char *buf)
+static ssize_t nanohub_trace_show(struct device_driver *ddri, char *buf)
 {
 	struct SCP_sensorHub_data *obj = obj_data;
 	int i;
@@ -2400,14 +2421,15 @@ static ssize_t nanohub_show_trace(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t nanohub_store_trace(struct device_driver *ddri,
+static ssize_t nanohub_trace_store(struct device_driver *ddri,
 	const char *buf, size_t count)
 {
 	struct SCP_sensorHub_data *obj = obj_data;
-	int handle, trace = 0;
+	int trace = 0;
+	unsigned int handle;
 	int res = 0;
 
-	pr_debug("nanohub_store_trace buf:%s\n", buf);
+	pr_debug("%s buf:%s\n", __func__, buf);
 	if (sscanf(buf, "%d,%d", &handle, &trace) != 2) {
 		pr_err("invalid content: '%s', length = %zu\n", buf, count);
 		goto err_out;
@@ -2436,10 +2458,10 @@ err_out:
 	return count;
 }
 
-static DRIVER_ATTR(trace, 0644, nanohub_show_trace, nanohub_store_trace);
+static DRIVER_ATTR_RW(nanohub_trace);
 
 static struct driver_attribute *nanohub_attr_list[] = {
-	&driver_attr_trace,	/*trace log */
+	&driver_attr_nanohub_trace,	/*trace log */
 };
 
 static int nanohub_create_attr(struct device_driver *driver)

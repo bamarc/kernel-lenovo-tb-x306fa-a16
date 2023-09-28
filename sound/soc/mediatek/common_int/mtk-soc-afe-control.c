@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -76,11 +65,6 @@
 #ifdef CONFIG_MTK_AUXADC_INTF
 #include <mach/mtk_pmic.h>
 #include <mt-plat/mtk_auxadc_intf.h>
-#include <mt-plat/upmu_common.h>
-#else
-#ifndef CONFIG_FPGA_EARLY_PORTING
-#include <mt-plat/upmu_common.h>
-#endif
 #endif
 
 #include <linux/ftrace.h>
@@ -185,7 +169,7 @@ static unsigned int MDSampleRateTransform(unsigned int sampleRate);
 static bool CheckSize(unsigned int size)
 {
 	if (size == 0) {
-		pr_debug("CheckSize size = 0\n");
+		pr_debug("%s(), size = 0\n", __func__);
 		return true;
 	}
 
@@ -338,7 +322,8 @@ int InitAfeControl(struct device *pDev)
 {
 	int i = 0;
 	int ret = 0;
-	pr_debug("InitAfeControl\n");
+
+	pr_debug("%s()\n", __func__);
 
 	/* first time to init , reg init. */
 	AfeGlobalVarInit();
@@ -455,7 +440,7 @@ bool ResetAfeControl(void)
 {
 	int i = 0;
 
-	pr_debug("ResetAfeControl\n");
+	pr_debug("%s()\n", __func__);
 	AfeControlMutexLock();
 	mAudioInit = false;
 	memset((void *)(mAudioMrg), 0, sizeof(struct audio_mrg_if));
@@ -637,6 +622,7 @@ void EnableAPLLTunerbySampleRate(unsigned int SampleRate)
 		}
 	}
 }
+
 extern bool dspg_micbias_status;
 
 void DisableAPLLTunerbySampleRate(unsigned int SampleRate)
@@ -677,12 +663,12 @@ static bool CheckMemIfEnable(void)
 
 	for (i = 0; i < Soc_Aud_Digital_Block_NUM_OF_DIGITAL_BLOCK; i++) {
 		if ((mAudioMEMIF[i]->mState) == true) {
-			/* printk("CheckMemIfEnable == true\n"); */
+			/* pr_debug("CheckMemIfEnable == true\n"); */
 			return true;
 		}
 	}
 
-	/* printk("CheckMemIfEnable == false\n"); */
+	/* pr_debug("CheckMemIfEnable == false\n"); */
 	return false;
 }
 
@@ -694,7 +680,7 @@ void SetVOWStatus(bool bEnable)
 	if (mVOWStatus != bEnable) {
 		spin_lock_irqsave(&afe_control_lock, flags);
 		mVOWStatus = bEnable;
-		pr_debug("SetVOWStatus, mVOWStatus= %d\n", mVOWStatus);
+		pr_debug("%s(), mVOWStatus= %d\n", __func__, mVOWStatus);
 		spin_unlock_irqrestore(&afe_control_lock, flags);
 	}
 }
@@ -1794,7 +1780,7 @@ bool Set2ndI2SIn(struct audio_digital_i2s *mDigitalI2S)
 	Audio_I2S_Adc |= (m2ndI2S->mI2S_SLAVE << 2);
 	Audio_I2S_Adc |= (m2ndI2S->mI2S_WLEN << 1);
 	Audio_I2S_Adc |= (m2ndI2S->mI2S_IN_PAD_SEL << 28);
-	pr_debug("Set2ndI2SIn Audio_I2S_Adc= 0x%x", Audio_I2S_Adc);
+	pr_debug("%s(), Audio_I2S_Adc= 0x%x", __func__, Audio_I2S_Adc);
 	Afe_Set_Reg(AFE_I2S_CON, Audio_I2S_Adc, 0xfffffffe);
 
 	return true;
@@ -1802,7 +1788,7 @@ bool Set2ndI2SIn(struct audio_digital_i2s *mDigitalI2S)
 
 bool Set2ndI2SInEnable(bool bEnable)
 {
-	pr_debug("Set2ndI2SInEnable bEnable = %d", bEnable);
+	pr_debug("%s(), bEnable = %d", __func__, bEnable);
 	m2ndI2S->mI2S_EN = bEnable;
 	Afe_Set_Reg(AFE_I2S_CON, bEnable, 0x1);
 	mAudioMEMIF[Soc_Aud_Digital_Block_I2S_IN_2]->mState = bEnable;
@@ -1919,7 +1905,7 @@ int AudDrv_Allocate_DL1_Buffer(struct device *pDev, kal_uint32 Afe_Buf_Length,
 
 	/* check 32 bytes align */
 	if ((pblock->pucPhysBufAddr & 0x1f) != 0) {
-		pr_info("[Auddrv] AudDrv_Allocate_DL1_Buffer is not aligned (0x%x)\n",
+		pr_info("[Auddrv] buffer is not aligned (0x%x)\n",
 			pblock->pucPhysBufAddr);
 	}
 
@@ -2259,7 +2245,7 @@ void Auddrv_AWB_Interrupt_Handler(void)
 	spin_lock_irqsave(&Mem_Block->substream_lock, flags);
 
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_AWB) == false) {
-		/* printk("%s(),
+		/* pr_debug("%s(),
 		 * GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_AWB) == false,
 		 * return\n ", __func__);
 		 */
@@ -2455,7 +2441,7 @@ void Auddrv_VUL2_Interrupt_Handler(void)
 	spin_lock_irqsave(&Mem_Block->substream_lock, flags);
 
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_VUL2) == false) {
-		/* printk("%s(),
+		/* pr_debug("%s(),
 		 * GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_AWB) == false,
 		 * return\n ", __func__);
 		 */
@@ -2710,7 +2696,7 @@ void Auddrv_DL1_Interrupt_Handler(void)
 	spin_lock_irqsave(&Mem_Block->substream_lock, flags);
 
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_DL1) == false) {
-		/* printk("%s(),
+		/* pr_debug("%s(),
 		 * GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_DL1) == false,
 		 * return\n ", __func__);
 		 */
@@ -2853,7 +2839,7 @@ void Auddrv_DL2_Interrupt_Handler(void)
 	spin_lock_irqsave(&Mem_Block->substream_lock, flags);
 
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_DL2) == false) {
-		/* printk("%s(),
+		/* pr_debug("%s(),
 		 * GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_DL2) == false,
 		 * return\n ", __func__);
 		 */
@@ -2934,7 +2920,7 @@ void Auddrv_UL1_Interrupt_Handler(void)
 	spin_lock_irqsave(&Mem_Block->substream_lock, flags);
 
 	if (GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_VUL) == false) {
-		/* printk("%s(),
+		/* pr_debug("%s(),
 		 * GetMemoryPathEnable(Soc_Aud_Digital_Block_MEM_VUL) == false,
 		 * return\n ", __func__);
 		 */
@@ -3022,7 +3008,7 @@ kal_uint32 Get_Mem_CopySizeByStream(enum soc_aud_digital_block MemBlock,
 			  flags);
 	head = AFE_Mem_Control_context[MemBlock]->substreamL;
 
-	/* printk("+%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("+%s MemBlock = %d\n ", __func__, MemBlock); */
 	while (head != NULL) { /* frst item is NULL */
 		if (head->substream == substream) {
 			MaxCopySize = head->u4MaxCopySize;
@@ -3036,7 +3022,7 @@ kal_uint32 Get_Mem_CopySizeByStream(enum soc_aud_digital_block MemBlock,
 	}
 	spin_unlock_irqrestore(
 		&AFE_Mem_Control_context[MemBlock]->substream_lock, flags);
-	/* printk("-%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("-%s MemBlock = %d\n ", __func__, MemBlock); */
 
 	return 0;
 }
@@ -3053,7 +3039,7 @@ static kal_uint32 Get_Mem_MaxCopySize(enum soc_aud_digital_block MemBlock)
 	 */
 	head = AFE_Mem_Control_context[MemBlock]->substreamL;
 	MaxCopySize = 0;
-	/* printk("+%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("+%s MemBlock = %d\n ", __func__, MemBlock); */
 	while (head != NULL) { /* frst item is NULL */
 		if (MaxCopySize < head->u4MaxCopySize)
 			MaxCopySize = head->u4MaxCopySize;
@@ -3064,7 +3050,7 @@ static kal_uint32 Get_Mem_MaxCopySize(enum soc_aud_digital_block MemBlock)
 	 * &AFE_Mem_Control_context[MemBlock]->substream_lock,
 	 * flags);
 	 */
-	/* printk("-%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("-%s MemBlock = %d\n ", __func__, MemBlock); */
 	return MaxCopySize;
 }
 
@@ -3079,7 +3065,7 @@ void Set_Mem_CopySizeByStream(enum soc_aud_digital_block MemBlock,
 			  flags);
 	head = AFE_Mem_Control_context[MemBlock]->substreamL;
 
-	/* printk("+%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("+%s MemBlock = %d\n ", __func__, MemBlock); */
 	while (head != NULL) { /* frst item is NULL */
 		if (head->substream == substream) {
 			head->u4MaxCopySize += size;
@@ -3089,7 +3075,7 @@ void Set_Mem_CopySizeByStream(enum soc_aud_digital_block MemBlock,
 	}
 	spin_unlock_irqrestore(
 		&AFE_Mem_Control_context[MemBlock]->substream_lock, flags);
-	/* printk("-%s MemBlock = %d\n ", __func__, MemBlock); */
+	/* pr_debug("-%s MemBlock = %d\n ", __func__, MemBlock); */
 }
 
 void Auddrv_UL2_Interrupt_Handler(void)
@@ -3296,18 +3282,18 @@ void AudDrv_checkDLISRStatus(void)
 				static DEFINE_RATELIMIT_STATE(_rs, HZ, 5);
 
 				if (__ratelimit(&_rs)) {
-				pr_warn(
-					"AudWarn data underflow [%d/%d] MemType %d, Remain:0x%x, R:0x%x W:0x%x, BufSize:0x%x, consumebyte:0x%x, hw index:0x%x, addr:0x%x\n",
-					index,
-					localctl.u4UnderflowCnt,
-					localctl.MemIfNum[index],
-					localctl.u4DataRemained[index],
-					localctl.u4DMAReadIdx[index],
-					localctl.u4WriteIdx[index],
-					localctl.u4BufferSize[index],
-					localctl.u4ConsumedBytes[index],
-					localctl.u4HwMemoryIndex[index],
-					localctl.pucPhysBufAddr[index]);
+					pr_warn(
+						"AudWarn data underflow [%d/%d] MemType %d, Remain:0x%x, R:0x%x W:0x%x, BufSize:0x%x, consumebyte:0x%x, hw index:0x%x, addr:0x%x\n",
+						index,
+						localctl.u4UnderflowCnt,
+						localctl.MemIfNum[index],
+						localctl.u4DataRemained[index],
+						localctl.u4DMAReadIdx[index],
+						localctl.u4WriteIdx[index],
+						localctl.u4BufferSize[index],
+						localctl.u4ConsumedBytes[index],
+						localctl.u4HwMemoryIndex[index],
+						localctl.pucPhysBufAddr[index]);
 				}
 			}
 		}
@@ -4052,32 +4038,6 @@ int memif_lpbk_get_irq(void)
 }
 #endif
 
-int audio_get_auxadc_value(void)
-{
-#ifdef CONFIG_FPGA_EARLY_PORTING
-	return 0;
-#else
-#ifdef _GIT318_PMIC_READY
-#ifdef CONFIG_MTK_AUXADC_INTF
-	return pmic_get_auxadc_value(AUXADC_LIST_HPOFS_CAL);
-#else
-	return PMIC_IMM_GetOneChannelValue(PMIC_AUX_CH9, 20, 0);
-#endif
-#else
-	return 0;
-#endif
-#endif
-}
-
-int get_accdet_auxadc(void)
-{
-#ifdef CONFIG_MTK_AUXADC_INTF
-	return pmic_get_auxadc_value(AUXADC_LIST_ACCDET);
-#else
-	return 0;
-#endif
-}
-
 /* api for other module */
 static int irq_from_ext_module;
 
@@ -4168,14 +4128,14 @@ int start_ext_sync_signal(void)
 
 	do_gettimeofday(&ext_time);
 	ext_time_prev = ext_time;
-#if 0
+	/*
 	pr_debug("%s(), irq_from_ext_module = %d, dl1_state = %d, time = %ld, %ld\n",
 		__func__,
 		irq_from_ext_module,
 		dl1_state,
 		ext_time.tv_sec,
 		ext_time.tv_usec);
-#endif
+	*/
 	irq_from_ext_module++;
 
 	if (dl1_state == true)
@@ -4362,9 +4322,9 @@ get_dlmem_frame_index(struct snd_pcm_substream *substream,
 			static DEFINE_RATELIMIT_STATE(_rs, HZ, 5);
 
 			if (__ratelimit(&_rs)) {
-			pr_warn(
-				"[AudioWarn] u4DataRemained=0x%x, mem_block %d\n",
-				Afe_Block->u4DataRemained, mem_block);
+				pr_warn(
+					"[AudioWarn] u4DataRemained=0x%x, mem_block %d\n",
+					Afe_Block->u4DataRemained, mem_block);
 			}
 		};
 		Frameidx = bytes_to_frames(substream->runtime,
@@ -4632,16 +4592,14 @@ void mem_blk_spinunlock(enum soc_aud_digital_block mem_blk)
 }
 
 static int mtk_mem_dlblk_copy(struct snd_pcm_substream *substream, int channel,
-			      snd_pcm_uframes_t pos, void __user *dst,
-			      snd_pcm_uframes_t count,
+			      unsigned long pos, void __user *dst,
+			      unsigned long count,
 			      struct afe_mem_control_t *pMemControl,
 			      enum soc_aud_digital_block mem_blk)
 {
 	struct afe_block_t *Afe_Block = NULL;
 	int copy_size = 0, Afe_WriteIdx_tmp;
 	char *data_w_ptr = (char *)dst;
-	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
 
 	/* check which memif nned to be write */
 	Afe_Block = &pMemControl->rBlock;
@@ -4799,15 +4757,15 @@ static int mtk_mem_dlblk_copy(struct snd_pcm_substream *substream, int channel,
 static bool CheckNullPointer(void *pointer)
 {
 	if (pointer == NULL) {
-		pr_info("CheckNullPointer pointer = NULL");
+		pr_info("%s(), pointer = NULL", __func__);
 		return true;
 	}
 	return false;
 }
 
 static int mtk_mem_ulblk_copy(struct snd_pcm_substream *substream, int channel,
-			      snd_pcm_uframes_t pos, void __user *dst,
-			      snd_pcm_uframes_t count,
+			      unsigned long pos, void __user *dst,
+			      unsigned long count,
 			      struct afe_mem_control_t *pMemControl,
 			      enum soc_aud_digital_block mem_blk)
 {
@@ -4820,9 +4778,6 @@ static int mtk_mem_ulblk_copy(struct snd_pcm_substream *substream, int channel,
 	pr_debug("mtk_capture_pcm_copy pos = %lucount = %lu\n ", pos,
 		       count);
 #endif
-	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
-
 	/* check which memif nned to be write */
 	pVUL_MEM_ConTrol = pMemControl;
 	Vul_Block = &(pVUL_MEM_ConTrol->rBlock);
@@ -4981,8 +4936,8 @@ static int mtk_mem_ulblk_copy(struct snd_pcm_substream *substream, int channel,
 }
 
 int mtk_memblk_copy(struct snd_pcm_substream *substream, int channel,
-		    snd_pcm_uframes_t pos, void __user *dst,
-		    snd_pcm_uframes_t count,
+		    unsigned long pos, void __user *dst,
+		    unsigned long count,
 		    struct afe_mem_control_t *pMemControl,
 		    enum soc_aud_digital_block mem_blk)
 {

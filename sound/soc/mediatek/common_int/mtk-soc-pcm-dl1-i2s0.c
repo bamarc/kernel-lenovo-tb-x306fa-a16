@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -69,7 +58,7 @@ static struct device *mDev;
 
 static int mtk_i2s0_probe(struct platform_device *pdev);
 static int mtk_pcm_i2s0_close(struct snd_pcm_substream *substream);
-static int mtk_afe_i2s0_probe(struct snd_soc_platform *platform);
+static int mtk_afe_i2s0_component_probe(struct snd_soc_component *component);
 
 int mtk_soc_always_hd;
 int extcodec_echoref_control;
@@ -102,10 +91,8 @@ static int Audio_i2s0_SideGen_Set(struct snd_kcontrol *kcontrol,
 	static int samplerate;
 	unsigned int u32AudioI2sOut = 0;
 	unsigned int u32Audio2ndI2sIn = 0;
-
 	if(Afe_Get_Reg(AFE_HD_ENGEN_ENABLE)==0)
 	    Afe_Set_Reg(AFE_HD_ENGEN_ENABLE, 0x1 << 1, 0x1 << 1);
-
 	AudDrv_Clk_On();
 
 	if (ucontrol->value.enumerated.item[0] > ARRAY_SIZE(i2s0_SIDEGEN)) {
@@ -352,7 +339,7 @@ static int audio_always_hd_set(struct snd_kcontrol *kcontrol,
 static int Audio_i2s0_hdoutput_Get(struct snd_kcontrol *kcontrol,
 				   struct snd_ctl_elem_value *ucontrol)
 {
-	pr_debug("Audio_i2s0_hdoutput_Get = %d\n", hdoutput_control);
+	pr_debug("%s(), hdoutput_control = %d\n", __func__, hdoutput_control);
 	ucontrol->value.integer.value[0] = hdoutput_control;
 	return 0;
 }
@@ -367,28 +354,27 @@ static int Audio_i2s0_hdoutput_Set(struct snd_kcontrol *kcontrol,
 	}
 
 	hdoutput_control = ucontrol->value.integer.value[0];
-#if 0
+	/*
 	if (hdoutput_control) {
-		/* set APLL clock setting */
 		EnableApll1(true);
 		EnableApll2(true);
 		EnableI2SDivPower(AUDIO_APLL1_DIV0, true);
 		EnableI2SDivPower(AUDIO_APLL2_DIV0, true);
 	} else {
-		/* set APLL clock setting */
 		EnableApll1(false);
 		EnableApll2(false);
 		EnableI2SDivPower(AUDIO_APLL1_DIV0, false);
 		EnableI2SDivPower(AUDIO_APLL2_DIV0, false);
 	}
-#endif
+	*/
 	return 0;
 }
 
 static int Audio_i2s0_ExtCodec_EchoRef_Get(struct snd_kcontrol *kcontrol,
 					   struct snd_ctl_elem_value *ucontrol)
 {
-	pr_debug("Audio_i2s0_ExtCodec_EchoRef_Get = %d\n",
+	pr_debug("%s(), extcodec_echoref_control = %d\n",
+		 __func__,
 		 extcodec_echoref_control);
 	ucontrol->value.integer.value[0] = extcodec_echoref_control;
 	return 0;
@@ -439,7 +425,7 @@ static int mtk_pcm_i2s0_stop(struct snd_pcm_substream *substream)
 {
 	struct afe_block_t *Afe_Block = &(pI2s0MemControl->rBlock);
 
-	pr_debug("mtk_pcm_i2s0_stop\n");
+	pr_debug("%s()\n", __func__);
 	irq_remove_user(substream,
 			irq_request_number(Soc_Aud_Digital_Block_MEM_DL1));
 
@@ -541,15 +527,15 @@ static int mtk_pcm_i2s0_open(struct snd_pcm_substream *substream)
 
 	/* print for hw pcm information */
 	pr_debug(
-		"mtk_pcm_i2s0_open runtime rate = %d channels = %d substream->pcm->device = %d\n",
-		runtime->rate, runtime->channels, substream->pcm->device);
+		"%s(), runtime rate = %d, channels = %d, substream->pcm->device = %d\n",
+		__func__, runtime->rate, runtime->channels, substream->pcm->device);
 
 	if (ret < 0) {
 		pr_err("mtk_pcm_i2s0_close\n");
 		mtk_pcm_i2s0_close(substream);
 		return ret;
 	}
-	pr_debug("mtk_pcm_i2s0_open return\n");
+	pr_debug("%s(), return\n", __func__);
 	return 0;
 }
 
@@ -621,7 +607,7 @@ static int mtk_pcm_i2s0_start(struct snd_pcm_substream *substream)
 
 static int mtk_pcm_i2s0_trigger(struct snd_pcm_substream *substream, int cmd)
 {
-	pr_debug("mtk_pcm_i2s0_trigger cmd = %d\n", cmd);
+	pr_debug("%s(), cmd = %d\n", __func__, cmd);
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
@@ -635,16 +621,17 @@ static int mtk_pcm_i2s0_trigger(struct snd_pcm_substream *substream, int cmd)
 }
 
 static int mtk_pcm_i2s0_copy(struct snd_pcm_substream *substream, int channel,
-			     snd_pcm_uframes_t pos, void __user *dst,
-			     snd_pcm_uframes_t count)
+			     unsigned long pos, void __user *dst,
+			     unsigned long count)
 {
 	return mtk_memblk_copy(substream, channel, pos, dst, count,
 			       pI2s0MemControl, Soc_Aud_Digital_Block_MEM_DL1);
 }
 
 static int mtk_pcm_i2s0_silence(struct snd_pcm_substream *substream,
-				int channel, snd_pcm_uframes_t pos,
-				snd_pcm_uframes_t count)
+				int channel,
+				unsigned long pos,
+				unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -666,44 +653,50 @@ static struct snd_pcm_ops mtk_i2s0_ops = {
 	.prepare = mtk_pcm_i2s0_prepare,
 	.trigger = mtk_pcm_i2s0_trigger,
 	.pointer = mtk_pcm_i2s0_pointer,
-	.copy = mtk_pcm_i2s0_copy,
-	.silence = mtk_pcm_i2s0_silence,
+	.copy_user = mtk_pcm_i2s0_copy,
+	.fill_silence = mtk_pcm_i2s0_silence,
 	.page = mtk_i2s0_pcm_page,
 };
 
-static struct snd_soc_platform_driver mtk_i2s0_soc_platform = {
-	.ops = &mtk_i2s0_ops, .probe = mtk_afe_i2s0_probe,
+static const struct snd_soc_component_driver mtk_i2s0_soc_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_i2s0_ops,
+	.probe = mtk_afe_i2s0_component_probe,
 };
 
 static int mtk_i2s0_probe(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_I2S0_PCM);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 
 	mDev = &pdev->dev;
 
-	return snd_soc_register_platform(&pdev->dev, &mtk_i2s0_soc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_i2s0_soc_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_afe_i2s0_probe(struct snd_soc_platform *platform)
+static int mtk_afe_i2s0_component_probe(struct snd_soc_component *component)
 {
-	pr_debug("mtk_afe_i2s0_probe\n");
-	snd_soc_add_platform_controls(platform, Audio_snd_i2s0_controls,
+	pr_debug("%s\n", __func__);
+	snd_soc_add_component_controls(component, Audio_snd_i2s0_controls,
 				      ARRAY_SIZE(Audio_snd_i2s0_controls));
 	return 0;
 }
 
 static int mtk_i2s0_remove(struct platform_device *pdev)
 {
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

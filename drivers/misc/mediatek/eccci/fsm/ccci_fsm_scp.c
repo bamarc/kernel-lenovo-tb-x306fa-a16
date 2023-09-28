@@ -1,21 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_fsm_internal.h"
 
 #ifdef FEATURE_SCP_CCCI_SUPPORT
-#include <scp_ipi.h>
+#include <scp.h>
 
 
 static atomic_t scp_state = ATOMIC_INIT(SCP_CCCI_STATE_INVALID);
@@ -28,7 +21,6 @@ static struct ccci_skb_queue scp_ipi_rx_skb_list;
 static int ccci_scp_ipi_send(int md_id, int op_id, void *data)
 {
 	int ret = 0;
-	int ipi_status = 0;
 
 	if (atomic_read(&scp_state) == SCP_CCCI_STATE_INVALID) {
 		CCCI_ERROR_LOG(md_id, FSM,
@@ -46,13 +38,8 @@ static int ccci_scp_ipi_send(int md_id, int op_id, void *data)
 		"IPI send %d/0x%x, %d\n",
 		scp_ipi_tx_msg.op_id, scp_ipi_tx_msg.data[0],
 		(int)sizeof(struct ccci_ipi_msg));
-	while (1) {
-		ipi_status = scp_ipi_send(IPI_APCCCI, &scp_ipi_tx_msg,
-			sizeof(scp_ipi_tx_msg), 1, SCP_A_ID);
-		if (ipi_status != SCP_IPI_BUSY)
-			break;
-	}
-	if (ipi_status == SCP_IPI_ERROR) {
+	if (scp_ipi_send(IPI_APCCCI, &scp_ipi_tx_msg,
+			sizeof(scp_ipi_tx_msg), 1, SCP_A_ID) != SCP_IPI_DONE) {
 		CCCI_ERROR_LOG(md_id, FSM, "IPI send fail!\n");
 		ret = -CCCI_ERR_MD_NOT_READY;
 	}
@@ -74,10 +61,8 @@ static void ccci_scp_md_state_sync_work(struct work_struct *work)
 		switch (scp_ctl->md_id) {
 		case MD_SYS1:
 			while (count < SCP_BOOT_TIMEOUT/EVENT_POLL_INTEVAL) {
-				if (atomic_read(&scp_state)
-					== SCP_CCCI_STATE_BOOTING
-					|| atomic_read(&scp_state)
-						== SCP_CCCI_STATE_RBREADY)
+				if (atomic_read(&scp_state) ==
+					SCP_CCCI_STATE_BOOTING)
 					break;
 				count++;
 				msleep(EVENT_POLL_INTEVAL);
@@ -115,12 +100,17 @@ static void ccci_scp_md_state_sync_work(struct work_struct *work)
 
 static void ccci_scp_ipi_rx_work(struct work_struct *work)
 {
-	struct ccci_ipi_msg *ipi_msg_ptr;
+	struct ccci_ipi_msg *ipi_msg_ptr = NULL;
 	struct sk_buff *skb = NULL;
 	int data;
 
 	while (!skb_queue_empty(&scp_ipi_rx_skb_list.skb_list)) {
 		skb = ccci_skb_dequeue(&scp_ipi_rx_skb_list);
+		if (skb == NULL) {
+			CCCI_ERROR_LOG(-1, CORE,
+				"ccci_skb_dequeue fail\n");
+			return;
+		}
 		ipi_msg_ptr = (struct ccci_ipi_msg *)skb->data;
 		if (!get_modem_is_enabled(ipi_msg_ptr->md_id)) {
 			CCCI_ERROR_LOG(ipi_msg_ptr->md_id,
@@ -162,7 +152,8 @@ static void ccci_scp_ipi_rx_work(struct work_struct *work)
 					break;
 				};
 				data =
-				ccci_fsm_get_md_state_for_user(ipi_msg_ptr->md_id);
+				ccci_fsm_get_md_state_for_user(
+					ipi_msg_ptr->md_id);
 				ccci_scp_ipi_send(ipi_msg_ptr->md_id,
 					CCCI_OP_MD_STATE, &data);
 				break;
@@ -246,6 +237,7 @@ void fsm_scp_init0(void)
 	ccci_skb_queue_init(&scp_ipi_rx_skb_list, 16, 16, 0);
 	atomic_set(&scp_state, SCP_CCCI_STATE_BOOTING);
 }
+EXPORT_SYMBOL(fsm_scp_init0);
 #endif
 
 int fsm_scp_init(struct ccci_fsm_scp *scp_ctl)

@@ -1,16 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
-
 #include <linux/types.h>
 #include <linux/device.h>
 #include <linux/cdev.h>
@@ -72,16 +63,19 @@
 #include "ccu_qos.h"
 
 //for mmdvfs
-#include <linux/pm_qos.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 #include <mmdvfs_pmqos.h>
-
+#define CONFIG_MTK_QOS_SUPPORT_ENABLE
 /***************************************************************************
  *
  **************************************************************************/
 
 #define CCU_DEV_NAME            "ccu"
 
-#define CCU_CLK_NUM 3 /* [0]: Camsys, [1]: Mmsys, [2]: TopMux */
+#define CCU_CLK_NUM 4 /* [0]: Camsys, [1]: Mmsys, [2]: TopMux */
+
+static int32_t _user_count;
+
 struct clk *ccu_clk_ctrl[CCU_CLK_NUM];
 
 struct ccu_device_s *g_ccu_device;
@@ -94,10 +88,8 @@ static wait_queue_head_t wait_queue_enque;
 static struct ion_handle
 	*import_buffer_handle[CCU_IMPORT_BUF_NUM];
 
-#ifdef CONFIG_PM_WAKELOCKS
+#ifdef CONFIG_PM_SLEEP
 struct wakeup_source ccu_wake_lock;
-#else
-struct wake_lock ccu_wake_lock;
 #endif
 /*static int g_bWaitLock;*/
 
@@ -127,10 +119,11 @@ static irqreturn_t ccu_isr_callback_xxx(int irq, void *device_id)
 	return IRQ_HANDLED;
 }
 
-static struct pm_qos_request _ccu_qos_request;
+static struct mtk_pm_qos_request _ccu_qos_request;
 static u64 _g_freq_steps[MAX_FREQ_STEP];
+#ifdef CONFIG_MTK_QOS_SUPPORT_ENABLE
 static u32 _step_size;
-
+#endif
 static int ccu_probe(struct platform_device *dev);
 
 static int ccu_remove(struct platform_device *dev);
@@ -451,8 +444,8 @@ static int ccu_open(struct inode *inode, struct file *flip)
 
 	mutex_lock(&g_ccu_device->dev_mutex);
 
-	LOG_INF_MUST("%s+\n",
-		__func__);
+	LOG_INF_MUST("%s pid:%d tid:%d cnt:%d+\n",
+		__func__, current->pid, current->tgid, _user_count);
 
 	ret = ccu_create_user(&user);
 	if (IS_ERR_OR_NULL(user)) {
@@ -462,6 +455,26 @@ static int ccu_open(struct inode *inode, struct file *flip)
 	}
 
 	flip->private_data = user;
+	_user_count++;
+
+	if (_user_count > 1) {
+		LOG_INF_MUST("%s clean legacy data flow-\n", __func__);
+		ccu_force_powerdown();
+
+		for (i = 0; i < CCU_IMPORT_BUF_NUM; i++) {
+			if (import_buffer_handle[i] == (struct ion_handle *)
+			    CCU_IMPORT_BUF_UNDEF) {
+				LOG_INF_MUST("freed buffer count: %d\n", i);
+				break;
+			}
+
+			ccu_ion_free_import_handle(
+				import_buffer_handle[i]);/*can't in spin_lock*/
+		}
+
+		ccu_ion_uninit();
+	}
+
 	ccu_ion_init();
 
 	for (i = 0; i < CCU_IMPORT_BUF_NUM; i++)
@@ -612,12 +625,26 @@ int ccu_clock_enable(void)
 {
 	int ret;
 
-	LOG_DBG_MUST("%s, 3 clks.\n", __func__);
-	ccu_qos_init();
+	mutex_lock(&g_ccu_device->clk_mutex);
 
-	ret = (clk_prepare_enable(ccu_clk_ctrl[0]) |
-	       clk_prepare_enable(ccu_clk_ctrl[1]) |
-	       clk_prepare_enable(ccu_clk_ctrl[2]));
+	LOG_DBG_MUST("%s(%d).\n",
+		__func__, CCU_CLK_NUM);
+	ccu_qos_init();
+	ret = clk_prepare_enable(ccu_clk_ctrl[0]);
+	if (ret)
+		LOG_ERR("CCU_CLK_TOP_MUX enable fail.\n");
+	ret = clk_prepare_enable(ccu_clk_ctrl[1]);
+	if (ret)
+		LOG_ERR("CAM_PWR enable fail.\n");
+	ret = clk_prepare_enable(ccu_clk_ctrl[2]);
+	if (ret)
+		LOG_ERR("CCU_CLK_MMSYS_CCU enable fail.\n");
+	ret = clk_prepare_enable(ccu_clk_ctrl[3]);
+	if (ret)
+		LOG_ERR("CCU_CLK_CAM_CCU enable fail.\n");
+
+	mutex_unlock(&g_ccu_device->clk_mutex);
+
 	if (ret)
 		LOG_ERR("clock enable fail.\n");
 	return ret;
@@ -625,12 +652,17 @@ int ccu_clock_enable(void)
 
 void ccu_clock_disable(void)
 {
+	mutex_lock(&g_ccu_device->clk_mutex);
+
 	LOG_DBG_MUST("%s.\n", __func__);
-	clk_disable_unprepare(ccu_clk_ctrl[0]);
-	clk_disable_unprepare(ccu_clk_ctrl[1]);
+	clk_disable_unprepare(ccu_clk_ctrl[3]);
 	clk_disable_unprepare(ccu_clk_ctrl[2]);
+	clk_disable_unprepare(ccu_clk_ctrl[1]);
+	clk_disable_unprepare(ccu_clk_ctrl[0]);
 
 	ccu_qos_uninit();
+
+	mutex_unlock(&g_ccu_device->clk_mutex);
 }
 
 static long ccu_ioctl(struct file *flip, unsigned int cmd,
@@ -823,15 +855,15 @@ static long ccu_ioctl(struct file *flip, unsigned int cmd,
 		LOG_DBG_MUST("request freq level: %d\n", freq_level);
 
 		if (freq_level == CCU_REQ_CAM_FREQ_NONE)
-			pm_qos_update_request(&_ccu_qos_request, 0);
+			mtk_pm_qos_update_request(&_ccu_qos_request, 0);
 		else
-			pm_qos_update_request(&_ccu_qos_request,
+			mtk_pm_qos_update_request(&_ccu_qos_request,
 					      _g_freq_steps[freq_level]);
 
 		//use pm_qos_request to get
 		//current freq setting
 		LOG_DBG_MUST("current freq: %d\n",
-			     pm_qos_request(PM_QOS_CAM_FREQ));
+			     mtk_pm_qos_request(PM_QOS_CAM_FREQ));
 
 		break;
 	}
@@ -968,7 +1000,16 @@ static int ccu_release(struct inode *inode, struct file *flip)
 
 	mutex_lock(&g_ccu_device->dev_mutex);
 
-	LOG_INF_MUST("%s +", __func__);
+	LOG_INF_MUST("%s pid:%d tid:%d cnt:%d+\n",
+		__func__, user->open_pid, user->open_tgid, _user_count);
+	ccu_delete_user(user);
+	_user_count--;
+
+	if (_user_count > 0) {
+		LOG_INF_MUST("%s bypass release flow-", __func__);
+		mutex_unlock(&g_ccu_device->dev_mutex);
+		return 0;
+	}
 
 	ccu_force_powerdown();
 
@@ -982,8 +1023,6 @@ static int ccu_release(struct inode *inode, struct file *flip)
 		ccu_ion_free_import_handle(
 			import_buffer_handle[i]);/*can't in spin_lock*/
 	}
-
-	ccu_delete_user(user);
 
 	ccu_ion_uninit();
 
@@ -1002,46 +1041,50 @@ static int ccu_mmap(struct file *flip,
 		    struct vm_area_struct *vma)
 {
 	unsigned long length = 0;
-	unsigned int pfn = 0x0;
+	unsigned long pfn = 0x0;
 
 	length = (vma->vm_end - vma->vm_start);
 	/*  */
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 	pfn = vma->vm_pgoff << PAGE_SHIFT;
 
-	LOG_DBG
-	("CCU_mmap: vm_pgoff(0x%lx),pfn(0x%x),phy(0x%lx),vm_start(0x%lx),vm_end(0x%lx),length(0x%lx)\n",
-	 vma->vm_pgoff, pfn, vma->vm_pgoff << PAGE_SHIFT, vma->vm_start,
-	 vma->vm_end, length);
+	LOG_DBG("CCU_mmap: vm_pgoff(0x%lx),pfn(0x%lx),phy(0x%lx)\n",
+		vma->vm_pgoff, pfn, vma->vm_pgoff << PAGE_SHIFT);
+	LOG_DBG("CCU_mmap: vm_start(0x%lx),vm_end(0x%lx),length(0x%lx)\n",
+		vma->vm_start, vma->vm_end, length);
 
 	/*if (pfn >= CCU_REG_BASE_HW) {*/
 
 	if (pfn == (ccu_hw_base - CCU_HW_OFFSET)) {
 		if (length > PAGE_SIZE) {
-			LOG_ERR
-			("mmap range error :module(0x%x),length(0x%lx),CCU_HW_BASE(0x%x)!\n",
-			 pfn, length, 0x4000);
+			LOG_ERR("mmap range error :module(0x%lx)\n", pfn);
+			LOG_ERR("mmap range error :length(0x%lx)\n", length);
+			LOG_ERR("mmap range error :CCU_HW_BASE(0x%x)!\n",
+				0x4000);
 			return -EAGAIN;
 		}
 	} else if (pfn == CCU_CAMSYS_BASE) {
 		if (length > CCU_CAMSYS_SIZE) {
-			LOG_ERR
-			("mmap range error :module(0x%x),length(0x%lx),CCU_CAMSYS_BASE_HW(0x%x)!\n",
-			 pfn, length, 0x4000);
+			LOG_ERR("mmap range error :module(0x%lx)\n", pfn);
+			LOG_ERR("mmap range error :length(0x%lx)\n", length);
+			LOG_ERR("mmap range error :CAMSYS_BASE_HW(0x%x)!\n",
+			0x4000);
 			return -EAGAIN;
 		}
 	} else if (pfn == CCU_PMEM_BASE) {
 		if (length > CCU_PMEM_SIZE) {
-			LOG_ERR
-			("mmap range error :module(0x%x),length(0x%lx),CCU_PMEM_BASE_HW(0x%x)!\n",
-			 pfn, length, 0x4000);
+			LOG_ERR("mmap range error :module(0x%lx)\n", pfn);
+			LOG_ERR("mmap range error :length(0x%lx)\n", length);
+			LOG_ERR("mmap range error :CCU_PMEM_BASE_HW(0x%x)!\n",
+			0x4000);
 			return -EAGAIN;
 		}
 	} else if (pfn == CCU_DMEM_BASE) {
 		if (length > CCU_DMEM_SIZE) {
-			LOG_ERR
-			("mmap range error :module(0x%x),length(0x%lx),CCU_PMEM_BASE_HW(0x%x)!\n",
-			 pfn, length, 0x4000);
+			LOG_ERR("mmap range error :module(0x%lx)\n", pfn);
+			LOG_ERR("mmap range error :length(0x%lx)\n", length);
+			LOG_ERR("mmap range error :CCU_PMEM_BASE_HW(0x%x)!\n",
+			0x4000);
 			return -EAGAIN;
 		}
 	} else {
@@ -1209,17 +1252,21 @@ static int ccu_probe(struct platform_device *pdev)
 		}
 		/* get Clock control from device tree.  */
 		ccu_clk_ctrl[0] = devm_clk_get(g_ccu_device->dev,
-					       "CCU_CLK_CAM_CCU");
-		if (ccu_clk_ctrl[0] == NULL)
-			LOG_ERR("Get ccu clock ctrl camsys fail.\n");
-		ccu_clk_ctrl[1] = devm_clk_get(g_ccu_device->dev,
-					       "CCU_CLK_MMSYS_CCU");
-		if (ccu_clk_ctrl[1] == NULL)
-			LOG_ERR("Get ccu clock ctrl mmsys fail.\n");
-		ccu_clk_ctrl[2] = devm_clk_get(g_ccu_device->dev,
 					       "CCU_CLK_TOP_MUX");
+		if (ccu_clk_ctrl[0] == NULL)
+			LOG_ERR("Get CCU_CLK_TOP_MUX fail.\n");
+		ccu_clk_ctrl[1] = devm_clk_get(g_ccu_device->dev,
+					       "CAM_PWR");
+		if (ccu_clk_ctrl[1] == NULL)
+			LOG_ERR("Get CAM_PWR fail.\n");
+		ccu_clk_ctrl[2] = devm_clk_get(g_ccu_device->dev,
+					       "CCU_CLK_MMSYS_CCU");
 		if (ccu_clk_ctrl[2] == NULL)
-			LOG_ERR("Get ccu clock ctrl mmsys fail.\n");
+			LOG_ERR("Get CCU_CLK_MMSYS_CCU fail.\n");
+		ccu_clk_ctrl[3] = devm_clk_get(g_ccu_device->dev,
+					       "CCU_CLK_CAM_CCU");
+		if (ccu_clk_ctrl[3] == NULL)
+			LOG_ERR("Get CCU_CLK_CAM_CCU fail.\n");
 
 		g_ccu_device->irq_num = irq_of_parse_and_map(node, 0);
 		LOG_DBG("probe 1, ccu_base: 0x%lx, bin_base: 0x%lx, irq_num: %d, pdev: %p\n",
@@ -1268,11 +1315,8 @@ static int ccu_probe(struct platform_device *pdev)
 					 ret);
 				goto EXIT;
 			}
-#ifdef CONFIG_PM_WAKELOCKS
-			wakeup_source_init(&ccu_wake_lock, "ccu_lock_wakelock");
-#else
-			wake_lock_init(&ccu_wake_lock, WAKE_LOCK_SUSPEND,
-				       "ccu_lock_wakelock");
+#ifdef CONFIG_PM_SLEEP
+/*wakeup_source_init(&ccu_wake_lock, "ccu_lock_wakelock");*/
 #endif
 
 			/* enqueue/dequeue control in ihalpipe wrapper */
@@ -1385,7 +1429,6 @@ static int ccu_resume(struct platform_device *pdev)
 static int __init CCU_INIT(void)
 {
 	int ret = 0;
-	int result = 0;
 
 	/*struct device_node *node = NULL;*/
 
@@ -1396,6 +1439,7 @@ static int __init CCU_INIT(void)
 	mutex_init(&g_ccu_device->user_mutex);
 	mutex_init(&g_ccu_device->ion_client_mutex);
 	mutex_init(&g_ccu_device->dev_mutex);
+	mutex_init(&g_ccu_device->clk_mutex);
 	init_waitqueue_head(&g_ccu_device->cmd_wait);
 
 	LOG_DBG("platform_driver_register start\n");
@@ -1405,20 +1449,22 @@ static int __init CCU_INIT(void)
 	}
 
 	LOG_DBG("platform_driver_register finsish\n");
-
+#ifdef CONFIG_MTK_QOS_SUPPORT_ENABLE
 	//Call pm_qos_add_request when
 	//initialize module or driver prob
-	pm_qos_add_request(&_ccu_qos_request,
+	LOG_INF_MUST("mtk_pm_qos_add_request start %x\n", &_ccu_qos_request);
+
+	mtk_pm_qos_add_request(&_ccu_qos_request,
 			   PM_QOS_CAM_FREQ, PM_QOS_MM_FREQ_DEFAULT_VALUE);
 
 	//Call mmdvfs_qos_get_freq_steps
 	//to get supported frequency
-	result = mmdvfs_qos_get_freq_steps(PM_QOS_CAM_FREQ,
+	ret = mmdvfs_qos_get_freq_steps(PM_QOS_CAM_FREQ,
 					   _g_freq_steps, &_step_size);
 
-	if (result < 0)
-		LOG_ERR("get MMDVFS freq steps failed, result: %d\n", result);
-
+	if (ret < 0)
+		LOG_ERR("get MMDVFS freq steps failed, result: %d\n", ret);
+#endif
 	return ret;
 }
 
@@ -1427,7 +1473,9 @@ static void __exit CCU_EXIT(void)
 {
 	//Call pm_qos_remove_request when
 	//de-initialize module or driver remove
-	pm_qos_remove_request(&_ccu_qos_request);
+#ifdef CONFIG_MTK_QOS_SUPPORT_ENABLE
+	mtk_pm_qos_remove_request(&_ccu_qos_request);
+#endif
 	platform_driver_unregister(&ccu_driver);
 	kfree(g_ccu_device);
 }

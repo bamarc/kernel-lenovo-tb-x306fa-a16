@@ -1,18 +1,8 @@
-/*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the GNU General Public License version 2 as published by the
- * Free Software Foundation.
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY;
- * without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE.
- * See the GNU General Public License for more details.
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// adsp_irq.c--  Mediatek ADSP IRQ handling
+//
+// Copyright (c) 2018 MediaTek Inc.
 
 #include <linux/spinlock.h>
 #include <linux/slab.h>
@@ -24,7 +14,6 @@
 #include "adsp_helper.h"
 #include "adsp_excep.h"
 #include "adsp_dvfs.h"
-
 
 /*
  * handler for wdt irq for adsp
@@ -52,7 +41,7 @@ irqreturn_t  adsp_A_wdt_handler(int irq, void *dev_id)
 
 	/* recovery failed reboot*/
 	if (wdt_counter > WDT_LAST_WAIT_COUNT)
-		BUG_ON(1);
+		WARN_ON(1);
 
 	if (adsp_set_reset_status() == ADSP_RESET_STATUS_STOP) {
 		wdt_counter++;
@@ -72,7 +61,7 @@ irqreturn_t  adsp_A_wdt_handler(int irq, void *dev_id)
 }
 
 #ifdef CFG_RECOVERY_SUPPORT
-static void adsp_wdt_counter_reset(unsigned long data)
+static void adsp_wdt_counter_reset(struct timer_list *t)
 {
 	del_timer(&adsp_wdt_timer);
 	wdt_counter = 0;
@@ -103,6 +92,6 @@ void adsp_A_irq_init(void)
 {
 	writel(ADSP_IRQ_ADSP2HOST, ADSP_A_TO_HOST_REG); /* clear adsp irq */
 #ifdef CFG_RECOVERY_SUPPORT
-	setup_timer(&adsp_wdt_timer, adsp_wdt_counter_reset, 0);
+	timer_setup(&adsp_wdt_timer, adsp_wdt_counter_reset, 0);
 #endif
 }

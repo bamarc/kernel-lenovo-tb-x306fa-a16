@@ -79,14 +79,14 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 	.clock_config_va = {
 			.wanted_pll = 0,
 #ifndef DBMDX_MELON_OPTIMIZED
-			.wanted_tl3_clk = 124000000,
+		.wanted_tl3_clk = NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 #else /* Optimized */
 #ifdef DBMDX_MELON_BARGEIN_GA_MODE
-			.wanted_tl3_clk = 75000000,
+			.wanted_tl3_clk = 98304000,
 #else /* Not GA */
 #ifdef DBMDX_MELON_BARGEIN_1MIC
 #if defined(DMBDX_OKG_AMODEL_SUPPORT) && defined(DMBDX_ALEXA_AMODEL_SUPPORT)
-			.wanted_tl3_clk = 70000000,
+			.wanted_tl3_clk = 98304000,
 #else
 			.wanted_tl3_clk = 60000000,
 #endif
@@ -99,6 +99,7 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 #endif
 #endif
 #endif
+			.wanted_tl3_clk_debug =	NONE_OPTIMIZED_TL_FREQ_VT_CORE_MELON,
 			.wanted_ahb_clk = 0,
 			.wanted_apb_clk = 0,
 			.use_pll_post_div = false,
@@ -108,15 +109,35 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 	.usecase_amodel_mode = 1,
 	.usecase_sets_detection_mode = true,
 	.usecase_supports_us_buffering = true,
+#if defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+			!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
+	.usecase_supports_i2s_buffering = true,
+#else
+	.usecase_supports_i2s_buffering = false,
+#endif
+	.model_cp = 0,
 	.va_chip_low_power_mode = false,
 	.va_ve_chip_low_power_mode = false,
 	.asrp_output_gain_type = (ASRP_TX_OUT_GAIN),
+	.asrp_tx_out_gain = 0x059f,
+#ifdef DBMDX_MELON_BARGEIN_GA_MODE
+	.complex_clb_1 = uc_lp_model_config_dummy,
+	.complex_clb_2 = uc_lp_model_config_dummy,
+#else
 	.complex_clb_1 = uc_load_models_general,
 	.complex_clb_2 = melon_uc_barge_in_model_config,
+#endif
+
+#ifdef DBMDX_MELON_BARGEIN_GA_MODE
+	.num_of_output_channels = 2,
+#else
+	.num_of_output_channels = 1,
+#endif
 
 	.va_cfg_values = (u32 []){
+		(DBMDX_REGN_UART_SPEED |
+			DBMDX_REGV_UART_BAUD_RATE_3_Mhz),
 		(DBMDX_UC_SEQ_CMD_COMPLEX_CLB_1),
-		(DBMDX_REGN_UART_SPEED | DBMDX_REGV_UART_BAUD_RATE_3_Mhz),
 		(DBMDX_UC_SEQ_CMD_CHANGE_CLK_SRC),
 		(DBMDX_UC_SEQ_CMD_LOAD_ASRP_PARAMS),
 		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
@@ -149,11 +170,10 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 		(DBMDX_REGN_AUDIO_PROCESSING_CONFIG |
 			DBMDX_REGV_POST_DET_MODE_SWITCH_TO_STREAMING |
 			DBMDX_REGV_ALGO1_EN_FW_MODE_1_AND_MODE_2),
-		(DBMDX_VA_MSLEEP | 0x1E),
-		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
-			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_TX),
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) || defined(VA_I2S_MASTER) ||\
-	defined(DBMDX_MELON_BARGEIN_GA_MODE)
+		(DBMDX_UC_SEQ_CMD_MSLEEP | 0x1E),
+#if defined(VA_I2S_MASTER) || \
+		(defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+			!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE))
 		(DBMDX_UC_SEQ_CMD_CONFIG_TDM |
 			DBMDX_UC_SEQ_CMD_VAL_TDM0_VA_TX),
 		(DBMDX_REGN_AUDIO_ROUTING_CONFIG |
@@ -173,10 +193,16 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 		(DBMDX_REGN_AUDIO_STREAMING_SRC_SELECT |
 			DBMDX_REGV_NO_STREAM_CH_4 |
 			DBMDX_REGV_NO_STREAM_CH_3 |
-			DBMDX_REGV_NO_STREAM_CH_2 |
 #ifdef DBMDX_MELON_BARGEIN_GA_MODE
-			DBMDX_REGV_NO_STREAM_CH_1),
+#ifdef DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE
+			DBMDX_REGV_STREAM_CH_2_CP_1 |
+			DBMDX_REGV_STREAM_CH_1_CP_0),
 #else
+			DBMDX_REGV_NO_STREAM_CH_2 |
+			DBMDX_REGV_NO_STREAM_CH_1),
+#endif
+#else
+			DBMDX_REGV_NO_STREAM_CH_2 |
 			DBMDX_REGV_STREAM_CH_1_CP_0),
 #endif
 		(DBMDX_UC_SEQ_CMD_CONFIG_MICS),
@@ -192,16 +218,16 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 			DBMDX_REGV_DIGITAL_GAIN_3_DB),
 #endif
 	},
-#ifdef DBMDX_MELON_BARGEIN_GA_MODE
+#if defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+		!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
+	.num_of_va_cfg_values = 20,
+#else
+#if defined(VA_I2S_MASTER)
 	.num_of_va_cfg_values = 19,
 #else
-#ifdef    DBMDX_MELON_BARGEIN_1MIC
-	.num_of_va_cfg_values = 18,
-#else
 	.num_of_va_cfg_values = 17,
-#endif /* DBMDX_MELON_BARGEIN_1MIC */
 #endif
-
+#endif
 	.config_mics = MIC_CONFIG_BY_USECASE,
 
 	.mic_config = {
@@ -232,8 +258,11 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 		 DBMDX_REGV_SYNCED_START |
 #endif
 		 DBMDX_REGV_SAR_IIR_FILTER_SD_ALIGN_D8D |
-		 DBMDX_REGV_SAR_IIR_FILTER_256 |
-		 DBMDX_REGV_SAR_ADC_IN_SEL_MIC2 |
+#ifdef DBMDX_SAR_ADC_SELECT_SEC
+		 DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+		 DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 		 DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC),
 #ifndef DBMDX_MELON_BARGEIN_1MIC
 		(DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
@@ -246,9 +275,9 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 		 0x0000,
 		 0x0000 },
 #ifdef DBMDX_MIC_TYPE_IS_DIGITAL
-	.mic_freq = 1536000,
+	.mic_freq = { 1536000, 0, 0, 0 },
 #else
-	.mic_freq = 384000,
+	.mic_freq = { 384000, 0, 0, 0 },
 #endif
 	.num_of_va_ve_cfg_values = 0,
 	.audio_routing_config = {
@@ -295,8 +324,9 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 		{	.tdm_index	= 0x0,
 			.tdm_type	= TDM_TYPE_TX,
 			.tdm_interface	= TDM_INTERFACE_VA,
-#if defined(DBMDX_I2S_BUFFERING_SUPPORTED) || defined(VA_I2S_MASTER) ||\
-	defined(DBMDX_MELON_BARGEIN_GA_MODE)
+#if defined(VA_I2S_MASTER) || \
+		(defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+			!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE))
 			.enabled	= true,
 #else
 			.enabled	= false,
@@ -305,7 +335,8 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 				(DBMDX_REGV_DEMUX_MUX_ENABLE |
 				DBMDX_REGV_NUM_OF_CHANNELS_2_CH |
 				DBMDX_REGV_SAMPLE_WIDTH_16_BIT |
-#ifdef DBMDX_MELON_BARGEIN_GA_MODE
+#if defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+		!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
 				DBMDX_REGV_TX_FULL_OPERATION |
 #else
 				DBMDX_REGV_TX_MASTER_CLOCK_ONLY |
@@ -433,7 +464,7 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 			.enabled	= false,
 		},
 		/* DBMD4 TDM1_RX is disabled */
-		{	.tdm_index	= 0x0,
+		{	.tdm_index	= 0x1,
 			.tdm_type	= TDM_TYPE_RX,
 			.tdm_interface	= TDM_INTERFACE_VA,
 			.enabled	= false,
@@ -445,11 +476,16 @@ static struct usecase_config config_uc_melon_barge_in_2mic = {
 	 *		TDM0_RX (HOST CODEC==>D4)
 	 */
 	.va_start_cmd = (DBMDX_REGV_TDM0_RX_EN |
+#if defined(VA_I2S_MASTER) || (defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+	!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE))
+			 DBMDX_REGV_TDM0_TX_EN |
+#endif
 			DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
-#ifdef DBMDX_I2S_BUFFERING_SUPPORTED
+#if defined(DBMDX_MELON_BARGEIN_GA_MODE) && \
+		!defined(DBMDX_MELON_SAMPLES_BUF_IN_GA_MODE)
 	.va_start_i2s_buffering_cmd = (DBMDX_REGV_TDM0_TX_EN |
 					DBMDX_REGV_TDM0_RX_EN |
-				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_BUFFERING_MODE),
+				DBMDX_REGV_PROC_EN_SWITCH_FW_TO_DETECTION_MODE),
 #endif
 
 	.send_va_ve_start_cmd = false,

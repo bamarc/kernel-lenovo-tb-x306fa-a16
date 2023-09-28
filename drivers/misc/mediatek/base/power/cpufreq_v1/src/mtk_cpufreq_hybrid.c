@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 /* system includes */
@@ -40,15 +32,18 @@
 #include <linux/topology.h>
 #include <linux/math64.h>
 #include <mt-plat/sync_write.h>
-#include <mt-plat/mtk_io.h>
+//#include <mt-plat/mtk_io.h>
 #include <mt-plat/aee.h>
+#include <trace/events/power.h>
 /* #include <trace/events/mtk_events.h> */
 
 #ifdef CONFIG_MTK_TINYSYS_SSPM_SUPPORT
 #include "sspm_ipi.h"
 #endif
 
+#ifdef MET_DRV
 #include <mt-plat/met_drv.h>
+#endif
 
 #include "mtk_cpufreq_internal.h"
 #include "mtk_cpufreq_platform.h"
@@ -91,8 +86,14 @@ static void __iomem *csram_base;
 static struct cpu_dvfs_log_box log_box_parsed[1 + MAX_LOG_FETCH];
 
 void parse_time_log_content(unsigned int time_stamp_l_log,
-	unsigned int time_stamp_h_log, int idx)
+	unsigned int time_stamp_h_log, unsigned int idx)
 {
+	if (idx > MAX_LOG_FETCH) {
+		tag_pr_notice
+		("Error: %s wrong idx %d\n", __func__, idx);
+		idx = 0;
+	}
+
 	if (time_stamp_h_log == 0 && time_stamp_l_log == 0)
 		log_box_parsed[idx].time_stamp = 0;
 
@@ -101,11 +102,17 @@ void parse_time_log_content(unsigned int time_stamp_l_log,
 		(unsigned long long)(time_stamp_l_log);
 }
 
-void parse_log_content(unsigned int *local_buf, int idx)
+void parse_log_content(unsigned int *local_buf, unsigned int idx)
 {
 	struct cpu_dvfs_log *log_box = (struct cpu_dvfs_log *)local_buf;
 	struct mt_cpu_dvfs *p;
 	int i;
+
+	if (idx > MAX_LOG_FETCH) {
+		tag_pr_notice
+		("Error: %s wrong idx %d\n", __func__, idx);
+		idx = 0;
+	}
 
 	for_each_cpu_dvfs(i, p) {
 		log_box_parsed[idx].cluster_opp_cfg[i].limit_idx =
@@ -131,7 +138,7 @@ int Ripi_cpu_dvfs_thread(void *data)
 
 	int previous_limit = -1;
 	int previous_base = -1;
-	int num_log;
+	unsigned int num_log;
 	unsigned int buf[ENTRY_EACH_LOG] = {0};
 	unsigned int bk_log_offs;
 	unsigned int buf_freq;
@@ -140,8 +147,8 @@ int Ripi_cpu_dvfs_thread(void *data)
 
 	/* tag_pr_info("CPU DVFS received thread\n"); */
 	cpufreq_act.data = (void *)cpufreq_buf;
-	ret = sspm_ipi_recv_registration_ex(IPI_ID_CPU_DVFS,
-						&cpudvfs_lock, &cpufreq_act);
+	ret = sspm_ipi_recv_registration_ex(IPI_ID_CPU_DVFS, &cpudvfs_lock,
+					    &cpufreq_act);
 
 	if (ret != 0) {
 		tag_pr_notice
@@ -151,19 +158,13 @@ int Ripi_cpu_dvfs_thread(void *data)
 		} while (!kthread_should_stop());
 		return (-1);
 	}
-	/* tag_pr_info("sspm_ipi_recv_registration */
-	/*IPI_ID_CPU_DVFS pass!!(%d)\n", ret); */
 
 	/* an endless loop in which we are doing our work */
 	do {
-		/* tag_pr_info("sspm_ipi_recv_wait IPI_ID_CPU_DVFS\n"); */
 		sspm_ipi_recv_wait(IPI_ID_CPU_DVFS);
-		/* tag_pr_info("Info: CPU DVFS thread received ID=%d,*/
-		/* i=%d\n", cpufreq_act.id, i); */
 		spin_lock_irqsave(&cpudvfs_lock, flags);
 		memcpy(pwdata, cpufreq_buf, sizeof(pwdata));
 		spin_unlock_irqrestore(&cpudvfs_lock, flags);
-
 		bk_log_offs = pwdata[0];
 		num_log = 0;
 #ifdef REPORT_IDLE_FREQ
@@ -196,29 +197,36 @@ int Ripi_cpu_dvfs_thread(void *data)
 			num_log++;
 		}
 
+		if (num_log > MAX_LOG_FETCH)
+			num_log = MAX_LOG_FETCH;
+
 		cpufreq_lock(flags);
 		for_each_cpu_dvfs_only(i, p) {
 			if (!p->armpll_is_available)
 				continue;
-
 			if (num_log == 1)
-				j =
-				log_box_parsed[0].cluster_opp_cfg[i].freq_idx;
+				j = log_box_parsed[0].cluster_opp_cfg[
+					i].freq_idx;
 			else {
 				tf_sum = 0;
 				for (j = num_log - 1; j >= 1; j--) {
-					buf_freq = cpu_dvfs_get_freq_by_idx(p,
-			log_box_parsed[j - 1].cluster_opp_cfg[i].freq_idx);
-					tf_sum +=
-					(log_box_parsed[j].time_stamp -
-					log_box_parsed[j-1].time_stamp) *
-					(buf_freq/1000);
+					buf_freq =
+					cpu_dvfs_get_freq_by_idx
+						(p, log_box_parsed[
+						j - 1].cluster_opp_cfg[
+						i].freq_idx);
+					tf_sum += (
+						log_box_parsed[
+						j].time_stamp -
+						log_box_parsed[
+						j-1].time_stamp)
+						* (buf_freq/1000);
 				}
 				if (!num_log)
 					t_diff = 1;
 				else {
-					t_diff =
-					log_box_parsed[num_log - 1].time_stamp -
+					t_diff = log_box_parsed[
+					num_log - 1].time_stamp -
 					log_box_parsed[0].time_stamp;
 				}
 #if defined(__LP64__) || defined(_LP64)
@@ -228,8 +236,8 @@ int Ripi_cpu_dvfs_thread(void *data)
 #endif
 				avg_f *= 1000;
 				for (j = p->nr_opp_tbl - 1; j >= 1; j--) {
-					if (cpu_dvfs_get_freq_by_idx(p, j) >=
-									avg_f)
+					if (cpu_dvfs_get_freq_by_idx(p, j)
+					    >= avg_f)
 						break;
 				}
 			}
@@ -265,13 +273,16 @@ int Ripi_cpu_dvfs_thread(void *data)
 					p->idx_opp_ppm_limit);
 
 #ifdef SINGLE_CLUSTER
-				cid =
-	cpufreq_get_cluster_id(p->mt_policy->cpu);
+				cid = cpufreq_get_cluster_id(
+					p->mt_policy->cpu
+				);
 #else
-				cid =
-	arch_get_cluster_id(p->mt_policy->cpu);
+				cid = arch_get_cluster_id(
+					p->mt_policy->cpu
+				);
 #endif
 
+#ifdef MET_DRV
 				if (cid == 0) {
 					met_tag_oneshot(0, "sched_dvfs_max_c0",
 							p->mt_policy->max);
@@ -288,6 +299,9 @@ int Ripi_cpu_dvfs_thread(void *data)
 					met_tag_oneshot(0, "sched_dvfs_min_c2",
 						p->mt_policy->min);
 				}
+#endif
+
+				trace_cpu_frequency_limits(p->mt_policy);
 
 				/* Policy notification */
 				if (p->idx_opp_tbl != j ||
@@ -306,12 +320,12 @@ int Ripi_cpu_dvfs_thread(void *data)
 			}
 		}
 		cpufreq_unlock(flags);
-
 	} while (!kthread_should_stop());
+
 	return 0;
 }
 
-int dvfs_to_spm2_command(u32 cmd, struct cdvfs_data *cdvfs_d)
+static int dvfs_to_spm2_command(u32 cmd, struct cdvfs_data *cdvfs_d)
 {
 #define OPT				(0) /* reserve for extensibility */
 #define DVFS_D_LEN		(4) /* # of cmd + arg0 + arg1 + ... */
@@ -374,100 +388,14 @@ int dvfs_to_spm2_command(u32 cmd, struct cdvfs_data *cdvfs_d)
 			("ret = %d, set cluster%d ON/OFF state to %d\n",
 				ret, cdvfs_d->u.set_fv.arg[0],
 				cdvfs_d->u.set_fv.arg[1]);
-#if 0
-			cpufreq_ver("#@# %s(%d) sspm_ipi_send_sync ret %d\n",
-			__func__, __LINE__, ret);
-#endif
 		} else if (ack_data < 0) {
 			tag_pr_notice
 			("ret = %d, set cluster%d ON/OFF state to %d\n",
 			ret, cdvfs_d->u.set_fv.arg[0],
 			cdvfs_d->u.set_fv.arg[1]);
-#if 0
-			ret = ack_data;
-			cpufreq_ver("#@# %s(%d) cmd(%d) return %d\n",
-			__func__, __LINE__, cmd, ret);
-#endif
 		}
 		aee_record_cpu_dvfs_cb(8);
 		break;
-#if 0
-	case IPI_SET_FREQ:
-		cdvfs_d->cmd = cmd;
-
-		cpufreq_ver("I'd like to set cluster%d freq to %d)\n",
-			cdvfs_d->u.set_fv.arg[0], cdvfs_d->u.set_fv.arg[1]);
-
-		ret = sspm_ipi_send_sync_new(IPI_ID_CPU_DVFS, IPI_OPT_POLLING,
-		cdvfs_d, len, &ack_data, 1);
-		if (ret != 0) {
-			cpufreq_ver("#@# %s(%d) sspm_ipi_send_sync ret %d\n",
-			__func__, __LINE__, ret);
-		} else if (ack_data < 0) {
-			ret = ack_data;
-			cpufreq_ver("#@# %s(%d) cmd(%d) return %d\n",
-			__func__, __LINE__, cmd, ret);
-		}
-		break;
-
-	case IPI_SET_VOLT:
-		cdvfs_d->cmd = cmd;
-
-		cpufreq_ver("I'd like to set cluster%d volt to %d)\n",
-			cdvfs_d->u.set_fv.arg[0], cdvfs_d->u.set_fv.arg[1]);
-
-		ret = sspm_ipi_send_sync_new(IPI_ID_CPU_DVFS, IPI_OPT_POLLING,
-		cdvfs_d, len, &ack_data, 1);
-		if (ret != 0) {
-			cpufreq_ver("#@# %s(%d) sspm_ipi_send_sync ret %d\n",
-			__func__, __LINE__, ret);
-		} else if (ack_data < 0) {
-			ret = ack_data;
-			cpufreq_ver("#@# %s(%d) cmd(%d) return %d\n",
-			__func__, __LINE__, cmd, ret);
-		}
-		break;
-
-	case IPI_GET_VOLT:
-		cdvfs_d->cmd = cmd;
-
-		cpufreq_ver("I'd like to get volt from Buck%d\n",
-		cdvfs_d->u.set_fv.arg[0]);
-
-		ret = sspm_ipi_send_sync_new(IPI_ID_CPU_DVFS, IPI_OPT_POLLING,
-		cdvfs_d, len, &ack_data, 1);
-		cpufreq_ver("Get volt = %d\n", ack_data);
-		if (ret != 0) {
-			cpufreq_ver("#@# %s(%d) sspm_ipi_send_sync ret %d\n",
-			__func__, __LINE__, ret);
-		} else if (ack_data < 0) {
-			ret = ack_data;
-			cpufreq_ver("#@# %s(%d) cmd(%d) return %d\n",
-			__func__, __LINE__, cmd, ret);
-		}
-		ret = ack_data;
-		break;
-
-	case IPI_GET_FREQ:
-		cdvfs_d->cmd = cmd;
-
-		cpufreq_ver("I'd like to get freq from pll%d\n",
-		cdvfs_d->u.set_fv.arg[0]);
-
-		ret = sspm_ipi_send_sync_new(IPI_ID_CPU_DVFS, IPI_OPT_POLLING,
-		cdvfs_d, len, &ack_data, 1);
-		cpufreq_ver("Get freq = %d\n", ack_data);
-		if (ret != 0) {
-			cpufreq_ver("#@# %s(%d) sspm_ipi_send_sync ret %d\n",
-			__func__, __LINE__, ret);
-		} else if (ack_data < 0) {
-			ret = ack_data;
-			cpufreq_ver("#@# %s(%d) cmd(%d) return %d\n",
-			__func__, __LINE__, cmd, ret);
-		}
-		ret = ack_data;
-		break;
-#endif
 	case IPI_TURBO_MODE:
 		cdvfs_d->cmd = cmd;
 
@@ -721,61 +649,21 @@ int cpuhvfs_get_cur_volt(int cluster_id)
 
 int cpuhvfs_get_volt(int buck_id)
 {
-#if 0
-	struct cdvfs_data cdvfs_d;
-	int ret = 0;
-
-	/* Cluster, Volt */
-	cdvfs_d.u.set_fv.arg[0] = buck_id;
-
-	ret = dvfs_to_spm2_command(IPI_GET_VOLT, &cdvfs_d);
-
-	return ret;
-#else
 	return csram_read(OFFS_CUR_VPROC_S + (buck_id * 4));
-#endif
 }
 
 int cpuhvfs_get_freq(int pll_id)
 {
-#if 0
-	struct cdvfs_data cdvfs_d;
-	int ret = 0;
-
-	/* Cluster, Freq */
-	cdvfs_d.u.set_fv.arg[0] = pll_id;
-
-	ret = dvfs_to_spm2_command(IPI_GET_FREQ, &cdvfs_d);
-
-	return ret;
-#else
 	return 0;
-#endif
 }
 
 int cpuhvfs_set_volt(int cluster_id, unsigned int volt)
 {
-#if 0
-	struct cdvfs_data cdvfs_d;
-
-	cdvfs_d.u.set_fv.arg[0] = cluster_id;
-	cdvfs_d.u.set_fv.arg[1] = volt;
-
-	dvfs_to_spm2_command(IPI_SET_VOLT, &cdvfs_d);
-#endif
 	return 0;
 }
 
 int cpuhvfs_set_freq(int cluster_id, unsigned int freq)
 {
-#if 0
-	struct cdvfs_data cdvfs_d;
-
-	cdvfs_d.u.set_fv.arg[0] = cluster_id;
-	cdvfs_d.u.set_fv.arg[1] = freq;
-
-	dvfs_to_spm2_command(IPI_SET_FREQ, &cdvfs_d);
-#endif
 	return 0;
 }
 
@@ -874,9 +762,7 @@ int cpuhvfs_set_cluster_load_freq(enum mt_cpu_dvfs_id id, unsigned int freq)
 	csram_write((OFFS_SCHED_S + (cluster * 4)), buf);
 
 	cpufreq_ver("sched: buf = 0x%x\n", buf);
-#if 0
-	trace_sched_update(cluster, csram_read(OFFS_SCHED_S + (cluster * 4)));
-#endif
+
 	return 0;
 }
 
@@ -968,11 +854,12 @@ int cpuhvfs_update_volt(unsigned int cluster_id, unsigned int *volt_tbl,
 void __init cpuhvfs_pvt_tbl_create(void)
 {
 	int i;
-	unsigned int lv = _mt_cpufreq_get_cpu_level();
+	unsigned int lv = CPU_LEVEL_0;
 #ifdef CCI_MAP_TBL_SUPPORT
 	int j;
 #endif
 
+	lv = _mt_cpufreq_get_cpu_level();
 	recordRef = ioremap_nocache(DBG_REPO_TBL_S, PVT_TBL_SIZE);
 	tag_pr_info("DVFS - @(Record)%s----->(%p)\n", __func__, recordRef);
 	memset_io((u8 *)recordRef, 0x00, PVT_TBL_SIZE);
@@ -998,41 +885,44 @@ void __init cpuhvfs_pvt_tbl_create(void)
 				i + NR_FREQ, recordRef[i + NR_FREQ]);
 
 		if (NR_MT_CPU_DVFS > 2) {
-		/* L [31:16] = Vproc, [15:0] = Freq */
-		recordRef[i + 36] =
-			((*(recordTbl +
-			((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 1) &
-			0xFFF) << 16) |
-			(*(recordTbl +
-			((NR_FREQ * 1) + i) * ARRAY_COL_SIZE) & 0xFFFF);
-		cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
+			/* L [31:16] = Vproc, [15:0] = Freq */
+			recordRef[i + 36] =
+				((*(recordTbl +
+				((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 1) &
+				0xFFF) << 16) |
+				(*(recordTbl +
+				((NR_FREQ * 1) + i) * ARRAY_COL_SIZE) &
+				0xFFFF);
+			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
 				i + 36, recordRef[i + 36]);
-		/* L [31:16] = clk_div, [15:0] = post_div */
-		recordRef[i + 36 + NR_FREQ] =
-			((*(recordTbl +
-			((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 3) &
-			0xFF) << 16) |
-			(*(recordTbl +
-			((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 2) & 0xFF);
-		cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
+			/* L [31:16] = clk_div, [15:0] = post_div */
+			recordRef[i + 36 + NR_FREQ] =
+				((*(recordTbl +
+				((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 3) &
+				0xFF) << 16) |
+				(*(recordTbl +
+				((NR_FREQ * 1) + i) * ARRAY_COL_SIZE + 2) &
+				0xFF);
+			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
 				i + 36 + NR_FREQ, recordRef[i + 36 + NR_FREQ]);
-		/* B/CCI [31:16] = Vproc, [15:0] = Freq */
-		recordRef[i + 72] =
-			((*(recordTbl +
-			((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 1) &
-			0xFFF) << 16) |
-			(*(recordTbl +
-			((NR_FREQ * 2) + i) * ARRAY_COL_SIZE) &	0xFFFF);
-		cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
+			/* B/CCI [31:16] = Vproc, [15:0] = Freq */
+			recordRef[i + 72] =
+				((*(recordTbl +
+				((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 1) &
+				0xFFF) << 16) |
+				(*(recordTbl +
+				((NR_FREQ * 2) + i) * ARRAY_COL_SIZE) &	0xFFFF);
+			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
 				i + 72, recordRef[i + 72]);
-		/* B/CCI [31:16] = clk_div, [15:0] = post_div */
-		recordRef[i + 72 + NR_FREQ] =
-			((*(recordTbl +
-			((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 3) &
-			0xFFF) << 16) |
-			(*(recordTbl +
-			((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 2) & 0xFF);
-		cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
+			/* B/CCI [31:16] = clk_div, [15:0] = post_div */
+			recordRef[i + 72 + NR_FREQ] =
+				((*(recordTbl +
+				((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 3) &
+				0xFFF) << 16) |
+				(*(recordTbl +
+				((NR_FREQ * 2) + i) * ARRAY_COL_SIZE + 2) &
+				0xFF);
+			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
 				i + 72 + NR_FREQ, recordRef[i + 72 + NR_FREQ]);
 		}
 
@@ -1046,7 +936,7 @@ void __init cpuhvfs_pvt_tbl_create(void)
 				((NR_FREQ * 3) + i) * ARRAY_COL_SIZE) &
 				0xFFFF);
 			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
-						i + 108, recordRef[i + 108]);
+				i + 108, recordRef[i + 108]);
 			/* CCI [31:16] = clk_div, [15:0] = post_div */
 			recordRef[i + 108 + NR_FREQ] =
 				((*(recordTbl +
@@ -1056,7 +946,8 @@ void __init cpuhvfs_pvt_tbl_create(void)
 				((NR_FREQ * 3) + i) * ARRAY_COL_SIZE + 2) &
 				0xFF);
 			cpufreq_ver("DVFS - recordRef[%d] = 0x%x\n",
-			 i + 108 + NR_FREQ, recordRef[i + 108 + NR_FREQ]);
+				i + 108 + NR_FREQ, recordRef[i + 108 + NR_FREQ]
+			);
 		}
 	}
 	recordRef[i*2] = 0xffffffff;

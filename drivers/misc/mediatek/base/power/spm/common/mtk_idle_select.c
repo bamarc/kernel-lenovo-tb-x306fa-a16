@@ -1,21 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/spinlock.h>
 
-#include <mt-plat/mtk_meminfo.h> /* dcs_get_dcs_status_trylock/unlock */
+//#include <mt-plat/mtk_meminfo.h> /* dcs_get_dcs_status_trylock/unlock */
 #include <mt-plat/mtk_boot.h>
 
 #if defined(CONFIG_MICROTRUST_TEE_SUPPORT)
@@ -193,7 +185,7 @@ int mtk_idle_select(int cpu)
 		(mtk_idle_plat_bootblock_check() == MTK_IDLE_PLAT_READY))
 	) {
 		if (system_state < SYSTEM_RUNNING) {
-			pr_notice("Power/swap %s %s %d\n",
+			printk_deferred("[name:spm&]Power/swap %s %s %d\n",
 				__func__, LOG_STR, system_state);
 		}
 		return -1;

@@ -1,16 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 
 #ifndef __STEP_C_H__
 #define __STEP_C_H__
@@ -146,20 +137,23 @@ struct step_c_context {
 };
 
 /* for auto detect */
-typedef enum {
+enum STEP_NOTIFY_TYPE {
 	TYPE_STEP_NON   = 0,
 	TYPE_STEP_DETECTOR  = 1,
 	TYPE_SIGNIFICANT = 2
+};
 
-} STEP_NOTIFY_TYPE;
-
-extern int  step_notify(STEP_NOTIFY_TYPE type);
+extern int  step_notify_t(enum STEP_NOTIFY_TYPE type, int64_t time_stamp);
+extern int  step_notify(enum STEP_NOTIFY_TYPE type);
 
 extern int step_c_driver_add(struct step_c_init_info *obj);
+extern int step_c_data_report_t(uint32_t new_counter, int status,
+	int64_t time_stamp);
 extern int step_c_data_report(uint32_t new_counter, int status);
 extern int step_c_flush_report(void);
 extern int step_d_flush_report(void);
 extern int smd_flush_report(void);
+int floor_c_data_report_t(uint32_t new_counter, int status, int64_t time_stamp);
 int floor_c_data_report(uint32_t new_counter, int status);
 int floor_c_flush_report(void);
 extern int step_c_register_control_path(struct step_c_control_path *ctl);

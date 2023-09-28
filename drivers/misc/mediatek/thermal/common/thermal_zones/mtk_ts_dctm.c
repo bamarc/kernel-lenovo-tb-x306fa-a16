@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 #include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -986,7 +979,7 @@ static int __init mtkts_dctm_init(void)
 
 static void __exit mtkts_dctm_exit(void)
 {
-	mtkts_dctm_dprintk("[mtkts_dctm_exit]\n");
+	mtkts_dctm_dprintk("[%s]\n", __func__);
 	mtkts_dctm_unregister_thermal();
 #if 0
 	mtkTTimer_unregister("mtktsdctm");

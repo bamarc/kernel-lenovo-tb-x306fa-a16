@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -31,11 +23,6 @@
 #include <tscpu_settings.h>
 #include <ap_thermal_limit.h>
 
-#if defined(ATM_USES_PPM)
-#include "mtk_ppm_api.h"
-#else
-#include "mtk_cpufreq.h"
-#endif
 #include <linux/uidgid.h>
 #if defined(THERMAL_VPU_SUPPORT)
 #if defined(CONFIG_MTK_VPU_SUPPORT)
@@ -88,21 +75,7 @@ static void set_static_gpu_power_limit(unsigned int limit);
  *Weak functions
  *=============================================================
  */
-#if 0
-#if defined(ATM_USES_PPM)
-	void __attribute__ ((weak))
-mt_ppm_cpu_thermal_protect(unsigned int limited_power)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-}
-#else
-	void __attribute__ ((weak))
-mt_cpufreq_thermal_protect(unsigned int limited_power)
-{
-	pr_notice("E_WF: %s doesn't exist\n", __func__);
-}
-#endif
-#endif
+
 /*=============================================================
  */
 static void set_static_cpu_power_limit(unsigned int limit)
@@ -115,12 +88,12 @@ static void set_static_cpu_power_limit(unsigned int limit)
 		tscpu_printk("%s %d, T=%d\n", __func__,
 				(static_cpu_power_limit != 0x7FFFFFFF) ?
 				static_cpu_power_limit : 0,
-				tscpu_get_curr_max_ts_temp());
+			tscpu_get_curr_max_ts_temp());
 #else
 		tscpu_printk("%s %d, T=%d\n", __func__,
 				(static_cpu_power_limit != 0x7FFFFFFF) ?
 				static_cpu_power_limit : 0,
-				tscpu_get_curr_temp());
+			tscpu_get_curr_temp());
 #endif
 
 		apthermolmt_set_cpu_power_limit(&ap_dtm,
@@ -152,10 +125,10 @@ static void set_static_vpu_power_limit(unsigned int limit)
 	if (prv_stc_vpu_pwr_lim != static_vpu_power_limit) {
 		tscpu_printk("%s %d\n", __func__,
 			(static_vpu_power_limit != 0x7FFFFFFF) ?
-						static_vpu_power_limit : 0);
+				static_vpu_power_limit : 0);
 
 		apthermolmt_set_vpu_power_limit(&ap_dtm,
-					static_vpu_power_limit);
+			static_vpu_power_limit);
 	}
 }
 #endif
@@ -207,10 +180,10 @@ static int tscpu_set_power_consumption_state(void)
 
 					tscpu_dprintk(
 						"Num_of_GPU_OPP=%d, gpufreq_power=%d, power=%d\n",
-						 Num_of_GPU_OPP,
+					     Num_of_GPU_OPP,
 						 mtk_gpu_power[Num_of_GPU_OPP-1]
 								.gpufreq_power,
-								power);
+					     power);
 
 				} else if (Num_of_GPU_OPP == 2) {
 					power =	(i * 100 + 700) -
@@ -267,7 +240,7 @@ static int tscpu_set_power_consumption_state(void)
 		if (previous_step != -1) {
 			tscpu_printk(
 				"Free all static thermal limit, previous_opp=%d\n",
-				previous_step);
+				     previous_step);
 			previous_step = -1;
 
 			mtktscpu_limited_dmips = /* highest dmips */
@@ -321,8 +294,8 @@ static struct thermal_cooling_device_ops mtktscpu_cooling_F0x2_ops = {
 };
 
 #if defined(THERMAL_VPU_SUPPORT)
-static ssize_t clvpu_opp_proc_write(
-struct file *filp, const char __user *buf, size_t len, loff_t *data)
+static ssize_t clvpu_opp_proc_write
+(struct file *filp, const char __user *buf, size_t len, loff_t *data)
 {
 	int vpu_upper_opp = -1;
 	unsigned int vpu_power = 0;
@@ -386,10 +359,10 @@ static void thermal_vpu_init(void)
 	dir_entry = mtk_thermal_get_proc_drv_therm_dir_entry();
 	if (!dir_entry)
 		tscpu_printk("[%s]: mkdir /proc/driver/thermal failed\n",
-				__func__);
+		__func__);
 	else {
-		entry = proc_create("thermal_vpu_limit", 0664,
-			dir_entry, &clvpu_opp_fops);
+		entry = proc_create("thermal_vpu_limit", 0664, dir_entry,
+			&clvpu_opp_fops);
 		if (entry)
 			proc_set_user(entry, uid, gid);
 	}
@@ -475,7 +448,7 @@ static void thermal_mdla_init(void)
 /* Init local structure for AP coolers */
 static int init_cooler(void)
 {
-	int i;
+	int i, ret = -ENOMEM;
 	int num = CPU_COOLER_NUM;	/* 700~4000, 92 */
 
 	cl_dev_state = kzalloc((num) * sizeof(unsigned int), GFP_KERNEL);
@@ -486,19 +459,32 @@ static int init_cooler(void)
 								GFP_KERNEL);
 
 	if (cl_dev == NULL)
-		return -ENOMEM;
+		goto free_cl_dev_state;
 
 	cooler_name = kzalloc((num) * sizeof(char) * 20, GFP_KERNEL);
 	if (cooler_name == NULL)
-		return -ENOMEM;
+		goto free_cl_dev;
 
 	for (i = 0; i < num; i++) {
 		/* using index=>0=700,1=800 ~ 33=4000 */
-		sprintf(cooler_name + (i * 20), "cpu%02d", i);
+		ret = sprintf(cooler_name + (i * 20), "cpu%02d", i);
+		if (ret != 5) {
+			ret = -EIO;
+			goto free_cooler_name;
+		}
 	}
 
 	Num_of_OPP = num;	/* CPU COOLER COUNT, not CPU OPP count */
 	return 0;
+
+free_cooler_name:
+	kfree(cooler_name);
+free_cl_dev:
+	kfree(cl_dev);
+free_cl_dev_state:
+	kfree(cl_dev_state);
+
+	return ret;
 }
 
 static int __init mtk_cooler_dtm_init(void)
@@ -519,7 +505,7 @@ static int __init mtk_cooler_dtm_init(void)
 	for (i = 0; i < Num_of_OPP; i++) {
 		cl_dev[i] = mtk_thermal_cooling_device_register(
 				&cooler_name[i * 20], NULL,
-				&mtktscpu_cooling_F0x2_ops);
+						&mtktscpu_cooling_F0x2_ops);
 	}
 
 #if defined(THERMAL_VPU_SUPPORT)
@@ -529,13 +515,13 @@ static int __init mtk_cooler_dtm_init(void)
 #if defined(THERMAL_MDLA_SUPPORT)
 	thermal_mdla_init();
 #endif
-	/*
-	 *	if (err) {
-	 *		tscpu_printk(
-				"tscpu_register_DVFS_hotplug_cooler fail\n");
-	 *		return err;
-	 *	}
-	 */
+/*
+ *	if (err) {
+ *		tscpu_printk(
+ *				"tscpu_register_DVFS_hotplug_cooler fail\n");
+ *		return err;
+ *	}
+ */
 	tscpu_dprintk("%s end\n", __func__);
 	return 0;
 }

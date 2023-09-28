@@ -1,18 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
-
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/dmi.h>
@@ -108,12 +99,12 @@ EXPORT_SYMBOL(mtk_mdm_get_rf_temp);
 
 int mtk_mdm_get_md_info(struct md_info **p_inf, int *size)
 {
-	mtk_mdm_dprintk("mtk_mdm_get_md_info+\n");
+	mtk_mdm_dprintk("%s+\n", __func__);
 
 	*p_inf = g_pinfo_list;
 
 	*size = ARRAY_SIZE(g_pinfo_list);
-	mtk_mdm_dprintk("mtk_mdm_get_md_info-\n");
+	mtk_mdm_dprintk("%s-\n", __func__);
 
 	return 0;
 }
@@ -156,7 +147,7 @@ EXPORT_SYMBOL(mtk_mdm_set_mdinfoex_threshold);
 int mtk_mdm_start_query(void)
 {
 /* #if  defined(CONFIG_MTK_ENABLE_MD1) || defined(CONFIG_MTK_ENABLE_MD2) */
-	mtk_mdm_dprintk("mtk_mdm_start_query\n");
+	mtk_mdm_dprintk("%s\n", __func__);
 
 	mdm_sw = true;
 	mtk_mdm_enable();
@@ -167,7 +158,7 @@ EXPORT_SYMBOL(mtk_mdm_start_query);
 
 int mtk_mdm_stop_query(void)
 {
-	mtk_mdm_dprintk("mtk_mdm_stop_query\n");
+	mtk_mdm_dprintk("%s\n", __func__);
 
 	mdm_sw = false;
 	mtk_mdm_disable();
@@ -599,7 +590,7 @@ static int __init mtk_mdm_txpwr_init(void)
 
 static void __exit mtk_mdm_txpwr_exit(void)
 {
-	mtk_mdm_dprintk("[mtk_mdm_txpwr_exit]\n");
+	mtk_mdm_dprintk("[%s]\n", __func__);
 }
 module_init(mtk_mdm_txpwr_init);
 module_exit(mtk_mdm_txpwr_exit);

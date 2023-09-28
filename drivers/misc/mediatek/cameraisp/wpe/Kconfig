@@ -1,5 +1,5 @@
 config MTK_CAMERA_ISP_WPE_SUPPORT
-	bool "[WPE] Warping Engine"
+	tristate "[WPE] Warping Engine"
 	default n
 	depends on MTK_CAMERA_ISP
 	help

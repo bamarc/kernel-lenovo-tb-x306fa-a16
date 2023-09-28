@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include "mdla_debug.h"
@@ -26,26 +18,26 @@
 #define ENABLE_PMQOS
 
 #include <linux/clk.h>
-#include <linux/pm_qos.h>
-#include <helio-dvfsrc-opp.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 #include "apu_dvfs.h"
 #include <linux/regulator/consumer.h>
 #include "vpu_dvfs.h"
-#include <mtk_devinfo.h>
+#ifdef CONFIG_MTK_DEVINFO
+#include <linux/nvmem-consumer.h>
+#include <linux/slab.h>
+#endif
 #include "mtk_qos_bound.h"
 #include <linux/pm_qos.h>
 
 #ifdef MTK_PERF_OBSERVER
 #include <mt-plat/mtk_perfobserver.h>
 #endif
-#include <mt-plat/mtk_secure_api.h>
 
-#ifdef CONFIG_PM_WAKELOCKS
-struct wakeup_source mdla_wake_lock[MTK_MDLA_USER];
-#else
-struct wake_lock mdla_wake_lock[MTK_MDLA_USER];
-#endif
-
+static uint32_t g_efuse_segment;
+static inline uint32_t get_devinfo_with_index(int idx)
+{
+	return g_efuse_segment;
+}
 
 /* opp, mW */
 struct MDLA_OPP_INFO mdla_power_table[MDLA_OPP_NUM] = {
@@ -76,20 +68,8 @@ struct MDLA_OPP_INFO mdla_power_table[MDLA_OPP_NUM] = {
 
 /* clock */
 static struct clk *clk_top_dsp_sel;
-#if 0
-static struct clk *clk_top_dsp1_sel;
-static struct clk *clk_top_dsp2_sel;
-#endif
 static struct clk *clk_top_dsp3_sel;
 static struct clk *clk_top_ipu_if_sel;
-#if 0
-static struct clk *clk_apu_core0_jtag_cg;
-static struct clk *clk_apu_core0_axi_m_cg;
-static struct clk *clk_apu_core0_apu_cg;
-static struct clk *clk_apu_core1_jtag_cg;
-static struct clk *clk_apu_core1_axi_m_cg;
-static struct clk *clk_apu_core1_apu_cg;
-#endif
 static struct clk *clk_apu_mdla_apb_cg;
 static struct clk *clk_apu_mdla_cg_b0;
 static struct clk *clk_apu_mdla_cg_b1;
@@ -145,12 +125,6 @@ static struct clk *mtcmos_dis;
 static struct clk *mtcmos_vpu_vcore_shutdown;
 //static struct clk *mtcmos_vpu_conn_dormant;
 static struct clk *mtcmos_vpu_conn_shutdown;
-#if 0
-static struct clk *mtcmos_vpu_core0_dormant;
-static struct clk *mtcmos_vpu_core0_shutdown;
-static struct clk *mtcmos_vpu_core1_dormant;
-static struct clk *mtcmos_vpu_core1_shutdown;
-#endif
 //static struct clk *mtcmos_vpu_core2_dormant;
 static struct clk *mtcmos_vpu_core2_shutdown;
 
@@ -160,11 +134,6 @@ static struct clk *clk_mmsys_gals_ipu12mm;
 static struct clk *clk_mmsys_gals_comm0;
 static struct clk *clk_mmsys_gals_comm1;
 static struct clk *clk_mmsys_smi_common;
-#if 0
-/*direct link*/
-static struct clk *clk_mmsys_ipu_dl_txck;
-static struct clk *clk_mmsys_ipu_dl_rx_ck;
-#endif
 /* workqueue */
 struct my_struct_t {
 	int core;
@@ -206,10 +175,10 @@ static struct mutex power_lock_mutex;
 /* dvfs */
 static struct mdla_dvfs_opps opps;
 #ifdef ENABLE_PMQOS
-static struct pm_qos_request mdla_qos_bw_request[MTK_MDLA_USER];
-static struct pm_qos_request mdla_qos_vcore_request[MTK_MDLA_USER];
-static struct pm_qos_request mdla_qos_vvpu_request[MTK_MDLA_USER];
-static struct pm_qos_request mdla_qos_vmdla_request[MTK_MDLA_USER];
+static struct mtk_pm_qos_request mdla_qos_bw_request[MTK_MDLA_USER];
+static struct mtk_pm_qos_request mdla_qos_vcore_request[MTK_MDLA_USER];
+static struct mtk_pm_qos_request mdla_qos_vvpu_request[MTK_MDLA_USER];
+static struct mtk_pm_qos_request mdla_qos_vmdla_request[MTK_MDLA_USER];
 #endif
 
 /*regulator id*/
@@ -229,6 +198,16 @@ static bool mdla_update_unlock_power_parameter
 	(struct mdla_lock_power *mdla_lock_power);
 static uint8_t mdla_boost_value_to_opp(uint8_t boost_value);
 static int mdla_lock_set_power(struct mdla_lock_power *mdla_lock_power);
+
+static inline int atf_vcore_cg_ctl(int state)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(MTK_SIP_KERNEL_APU_VCORE_CG_CTL
+			, state, 0, 0, 0, 0, 0, 0, &res);
+
+	return 0;
+}
 
 static inline int Map_MDLA_Freq_Table(int freq_opp)
 {
@@ -443,30 +422,6 @@ static int mdla_if_set_clock_source(struct clk *clk, uint8_t step)
 	return clk_set_parent(clk, clk_src);
 }
 
-
-#if 0
-static int mdla_get_hw_vcore_opp(int core)
-{
-#ifdef MTK_MDLA_FPGA_PORTING
-	LOG_DBG("[mdla_%d] FPGA always return 0\n", core);
-
-	return 0;
-#else
-	int opp_value = 0;
-	int get_vcore_value = 0;
-
-	get_vcore_value = (int)vcorefs_get_curr_vcore();
-	if (get_vcore_value >= 800000)
-		opp_value = 0;
-	else
-		opp_value = 1;
-
-	LOG_DBG("[mdla_%d] vcore(%d->%d)\n", core, get_vcore_value, opp_value);
-
-	return opp_value;
-#endif
-}
-#endif
 
 int mdla_get_bw(void)
 {
@@ -741,7 +696,7 @@ static void get_segment_from_efuse(void)
 
 /* expected range, vmdla_index: 0~15 */
 /* expected range, freq_index: 0~15 */
-void mdla_opp_check(int core, uint8_t vmdla_index, uint8_t freq_index)
+void mdla_opp_check(int core_s, uint8_t vmdla_index, uint8_t freq_index)
 {
 	int i = 0;
 	bool freq_check = false;
@@ -749,6 +704,7 @@ void mdla_opp_check(int core, uint8_t vmdla_index, uint8_t freq_index)
 	//int get_vcore_opp = 0;
 	//int get_vvpu_opp = 0;
 	int get_vmdla_opp = 0;
+	unsigned int core = (unsigned int)core_s;
 
 	if (is_power_debug_lock) {
 		force_change_vcore_opp[core] = false;
@@ -774,87 +730,52 @@ void mdla_opp_check(int core, uint8_t vmdla_index, uint8_t freq_index)
 
 	/* vmdla opp*/
 	get_vmdla_opp = mdla_get_hw_vmdla_opp(core);
-#if 0
-	if ((vcore_index == 0xFF) || (vcore_index == get_vcore_opp)) {
 
-		LOG_DBG("no need, vcore opp(%d), hw vore opp(%d)\n",
-				vcore_index, get_vcore_opp);
-
-		force_change_vcore_opp[core] = false;
-		opps.vcore.index = vcore_index;
-	} else {
-		/* opp down, need change freq first*/
-		if (vcore_index > get_vcore_opp)
-			change_freq_first[core] = true;
-
-		if (vcore_index < max_vcore_opp) {
-			LOG_INF("mdla bound vcore opp(%d) to %d",
-					vcore_index, max_vcore_opp);
-
-			vcore_index = max_vcore_opp;
-		}
-
-		if (vcore_index >= opps.count) {
-			LOG_ERR("wrong vcore opp(%d), max(%d)",
-					vcore_index, opps.count - 1);
-
-		} else if ((vcore_index < opps.vcore.index) ||
-				((vcore_index > opps.vcore.index) &&
-					(!opp_keep_flag))) {
-			opps.vcore.index = vcore_index;
-			force_change_vcore_opp[core] = true;
-			freq_check = true;
-		}
-	}
-#else
 	if (vmdla_index < opps.vmdla.opp_map[max_opp[core]])
 		vmdla_index = opps.vmdla.opp_map[max_opp[core]];
 	if (vmdla_index > opps.vmdla.opp_map[min_opp[core]])
 		vmdla_index = opps.vmdla.opp_map[min_opp[core]];
-			if (freq_index < max_opp[core])
-				freq_index = max_opp[core];
-			if (freq_index > min_opp[core])
-				freq_index = min_opp[core];
-mdla_dvfs_debug("opp_check + max_opp%d,min_opp%d,(%d/%d/%d),ori vmdla(%d)",
+	if (freq_index < max_opp[core])
+		freq_index = max_opp[core];
+	if (freq_index > min_opp[core])
+		freq_index = min_opp[core];
+	mdla_dvfs_debug("opp_check + max_opp%d,min_opp%d,(%d/%d/%d),ori vmdla(%d)",
 	max_opp[core], min_opp[core], core,
 	vmdla_index, freq_index, opps.vmdla.index);
 
 
 	if (vmdla_index == 0xFF) {
 
-	mdla_dvfs_debug("no need, vmdla opp(%d), hw vore opp(%d)\n",
+		mdla_dvfs_debug("no need, vmdla opp(%d), hw vore opp(%d)\n",
 			vmdla_index, get_vmdla_opp);
 
-	force_change_vmdla_opp[core] = false;
-	opps.vmdla.index = vmdla_index;
-} else {
-	/* opp down, need change freq first*/
-	if (vmdla_index > get_vmdla_opp)
-		change_freq_first[core] = true;
-
-	if (vmdla_index < max_vmdla_opp) {
-		mdla_dvfs_debug("mdla bound vmdla opp(%d) to %d",
-				vmdla_index, max_vmdla_opp);
-
-		vmdla_index = max_vmdla_opp;
-	}
-
-	if (vmdla_index >= opps.count) {
-		LOG_ERR("wrong vmdla opp(%d), max(%d)",
-				vmdla_index, opps.count - 1);
-
-	} else if ((vmdla_index < opps.vmdla.index) ||
-			((vmdla_index > opps.vmdla.index) &&
-				(!opp_keep_flag))) {
+		force_change_vmdla_opp[core] = false;
 		opps.vmdla.index = vmdla_index;
-		force_change_vmdla_opp[core] = true;
-		freq_check = true;
+	} else {
+		/* opp down, need change freq first*/
+		if (vmdla_index > get_vmdla_opp)
+			change_freq_first[core] = true;
+
+		if (vmdla_index < max_vmdla_opp) {
+			mdla_dvfs_debug("mdla bound vmdla opp(%d) to %d",
+					vmdla_index, max_vmdla_opp);
+
+			vmdla_index = max_vmdla_opp;
+		}
+
+		if (vmdla_index >= opps.count) {
+			LOG_ERR("wrong vmdla opp(%d), max(%d)",
+					vmdla_index, opps.count - 1);
+
+		} else if ((vmdla_index < opps.vmdla.index) ||
+				((vmdla_index > opps.vmdla.index) &&
+					(!opp_keep_flag))) {
+			opps.vmdla.index = vmdla_index;
+			force_change_vmdla_opp[core] = true;
+			freq_check = true;
+		}
 	}
-}
 
-
-
-#endif
 	/* dsp freq opp */
 	if (freq_index == 0xFF) {
 		mdla_dvfs_debug("no request, freq opp(%d)", freq_index);
@@ -923,16 +844,8 @@ mdla_dvfs_debug("opp_check + max_opp%d,min_opp%d,(%d/%d/%d),ori vmdla(%d)",
 						opps.dsp.index) &&
 						(opps.mdlacore.index >=
 						max_dsp_freq)) {
-#if 0
-						opps.dsp.index =
-							opps.mdlacore.index;
-
-						opps.ipu_if.index =
-							opps.mdlacore.index;
-#endif
-
-
-			mdla_dsp_if_freq_check(core, opps.mdlacore.index);
+						mdla_dsp_if_freq_check(core,
+							opps.mdlacore.index);
 
 					}
 				}
@@ -946,7 +859,7 @@ mdla_dvfs_debug("opp_check + max_opp%d,min_opp%d,(%d/%d/%d),ori vmdla(%d)",
 			}
 		} else {
 			/* vcore not change & dsp not change */
-				mdla_dvfs_debug("opp_check(%d) vcore/dsp no change\n",
+			mdla_dvfs_debug("opp_check(%d) vcore/dsp no change\n",
 						core);
 
 			opp_keep_flag = true;
@@ -979,7 +892,7 @@ out:
 }
 EXPORT_SYMBOL(mdla_opp_check);
 
-static bool mdla_change_opp(int core, int type)
+static bool mdla_change_opp(int core_s, int type)
 {
 #ifdef MTK_MDLA_FPGA_PORTING
 	mdla_dvfs_debug("[mdla_%d] %d Skip at FPGA", core, type);
@@ -987,65 +900,13 @@ static bool mdla_change_opp(int core, int type)
 	return true;
 #else
 	int ret = 0;
+	unsigned int core = (unsigned int)core_s;
 
 
 	switch (type) {
 	/* vcore opp */
 	case OPPTYPE_VCORE:
 		mdla_dvfs_debug("[mdla_%d] wait for changing vcore opp", core);
-#if 0
-		ret = wait_to_do_change_vcore_opp(core);
-		if (ret) {
-			LOG_ERR("[mdla_%d] timeout to %s, ret=%d\n",
-				core,
-				"wait_to_do_change_vcore_opp",
-				ret);
-			goto out;
-		}
-		LOG_DBG("[mdla_%d] to do vcore opp change", core);
-		mutex_lock(&(mdla_service_cores[core].state_mutex));
-		mdla_service_cores[core].state = VCT_VCORE_CHG;
-		mutex_unlock(&(mdla_service_cores[core].state_mutex));
-		mutex_lock(&opp_mutex);
-		mdla_trace_begin("vcore:request");
-		#ifdef ENABLE_PMQOS
-		switch (opps.vcore.index) {
-		case 0:
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
-								VCORE_OPP_0);
-			break;
-		case 1:
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
-								VCORE_OPP_1);
-			break;
-		case 2:
-		default:
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
-								VCORE_OPP_2);
-			break;
-		}
-		#else
-		ret = mmdvfs_set_fine_step(MMDVFS_SCEN_VPU_KERNEL,
-							opps.vcore.index);
-		#endif
-		mdla_trace_end();
-		mutex_lock(&(mdla_service_cores[core].state_mutex));
-		mdla_service_cores[core].state = VCT_BOOTUP;
-		mutex_unlock(&(mdla_service_cores[core].state_mutex));
-		if (ret) {
-			LOG_ERR("[mdla_%d]fail to request vcore, step=%d\n",
-					core, opps.vcore.index);
-			goto out;
-		}
-
-		mdla_dvfs_debug("[mdla_%d] cgopp vmdla=%d\n",
-				core,
-				regulator_get_voltage(vmdla_reg_id));
-
-		force_change_vcore_opp[core] = false;
-		mutex_unlock(&opp_mutex);
-		//wake_up_interruptible(&waitq_do_core_executing);
-#endif
 		break;
 	/* dsp freq opp */
 	case OPPTYPE_DSPFREQ:
@@ -1102,49 +963,34 @@ static bool mdla_change_opp(int core, int type)
 	/* vmdla opp */
 	case OPPTYPE_VMDLA:
 		mdla_dvfs_debug("[mdla_%d] wait for changing vmdla opp", core);
-#if 0
-		ret = wait_to_do_change_vcore_opp(core);
-		if (ret) {
-			LOG_ERR("[mdla_%d] timeout to %s, ret=%d\n",
-				core,
-				"wait_to_do_change_vcore_opp",
-				ret);
-			goto out;
-		}
-#endif
 		LOG_DBG("[mdla_%d] to do vmdla opp change", core);
-#if 0
-		mutex_lock(&(mdla_service_cores[core].state_mutex));
-		mdla_service_cores[core].state = VCT_VCORE_CHG;
-		mutex_unlock(&(mdla_service_cores[core].state_mutex));
-#endif
 		mutex_lock(&opp_mutex);
 		mdla_trace_tag_begin("vcore:request");
 		#ifdef ENABLE_PMQOS
 		switch (opps.vmdla.index) {
 		case 0:
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_1);
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_0);
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_0);
 			break;
 		case 1:
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_1);
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_1);
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_2);
 			break;
 		case 2:
 		default:
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_2);
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_2);
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_2);
 			break;
 		}
@@ -1153,11 +999,6 @@ static bool mdla_change_opp(int core, int type)
 							opps.vcore.index);
 		#endif
 		mdla_trace_tag_end();
-#if 0
-		mutex_lock(&(mdla_service_cores[core].state_mutex));
-		mdla_service_cores[core].state = VCT_BOOTUP;
-		mutex_unlock(&(mdla_service_cores[core].state_mutex));
-#endif
 		if (ret) {
 			LOG_ERR("[mdla_%d]fail to request vcore, step=%d\n",
 					core, opps.vcore.index);
@@ -1193,30 +1034,7 @@ int32_t mdla_thermal_en_throttle_cb(uint8_t vcore_opp, uint8_t mdla_opp)
 
 	if (mdla_init_done != 1)
 		return ret;
-	#if 0
-	bool mdla_down = true;
 
-	for (i = 0 ; i < MTK_VPU_CORE ; i++) {
-		mutex_lock(&power_counter_mutex[i]);
-		if (power_counter[i] > 0)
-			vpu_down = false;
-		mutex_unlock(&power_counter_mutex[i]);
-	}
-	if (vpu_down) {
-		mdla_dvfs_debug("[vpu] all vpu are off currently, do nothing\n");
-		return ret;
-	}
-	#endif
-
-	#if 0
-	if ((int)vpu_opp < 4) {
-		vcore_opp_index = 0;
-		vpu_freq_index = vpu_opp;
-	} else {
-		vcore_opp_index = 1;
-		vpu_freq_index = vpu_opp;
-	}
-	#else
 	if (mdla_opp < MDLA_MAX_NUM_OPPS) {
 		vmdla_opp_index = opps.vmdla.opp_map[mdla_opp];
 		mdla_freq_index = opps.dsp.opp_map[mdla_opp];
@@ -1224,7 +1042,7 @@ int32_t mdla_thermal_en_throttle_cb(uint8_t vcore_opp, uint8_t mdla_opp)
 		LOG_ERR("mdla_thermal_en wrong opp(%d)\n", mdla_opp);
 		return -1;
 	}
-	#endif
+
 	mdla_dvfs_debug("%s, opp(%d)->(%d/%d)\n",
 	__func__, mdla_opp, vmdla_opp_index, mdla_freq_index);
 
@@ -1395,14 +1213,6 @@ static int mdla_prepare_regulator_and_clock(struct device *pdev)
 	PREPARE_MDLA_CLK(clk_apu_conn_img_adl_cg);
 	PREPARE_MDLA_CLK(clk_apu_conn_emi_26m_cg);
 	PREPARE_MDLA_CLK(clk_apu_conn_vpu_udi_cg);
-#if 0
-	PREPARE_VPU_CLK(clk_apu_core0_jtag_cg);
-	PREPARE_VPU_CLK(clk_apu_core0_axi_m_cg);
-	PREPARE_VPU_CLK(clk_apu_core0_apu_cg);
-	PREPARE_VPU_CLK(clk_apu_core1_jtag_cg);
-	PREPARE_VPU_CLK(clk_apu_core1_axi_m_cg);
-	PREPARE_VPU_CLK(clk_apu_core1_apu_cg);
-#endif
 	PREPARE_MDLA_CLK(clk_apu_mdla_apb_cg);
 	PREPARE_MDLA_CLK(clk_apu_mdla_cg_b0);
 	PREPARE_MDLA_CLK(clk_apu_mdla_cg_b1);
@@ -1418,10 +1228,6 @@ static int mdla_prepare_regulator_and_clock(struct device *pdev)
 	PREPARE_MDLA_CLK(clk_apu_mdla_cg_b11);
 	PREPARE_MDLA_CLK(clk_apu_mdla_cg_b12);
 	PREPARE_MDLA_CLK(clk_top_dsp_sel);
-#if 0
-	PREPARE_MDLA_CLK(clk_top_dsp1_sel);
-	PREPARE_MDLA_CLK(clk_top_dsp2_sel);
-#endif
 	PREPARE_MDLA_CLK(clk_top_dsp3_sel);
 	PREPARE_MDLA_CLK(clk_top_ipu_if_sel);
 	PREPARE_MDLA_CLK(clk_top_clk26m);
@@ -1471,14 +1277,6 @@ static int mdla_enable_regulator_and_clock(int core)
 
 	mdla_trace_tag_begin("%s");
 
-#if 0
-	get_vcore_opp = mdla_get_hw_vcore_opp(core);
-	if (opps.vcore.index != get_vcore_opp)
-		adjust_vcore = true;
-#else
-
-#if 1
-
 	/*--enable regulator--*/
 	ret1 = vvpu_regulator_set_mode(true);
 	udelay(100);//slew rate:rising10mV/us
@@ -1487,67 +1285,39 @@ static int mdla_enable_regulator_and_clock(int core)
 	udelay(100);//slew rate:rising10mV/us
 	mdla_dvfs_debug("enable vmdla ret:%d\n", ret1);
 	vvpu_vmdla_vcore_checker();
-#else
-	/*--enable regulator--*/
-ret = regulator_enable(vmdla_reg_id);
-udelay(200);
-if (ret) {
-LOG_ERR("regulator_enable vmdla_reg_id failed\n");
-goto out;
-}
-
-#endif
-
-
 	get_vmdla_opp = mdla_get_hw_vmdla_opp(core);
 	adjust_vmdla = true;
-#endif
+
 	mdla_trace_tag_begin("vcore:request");
 	//if (adjust_vcore) {
 	if (adjust_vmdla) {
 		mdla_dvfs_debug("[mdla_%d] adjust_vmdla", core);
-#if 0
-		ret = wait_to_do_change_vcore_opp(core);
-		if (ret) {
-
-			/* skip change vcore in these time */
-			LOG_WRN("[mdla_%d] timeout to %s(%d/%d), ret=%d\n",
-				core,
-				"wait_to_do_change_vcore_opp",
-				opps.vcore.index,
-				//get_vcore_opp,
-				ret);
-
-			ret = 0;
-			goto clk_on;
-		}
-#endif
 		LOG_DBG("[mdla_%d] en_rc to do vmdla opp change", core);
 #ifdef ENABLE_PMQOS
 		switch (opps.vmdla.index) {
 		case 0:
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_1);
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_0);
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_0);
 			break;
 		case 1:
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_1);
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_1);
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_2);
 				break;
 		case 2:
 		default:
-			pm_qos_update_request(&mdla_qos_vmdla_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core],
 								VMDLA_OPP_2);
-			pm_qos_update_request(&mdla_qos_vvpu_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core],
 								VVPU_OPP_2);
-			pm_qos_update_request(&mdla_qos_vcore_request[core],
+			mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
 								VCORE_OPP_2);
 			break;
 		}
@@ -1598,7 +1368,7 @@ mdla_dvfs_debug("[mdla_%d] adjust(%d,%d) result vmdla=%d\n",
 	}
 	/*move vcore cg ctl to atf*/
 #define vcore_cg_ctl(poweron) \
-		mt_secure_call(MTK_APU_VCORE_CG_CTL, poweron, 0, 0, 0)
+		atf_vcore_cg_ctl(poweron)
 
 	mdla_trace_tag_begin("clock:enable_source");
 	ENABLE_MDLA_CLK(clk_top_dsp_sel);
@@ -1621,24 +1391,7 @@ mdla_dvfs_debug("[mdla_%d] adjust(%d,%d) result vmdla=%d\n",
 	ENABLE_MDLA_CLK(clk_mmsys_gals_comm0);
 	ENABLE_MDLA_CLK(clk_mmsys_gals_comm1);
 	ENABLE_MDLA_CLK(clk_mmsys_smi_common);
-	#if 0
-	/*ENABLE_VPU_CLK(clk_ipu_adl_cabgen);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_dap_rx_cg);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_apb2axi_cg);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_apb2ahb_cg);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_ipu_cab1to2);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_ipu1_cab1to2);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_ipu2_cab1to2);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_cab3to3);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_cab2to1);*/
-	/*ENABLE_VPU_CLK(clk_ipu_conn_cab3to1_slice);*/
-	#endif
 
-
-	ENABLE_MDLA_CLK(clk_apu_vcore_ahb_cg);
-	ENABLE_MDLA_CLK(clk_apu_vcore_axi_cg);
-	ENABLE_MDLA_CLK(clk_apu_vcore_adl_cg);
-	ENABLE_MDLA_CLK(clk_apu_vcore_qos_cg);
 	/*move vcore cg ctl to atf*/
 	vcore_cg_ctl(1);
 	ENABLE_MDLA_CLK(clk_apu_conn_apu_cg);
@@ -1783,18 +1536,6 @@ static int mdla_disable_regulator_and_clock(int core)
 		DISABLE_MDLA_CLK(clk_apu_mdla_cg_b12);
 		break;
 	}
-	#if 0
-	DISABLE_VPU_CLK(clk_ipu_adl_cabgen);
-	DISABLE_VPU_CLK(clk_ipu_conn_dap_rx_cg);
-	DISABLE_VPU_CLK(clk_ipu_conn_apb2axi_cg);
-	DISABLE_VPU_CLK(clk_ipu_conn_apb2ahb_cg);
-	DISABLE_VPU_CLK(clk_ipu_conn_ipu_cab1to2);
-	DISABLE_VPU_CLK(clk_ipu_conn_ipu1_cab1to2);
-	DISABLE_VPU_CLK(clk_ipu_conn_ipu2_cab1to2);
-	DISABLE_VPU_CLK(clk_ipu_conn_cab3to3);
-	DISABLE_VPU_CLK(clk_ipu_conn_cab2to1);
-	DISABLE_VPU_CLK(clk_ipu_conn_cab3to1_slice);
-	#endif
 	DISABLE_MDLA_CLK(clk_apu_conn_apu_cg);
 	DISABLE_MDLA_CLK(clk_apu_conn_ahb_cg);
 	DISABLE_MDLA_CLK(clk_apu_conn_axi_cg);
@@ -1803,10 +1544,6 @@ static int mdla_disable_regulator_and_clock(int core)
 	DISABLE_MDLA_CLK(clk_apu_conn_img_adl_cg);
 	DISABLE_MDLA_CLK(clk_apu_conn_emi_26m_cg);
 	DISABLE_MDLA_CLK(clk_apu_conn_vpu_udi_cg);
-	DISABLE_MDLA_CLK(clk_apu_vcore_ahb_cg);
-	DISABLE_MDLA_CLK(clk_apu_vcore_axi_cg);
-	DISABLE_MDLA_CLK(clk_apu_vcore_adl_cg);
-	DISABLE_MDLA_CLK(clk_apu_vcore_qos_cg);
 	DISABLE_MDLA_CLK(clk_mmsys_gals_ipu2mm);
 	DISABLE_MDLA_CLK(clk_mmsys_gals_ipu12mm);
 	DISABLE_MDLA_CLK(clk_mmsys_gals_comm0);
@@ -1835,9 +1572,10 @@ static int mdla_disable_regulator_and_clock(int core)
 #undef DISABLE_MDLA_MTCMOS
 #undef DISABLE_MDLA_CLK
 #ifdef ENABLE_PMQOS
-	pm_qos_update_request(&mdla_qos_vmdla_request[core], VMDLA_OPP_2);
-	pm_qos_update_request(&mdla_qos_vvpu_request[core], VVPU_OPP_2);
-	pm_qos_update_request(&mdla_qos_vcore_request[core], VCORE_OPP_UNREQ);
+	mtk_pm_qos_update_request(&mdla_qos_vmdla_request[core], VMDLA_OPP_2);
+	mtk_pm_qos_update_request(&mdla_qos_vvpu_request[core], VVPU_OPP_2);
+	mtk_pm_qos_update_request(&mdla_qos_vcore_request[core],
+						VCORE_OPP_UNREQ);
 	mdla_dvfs_debug("[mdla_%d]vvpu, vmdla unreq\n", core);
 #else
 	ret = mmdvfs_set_fine_step(MMDVFS_SCEN_VPU_KERNEL,
@@ -1885,14 +1623,6 @@ static void mdla_unprepare_regulator_and_clock(void)
 			clk = NULL; \
 		} \
 	}
-#if 0
-	UNPREPARE_MDLA_CLK(clk_apu_core0_jtag_cg);
-	UNPREPARE_MDLA_CLK(clk_apu_core0_axi_m_cg);
-	UNPREPARE_MDLA_CLK(clk_apu_core0_apu_cg);
-	UNPREPARE_MDLA_CLK(clk_apu_core1_jtag_cg);
-	UNPREPARE_MDLA_CLK(clk_apu_core1_axi_m_cg);
-	UNPREPARE_MDLA_CLK(clk_apu_core1_apu_cg);
-#endif
 	UNPREPARE_MDLA_CLK(clk_apu_mdla_apb_cg);
 	UNPREPARE_MDLA_CLK(clk_apu_mdla_cg_b0);
 	UNPREPARE_MDLA_CLK(clk_apu_mdla_cg_b1);
@@ -1925,10 +1655,6 @@ static void mdla_unprepare_regulator_and_clock(void)
 	UNPREPARE_MDLA_CLK(clk_mmsys_gals_comm1);
 	UNPREPARE_MDLA_CLK(clk_mmsys_smi_common);
 	UNPREPARE_MDLA_CLK(clk_top_dsp_sel);
-#if 0
-	UNPREPARE_MDLA_CLK(clk_top_dsp1_sel);
-	UNPREPARE_MDLA_CLK(clk_top_dsp2_sel);
-#endif
 	UNPREPARE_MDLA_CLK(clk_top_dsp3_sel);
 	UNPREPARE_MDLA_CLK(clk_top_ipu_if_sel);
 	UNPREPARE_MDLA_CLK(clk_top_clk26m);
@@ -2061,22 +1787,17 @@ static int mdla_set_power(struct mdla_power *power)
 
 	opp_step = mdla_boost_value_to_opp(power->boost_value);
 	if (opp_step < MDLA_MAX_NUM_OPPS && opp_step >= 0) {
-	vmdla_opp_index = opps.vmdla.opp_map[opp_step];
-	dsp_freq_index = opps.mdlacore.opp_map[opp_step];
+		vmdla_opp_index = opps.vmdla.opp_map[opp_step];
+		dsp_freq_index = opps.mdlacore.opp_map[opp_step];
 	} else {
 		LOG_ERR("wrong opp step (%d)", opp_step);
 			ret = -1;
 			return ret;
-		}
+	}
 	mdla_opp_check(0, vmdla_opp_index, dsp_freq_index);
 	//user->power_opp = power->opp_step;
 
 	ret = mdla_get_power(0);
-#if 0
-	mutex_lock(&(mdla_service_cores[core].state_mutex));
-	mdla_service_cores[core].state = VCT_IDLE;
-	mutex_unlock(&(mdla_service_cores[core].state_mutex));
-#endif
 	/* to avoid power leakage, power on/off need be paired */
 	mdla_put_power(0);
 	mdla_dvfs_debug("[mdla] %s -\n", __func__);
@@ -2101,8 +1822,10 @@ static void mdla_power_counter_routine(struct work_struct *work)
 
 	mdla_dvfs_debug("mdla_%d counterR -", core);
 }
-int mdla_quick_suspend(int core)
+int mdla_quick_suspend(int core_s)
 {
+	unsigned int core = (unsigned int)core_s;
+
 	mdla_dvfs_debug("[mdla_%d] q_suspend +\n", core);
 	mutex_lock(&power_counter_mutex[core]);
 	//mdla_dvfs_debug("[mdla_%d] q_suspend (%d/%d)\n", core,
@@ -2130,42 +1853,40 @@ static void mdla_opp_keep_routine(struct work_struct *work)
 	mutex_unlock(&opp_mutex);
 	mdla_dvfs_debug("%s flag (%d) -\n", __func__, opp_keep_flag);
 }
+
+#ifdef CONFIG_MTK_DEVINFO
+static int get_nvmem_cell_efuse(struct device *dev)
+{
+	struct nvmem_cell *cell;
+	uint32_t *buf;
+
+	cell = nvmem_cell_get(dev, "efuse_segment");
+	if ((cell == NULL) || IS_ERR(cell)) {
+		LOG_ERR("[%s] nvmem_cell_get fail\n", __func__);
+		if (PTR_ERR(cell) == -EPROBE_DEFER)
+			return PTR_ERR(cell);
+		return -1;
+	}
+
+	buf = (uint32_t *)nvmem_cell_read(cell, NULL);
+	nvmem_cell_put(cell);
+
+	if (IS_ERR(buf)) {
+		LOG_ERR("[%s] nvmem_cell_read fail\n", __func__);
+		return PTR_ERR(buf);
+	}
+
+	g_efuse_segment = *buf;
+	kfree(buf);
+
+	return 0;
+}
+#endif // CONFIG_MTK_DEVINFO
+
 int mdla_init_hw(int core, struct platform_device *pdev)
 {
 	int ret, i, j;
 	//int param;
-#if 0
-	struct vpu_shared_memory_param mem_param;
-
-	mdla_dvfs_debug("[vpu] core : %d\n", core);
-
-	vpu_service_cores[core].vpu_base = device->mdla_base[core];
-	mdla_service_cores[core].bin_base = device->bin_base;
-
-#ifdef MTK_VPU_EMULATOR
-	mdla_request_emulator_irq(device->irq_num[core], mdla_isr_handler);
-#else
-	if (!m4u_client)
-		m4u_client = m4u_create_client();
-	if (!ion_client)
-		ion_client = ion_client_create(g_ion_device, "mdla");
-
-	ret = mdla_map_mva_of_bin(core, device->bin_pa);
-	if (ret) {
-		LOG_ERR("[mdla_%d]fail to map binary data!\n", core);
-		goto out;
-	}
-
-	ret = request_irq(device->irq_num[core],
-		(irq_handler_t)mdla_ISR_CB_TBL[core].isr_fp,
-		device->irq_trig_level,
-		(const char *)mdla_ISR_CB_TBL[core].device_name, NULL);
-	if (ret) {
-		LOG_ERR("[mdla_%d]fail to request mdla irq!\n", core);
-		goto out;
-	}
-#endif
-#endif
 
 	if (core == 0) {
 		//init_waitqueue_head(&cmd_wait);
@@ -2197,96 +1918,8 @@ int mdla_init_hw(int core, struct platform_device *pdev)
 
 			INIT_DELAYED_WORK(&(power_counter_work[i].my_work),
 						mdla_power_counter_routine);
-
-			#ifdef CONFIG_PM_WAKELOCKS
-			if (i == 0) {
-				wakeup_source_init(&(mdla_wake_lock[i]),
-							"mdla_wakelock_0");
-			} else {
-				wakeup_source_init(&(mdla_wake_lock[i]),
-							"mdla_wakelock_1");
-			}
-			#else
-			if (i == 0) {
-				wake_lock_init(&(mdla_wake_lock[i]),
-							WAKE_LOCK_SUSPEND,
-							"mdla_wakelock_0");
-			} else {
-				wake_lock_init(&(mdla_wake_lock[i]),
-							WAKE_LOCK_SUSPEND,
-							"mdla_wakelock_1");
-			}
-			#endif
 			}
 			wq = create_workqueue("mdla_wq");
-#if 0
-		/* define the steps and OPP */
-#define DEFINE_VPU_STEP(step, m, v0, v1, v2, v3, v4, v5, v6, v7) \
-			{ \
-				opps.step.index = m - 1; \
-				opps.step.count = m; \
-				opps.step.values[0] = v0; \
-				opps.step.values[1] = v1; \
-				opps.step.values[2] = v2; \
-				opps.step.values[3] = v3; \
-				opps.step.values[4] = v4; \
-				opps.step.values[5] = v5; \
-				opps.step.values[6] = v6; \
-				opps.step.values[7] = v7; \
-			}
-
-
-#define DEFINE_VPU_OPP(i, v0, v1, v2, v3, v4) \
-		{ \
-			opps.vcore.opp_map[i]  = v0; \
-			opps.dsp.opp_map[i]    = v1; \
-			opps.dspcore[0].opp_map[i]   = v2; \
-			opps.dspcore[1].opp_map[i]   = v3; \
-			opps.ipu_if.opp_map[i] = v4; \
-		}
-
-
-		DEFINE_VPU_STEP(vcore,  2, 800000, 725000, 0, 0, 0, 0, 0, 0);
-
-		DEFINE_VPU_STEP(dsp,    8,
-					525000, 450000, 416000, 364000,
-					312000, 273000, 208000, 182000);
-
-		DEFINE_VPU_STEP(dspcore[0],   8,
-					525000, 450000, 416000, 364000,
-					312000, 273000, 208000, 182000);
-
-		DEFINE_VPU_STEP(dspcore[1],   8,
-					525000, 450000, 416000, 364000,
-					312000, 273000, 208000, 182000);
-
-		DEFINE_VPU_STEP(ipu_if, 8,
-					525000, 450000, 416000, 364000,
-					312000, 273000, 208000, 182000);
-
-		/* default freq */
-		DEFINE_VPU_OPP(0, 0, 0, 0, 0, 0);
-		DEFINE_VPU_OPP(1, 0, 1, 1, 1, 1);
-		DEFINE_VPU_OPP(2, 0, 2, 2, 2, 2);
-		DEFINE_VPU_OPP(3, 0, 3, 3, 3, 3);
-		DEFINE_VPU_OPP(4, 1, 4, 4, 4, 4);
-		DEFINE_VPU_OPP(5, 1, 5, 5, 5, 5);
-		DEFINE_VPU_OPP(6, 1, 6, 6, 6, 6);
-		DEFINE_VPU_OPP(7, 1, 7, 7, 7, 7);
-
-		/* default low opp */
-		opps.count = 8;
-		opps.index = 4; /* user space usage*/
-		opps.vcore.index = 1;
-		opps.dsp.index = 4;
-		opps.dspcore[0].index = 4;
-		opps.dspcore[1].index = 4;
-		opps.ipu_if.index = 4;
-
-#undef DEFINE_VPU_OPP
-#undef DEFINE_VPU_STEP
-#else
-			/* define the steps and OPP */
 #define DEFINE_APU_STEP(step, m, v0, v1, v2, v3, \
 						v4, v5, v6, v7, v8, v9, \
 						v10, v11, v12, v13, v14, v15) \
@@ -2395,8 +2028,6 @@ int mdla_init_hw(int core, struct platform_device *pdev)
 			opps.mdlacore.index = 9;
 #undef DEFINE_APU_OPP
 #undef DEFINE_APU_STEP
-
-#endif
 		ret = mdla_prepare_regulator_and_clock(&pdev->dev);
 		if (ret) {
 			LOG_ERR("[mdla_%d]fail to prepare regulator or clk!\n",
@@ -2407,23 +2038,23 @@ int mdla_init_hw(int core, struct platform_device *pdev)
 		/* pmqos  */
 		#ifdef ENABLE_PMQOS
 		for (i = 0 ; i < MTK_MDLA_USER ; i++) {
-			pm_qos_add_request(&mdla_qos_bw_request[i],
-						PM_QOS_APU_MEMORY_BANDWIDTH,
+			mtk_pm_qos_add_request(&mdla_qos_bw_request[i],
+						MTK_PM_QOS_MEMORY_EXT_BANDWIDTH,
 						PM_QOS_DEFAULT_VALUE);
 
-			pm_qos_add_request(&mdla_qos_vcore_request[i],
-						PM_QOS_VCORE_OPP,
-						PM_QOS_VCORE_OPP_DEFAULT_VALUE);
+			mtk_pm_qos_add_request(&mdla_qos_vcore_request[i],
+					MTK_PM_QOS_VCORE_OPP,
+					MTK_PM_QOS_VCORE_OPP_DEFAULT_VALUE);
 
-		    pm_qos_add_request(&mdla_qos_vmdla_request[i],
-					    PM_QOS_VMDLA_OPP,
-					    PM_QOS_VMDLA_OPP_DEFAULT_VALUE);
-		    pm_qos_add_request(&mdla_qos_vvpu_request[i],
-					    PM_QOS_VVPU_OPP,
-					    PM_QOS_VVPU_OPP_DEFAULT_VALUE);
-			pm_qos_update_request(&mdla_qos_vvpu_request[i],
+		    mtk_pm_qos_add_request(&mdla_qos_vmdla_request[i],
+					    MTK_PM_QOS_VMDLA_OPP,
+					    MTK_PM_QOS_VMDLA_OPP_DEFAULT_VALUE);
+		    mtk_pm_qos_add_request(&mdla_qos_vvpu_request[i],
+					    MTK_PM_QOS_VVPU_OPP,
+					    MTK_PM_QOS_VVPU_OPP_DEFAULT_VALUE);
+			mtk_pm_qos_update_request(&mdla_qos_vvpu_request[i],
 								VVPU_OPP_2);
-			pm_qos_update_request(&mdla_qos_vmdla_request[i],
+			mtk_pm_qos_update_request(&mdla_qos_vmdla_request[i],
 								VMDLA_OPP_2);
 		}
 		mdla_dvfs_debug("[mdla]init vvpu, vmdla to opp2\n");
@@ -2438,34 +2069,26 @@ int mdla_init_hw(int core, struct platform_device *pdev)
 	}
 	/*init mdla lock power struct*/
 	for (i = 0 ; i < MDLA_OPP_PRIORIYY_NUM ; i++) {
-	lock_power[i][0].core = 0;
-	lock_power[i][0].max_boost_value = 100;
-	lock_power[i][0].min_boost_value = 0;
-	lock_power[i][0].lock = false;
-	lock_power[i][0].priority = MDLA_OPP_NORMAL;
-		}
+		lock_power[i][0].core = 0;
+		lock_power[i][0].max_boost_value = 100;
+		lock_power[i][0].min_boost_value = 0;
+		lock_power[i][0].lock = false;
+		lock_power[i][0].priority = MDLA_OPP_NORMAL;
+	}
 	for (j = 0 ; j < MTK_MDLA_USER ; j++) {
 		min_opp[j] = MDLA_MAX_NUM_OPPS-1;
 		max_opp[j] = 0;
 		minboost[j] = 0;
 		maxboost[j] = 100;
 	}
+#ifdef CONFIG_MTK_DEVINFO
+	get_nvmem_cell_efuse(&pdev->dev);
+#endif
 	get_segment_from_efuse();
 	mdla_init_done = 1;
 	return 0;
 
 out:
-#if 0
-	for (i = 0 ; i < MTK_VPU_CORE ; i++) {
-		if (mdla_service_cores[i].srvc_task != NULL) {
-			kfree(mdla_service_cores[i].srvc_task);
-			mdla_service_cores[i].srvc_task = NULL;
-		}
-
-		if (mdla_service_cores[i].work_buf)
-			mdla_free_shared_memory(mdla_service_cores[i].work_buf);
-	}
-#endif
 	return ret;
 }
 
@@ -2475,42 +2098,19 @@ int mdla_uninit_hw(void)
 
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
 		cancel_delayed_work(&(power_counter_work[i].my_work));
-#if 0
-		if (mdla_service_cores[i].srvc_task != NULL) {
-			kthread_stop(mdla_service_cores[i].srvc_task);
-			kfree(mdla_service_cores[i].srvc_task);
-			mdla_service_cores[i].srvc_task = NULL;
-		}
-
-		if (mdla_service_cores[i].work_buf) {
-			mdla_free_shared_memory(mdla_service_cores[i].work_buf);
-			mdla_service_cores[i].work_buf = NULL;
-		}
-#endif
 	}
 	cancel_delayed_work(&opp_keep_work);
 	/* pmqos  */
 	#ifdef ENABLE_PMQOS
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
-		pm_qos_remove_request(&mdla_qos_bw_request[i]);
-		pm_qos_remove_request(&mdla_qos_vcore_request[i]);
-		pm_qos_remove_request(&mdla_qos_vmdla_request[i]);
-		pm_qos_remove_request(&mdla_qos_vvpu_request[i]);
+		mtk_pm_qos_remove_request(&mdla_qos_bw_request[i]);
+		mtk_pm_qos_remove_request(&mdla_qos_vcore_request[i]);
+		mtk_pm_qos_remove_request(&mdla_qos_vmdla_request[i]);
+		mtk_pm_qos_remove_request(&mdla_qos_vvpu_request[i]);
 	}
 	#endif
 
 	mdla_unprepare_regulator_and_clock();
-#if 0
-	if (m4u_client) {
-		m4u_destroy_client(m4u_client);
-		m4u_client = NULL;
-	}
-
-	if (ion_client) {
-		ion_client_destroy(ion_client);
-		ion_client = NULL;
-	}
-#endif
 	if (wq) {
 		flush_workqueue(wq);
 		destroy_workqueue(wq);
@@ -2558,16 +2158,6 @@ static int mdla_boot_up(int core)
 #endif
 
 out:
-#if 0 /* control on/off outside the via get_power/put_power */
-	if (ret) {
-		ret = mdla_disable_regulator_and_clock(core);
-		if (ret) {
-			LOG_ERR("[mdla_%d]fail to disable regulator and clk\n",
-					core);
-			goto out;
-		}
-	}
-#endif
 	mdla_trace_tag_end();
 	mutex_unlock(&power_mutex[core]);
 
@@ -2588,10 +2178,11 @@ out:
 static int mdla_shut_down(int core)
 {
 	int ret = 0;
+
 	if (core == 0)
-	apu_power_count_enable(false, USER_MDLA);
+		apu_power_count_enable(false, USER_MDLA);
 	else if (core == 1)
-	apu_power_count_enable(false, USER_EDMA);
+		apu_power_count_enable(false, USER_EDMA);
 	apu_shut_down();
 
 
@@ -2700,6 +2291,7 @@ mdla_print_seq(s, "%s[%d], %s[%d], %s[%d]\n",
 int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 {
 	int ret = 0;
+	unsigned int lv = 0;
 
 	switch (param) {
 	case MDLA_POWER_PARAM_FIX_OPP:
@@ -2736,7 +2328,8 @@ int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 			goto out;
 		}
 
-		ret = args[0] >= opps.count;
+		lv = (unsigned int)args[0];
+		ret = lv >= opps.count;
 		if (ret) {
 			LOG_ERR("opp step(%d) is out-of-bound, count:%d\n",
 					(int)(args[0]), opps.count);
@@ -2744,12 +2337,12 @@ int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 		}
 		LOG_ERR("@@test%d\n", argc);
 
-		opps.vcore.index = opps.vcore.opp_map[args[0]];
-		opps.vvpu.index = opps.vvpu.opp_map[args[0]];
-		opps.vmdla.index = opps.vmdla.opp_map[args[0]];
-		opps.dsp.index = opps.dsp.opp_map[args[0]];
-		opps.ipu_if.index = opps.ipu_if.opp_map[args[0]];
-		opps.mdlacore.index = opps.mdlacore.opp_map[args[0]];
+		opps.vcore.index = opps.vcore.opp_map[lv];
+		opps.vvpu.index = opps.vvpu.opp_map[lv];
+		opps.vmdla.index = opps.vmdla.opp_map[lv];
+		opps.dsp.index = opps.dsp.opp_map[lv];
+		opps.ipu_if.index = opps.ipu_if.opp_map[lv];
+		opps.mdlacore.index = opps.mdlacore.opp_map[lv];
 
 		is_power_debug_lock = true;
 
@@ -2757,20 +2350,8 @@ int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 		break;
 	case MDLA_POWER_PARAM_JTAG:
 		mdla_put_power(0);
-		#if 0
-		ret = (argc == 1) ? 0 : -EINVAL;
-		if (ret) {
-			LOG_ERR("invalid argument, expected:1, received:%d\n",
-					argc);
-			goto out;
-		}
-
-		is_jtag_enabled = args[0];
-		ret = vpu_hw_enable_jtag(is_jtag_enabled);
-		#endif
 		break;
 	case MDLA_POWER_PARAM_LOCK:
-#if 0
 		ret = (argc == 1) ? 0 : -EINVAL;
 		if (ret) {
 			LOG_ERR("invalid argument, expected:1, received:%d\n",
@@ -2778,16 +2359,8 @@ int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 			goto out;
 		}
 
-		is_power_debug_lock = args[0];
-#endif
-		ret = (argc == 1) ? 0 : -EINVAL;
-		if (ret) {
-			LOG_ERR("invalid argument, expected:1, received:%d\n",
-					argc);
-			goto out;
-		}
-
-		ret = args[0] >= opps.count;
+		lv = (unsigned int)args[0];
+		ret = lv >= opps.count;
 		if (ret) {
 			LOG_ERR("opp step(%d) is out-of-bound, count:%d\n",
 					(int)(args[0]), opps.count);
@@ -2795,12 +2368,12 @@ int mdla_set_power_parameter(uint8_t param, int argc, int *args)
 		}
 		LOG_ERR("@@lock%d\n", argc);
 
-		opps.vcore.index = opps.vcore.opp_map[args[0]];
-		opps.vvpu.index = opps.vvpu.opp_map[args[0]];
-		opps.vmdla.index = opps.vmdla.opp_map[args[0]];
-		opps.dsp.index = opps.dsp.opp_map[args[0]];
-		opps.ipu_if.index = opps.ipu_if.opp_map[args[0]];
-		opps.mdlacore.index = opps.mdlacore.opp_map[args[0]];
+		opps.vcore.index = opps.vcore.opp_map[lv];
+		opps.vvpu.index = opps.vvpu.opp_map[lv];
+		opps.vmdla.index = opps.vmdla.opp_map[lv];
+		opps.dsp.index = opps.dsp.opp_map[lv];
+		opps.ipu_if.index = opps.ipu_if.opp_map[lv];
+		opps.mdlacore.index = opps.mdlacore.opp_map[lv];
 
 
 		mdla_opp_check(0, opps.dsp.index, opps.dsp.index);
@@ -2965,7 +2538,7 @@ static bool mdla_update_lock_power_parameter
 	(struct mdla_lock_power *mdla_lock_power)
 {
 	bool ret = true;
-	int i, core = -1;
+	unsigned int i, core = 0xFFFFFFFF;
 	unsigned int priority = mdla_lock_power->priority;
 
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
@@ -2975,7 +2548,7 @@ static bool mdla_update_lock_power_parameter
 		}
 	}
 
-	if (core >= MTK_MDLA_USER || core < 0) {
+	if (core >= MTK_MDLA_USER) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			mdla_lock_power->core, core, MTK_MDLA_USER);
 		ret = false;
@@ -3000,7 +2573,7 @@ static bool mdla_update_unlock_power_parameter
 	(struct mdla_lock_power *mdla_lock_power)
 {
 	bool ret = true;
-	int i, core = -1;
+	unsigned int i, core = 0xFFFFFFFF;
 	unsigned int priority = mdla_lock_power->priority;
 
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
@@ -3010,7 +2583,7 @@ static bool mdla_update_unlock_power_parameter
 		}
 	}
 
-	if (core >= MTK_MDLA_USER || core < 0) {
+	if (core >= MTK_MDLA_USER) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			mdla_lock_power->core, core, MTK_MDLA_USER);
 		ret = false;
@@ -3047,7 +2620,7 @@ uint8_t mdla_max_of(uint8_t value1, uint8_t value2)
 bool mdla_update_max_opp(struct mdla_lock_power *mdla_lock_power)
 {
 	bool ret = true;
-	int i, core = -1;
+	unsigned int i, core = 0xFFFFFFFF;
 	uint8_t first_priority = MDLA_OPP_NORMAL;
 	uint8_t first_priority_max_boost_value = 100;
 	uint8_t first_priority_min_boost_value = 0;
@@ -3065,7 +2638,7 @@ bool mdla_update_max_opp(struct mdla_lock_power *mdla_lock_power)
 		}
 	}
 
-	if (core >= MTK_MDLA_USER || core < 0) {
+	if (core >= MTK_MDLA_USER) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			mdla_lock_power->core, core, MTK_MDLA_USER);
 		ret = false;
@@ -3120,7 +2693,7 @@ bool mdla_update_max_opp(struct mdla_lock_power *mdla_lock_power)
 static int mdla_lock_set_power(struct mdla_lock_power *mdla_lock_power)
 {
 	int ret = -1;
-	int i, core = -1;
+	unsigned int i, core = 0xFFFFFFFF;
 
 	mutex_lock(&power_lock_mutex);
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
@@ -3130,7 +2703,7 @@ static int mdla_lock_set_power(struct mdla_lock_power *mdla_lock_power)
 		}
 	}
 
-	if (core >= MTK_MDLA_USER || core < 0) {
+	if (core >= MTK_MDLA_USER) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			mdla_lock_power->core, core, MTK_MDLA_USER);
 		ret = -1;
@@ -3147,14 +2720,6 @@ static int mdla_lock_set_power(struct mdla_lock_power *mdla_lock_power)
 		mutex_unlock(&power_lock_mutex);
 		return -1;
 		}
-#if 0
-	if (vpu_update_max_opp(vpu_lock_power)) {
-	power.opp_step = min_opp[core];
-	power.freq_step = min_opp[core];
-	power.core = vpu_lock_power->core;
-	ret = vpu_set_power(user, &power);
-	}
-#endif
 	mutex_unlock(&power_lock_mutex);
 	return 0;
 }
@@ -3162,7 +2727,7 @@ static int mdla_lock_set_power(struct mdla_lock_power *mdla_lock_power)
 static int mdla_unlock_set_power(struct mdla_lock_power *mdla_lock_power)
 {
 	int ret = -1;
-	int i, core = -1;
+	unsigned int i, core = 0xFFFFFFFF;
 
 	mutex_lock(&power_lock_mutex);
 	for (i = 0 ; i < MTK_MDLA_USER ; i++) {
@@ -3172,10 +2737,11 @@ static int mdla_unlock_set_power(struct mdla_lock_power *mdla_lock_power)
 		}
 	}
 
-	if (core >= MTK_MDLA_USER || core < 0) {
+	if (core >= MTK_MDLA_USER) {
 		LOG_ERR("wrong core index (0x%x/%d/%d)",
 			mdla_lock_power->core, core, MTK_MDLA_USER);
 		ret = false;
+		mutex_unlock(&power_lock_mutex);
 		return ret;
 	}
 	if (!mdla_update_unlock_power_parameter(mdla_lock_power)) {
@@ -3369,4 +2935,3 @@ int mdla_dvfs_cmd_end_shutdown(void)
 }
 
 #endif
-

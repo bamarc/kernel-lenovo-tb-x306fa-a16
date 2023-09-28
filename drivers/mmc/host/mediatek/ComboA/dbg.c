@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef pr_fmt
@@ -24,13 +16,17 @@
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
-#include <mt-plat/mtk_gpt.h>
+//#include <mt-plat/mtk_gpt.h>
 #include <mt-plat/mtk_boot_common.h>
 #include <linux/io.h>
 #include <linux/scatterlist.h>
 #include <linux/gpio.h>
+#include <linux/sched/clock.h>
 #include "mtk_sd.h"
 #include <mmc/core/core.h>
+#include <mmc/core/card.h>
+#include <mmc/core/mmc_ops.h>
+
 #include "dbg.h"
 #include "autok_dvfs.h"
 
@@ -206,8 +202,8 @@ static void msdc_init_dma_latest_address(void)
 }
 #endif
 
+#define dbg_max_cnt (4000)
 #ifdef CONFIG_MTK_MMC_DEBUG
-#define dbg_max_cnt (500)
 #ifdef MTK_MSDC_LOW_IO_DEBUG
 #define dbg_max_cnt_low_io (5000)
 #define criterion_low_io (10 * 1024) /* unit: KB/s */
@@ -219,8 +215,11 @@ struct dbg_run_host_log {
 	int type;
 	int cmd;
 	int arg;
+	int cpu;
+	unsigned long active_reqs;
 	int skip;
 };
+
 #ifdef MTK_MSDC_LOW_IO_DEBUG
 struct dbg_run_host_log_low_io {
 	int cmd;
@@ -231,6 +230,7 @@ struct dbg_run_host_log_low_io {
 	int continuous_count;
 };
 #endif
+
 struct dbg_task_log {
 	u32 address;
 	unsigned long long size;
@@ -248,22 +248,28 @@ static struct dbg_run_host_log_low_io
 	dbg_run_host_log_dat_low_io[dbg_max_cnt_low_io];
 static int dbg_host_cnt_low_io;
 #endif
+
 static struct dbg_dma_cmd_log dbg_dma_cmd_log_dat;
 static struct dbg_task_log dbg_task_log_dat[32];
 char msdc_aee_buffer[MSDC_AEE_BUFFER_SIZE];
 static int dbg_host_cnt;
 
-static unsigned int printk_cpu_test = UINT_MAX;
+static unsigned int print_cpu_test = UINT_MAX;
 
 /*
  * type 0: cmd; type 1: rsp; type 3: dma end
  * when type 3: arg 0: no data crc error; arg 1: data crc error
+ * @cpu, current CPU ID
+ * @reserved, userd for softirq dump "data_active_reqs"
  */
-inline void dbg_add_host_log(struct mmc_host *mmc, int type, int cmd, int arg)
+inline void __dbg_add_host_log(struct mmc_host *mmc, int type,
+			int cmd, int arg, int cpu, unsigned long reserved)
 {
 	unsigned long long t, tn;
 	unsigned long long nanosec_rem;
+#ifdef CONFIG_MTK_EMMC_HW_CQ
 	unsigned long flags;
+#endif
 	static int last_cmd, last_arg, skip;
 	int l_skip = 0;
 	struct msdc_host *host = mmc_priv(mmc);
@@ -276,11 +282,13 @@ inline void dbg_add_host_log(struct mmc_host *mmc, int type, int cmd, int arg)
 	if (!host || host->id != 0)
 		return;
 
-	t = cpu_clock(printk_cpu_test);
+	t = cpu_clock(print_cpu_test);
+#ifdef CONFIG_MTK_EMMC_HW_CQ
 	spin_lock_irqsave(&host->cmd_dump_lock, flags);
+#endif
 
 	switch (type) {
-	case 0: /*normal - cmd*/
+	case 0: /* normal - cmd */
 		tn = t;
 		nanosec_rem = do_div(t, 1000000000)/1000;
 		if (cmd == 44) {
@@ -304,10 +312,10 @@ inline void dbg_add_host_log(struct mmc_host *mmc, int type, int cmd, int arg)
 		if (dbg_host_cnt >= dbg_max_cnt)
 			dbg_host_cnt = 0;
 		break;
-	case 1: /*normal - rsp*/
-	case 5: /*cqhci - data*/
-	case 60: /*cqhci - dcmd*/
-	case 61: /*cqhci - dcmd rsp*/
+	case 1: /* normal -rsp */
+	case 5: /* cqhci - data */
+	case 60: /* cqhci - dcmd */
+	case 61: /* cqhci - dcmd resp */
 		nanosec_rem = do_div(t, 1000000000)/1000;
 		/*skip log if last cmd rsp are the same*/
 		if (last_cmd == cmd &&
@@ -334,6 +342,7 @@ inline void dbg_add_host_log(struct mmc_host *mmc, int type, int cmd, int arg)
 		if (dbg_host_cnt >= dbg_max_cnt)
 			dbg_host_cnt = 0;
 		break;
+
 #ifdef MTK_MSDC_LOW_IO_DEBUG
 	case 3:
 		/*
@@ -370,10 +379,44 @@ inline void dbg_add_host_log(struct mmc_host *mmc, int type, int cmd, int arg)
 			continuous_count_low_io = 0;
 		break;
 #endif
+	/* add softirq record */
+	case MAGIC_CQHCI_DBG_TYPE_SIRQ:
+		tn = t;
+		nanosec_rem = do_div(t, 1000000000)/1000;
+
+		dbg_run_host_log_dat[dbg_host_cnt].time_sec = t;
+		dbg_run_host_log_dat[dbg_host_cnt].time_usec = nanosec_rem;
+		dbg_run_host_log_dat[dbg_host_cnt].type = type;
+		dbg_run_host_log_dat[dbg_host_cnt].cmd = cmd;
+		dbg_run_host_log_dat[dbg_host_cnt].arg = arg;
+		dbg_run_host_log_dat[dbg_host_cnt].skip = l_skip;
+		dbg_run_host_log_dat[dbg_host_cnt].cpu = cpu;
+		dbg_run_host_log_dat[dbg_host_cnt].active_reqs = reserved;
+
+		dbg_host_cnt++;
+		if (dbg_host_cnt >= dbg_max_cnt)
+			dbg_host_cnt = 0;
+		break;
 	default:
 		break;
 	}
+#ifdef CONFIG_MTK_EMMC_HW_CQ
 	spin_unlock_irqrestore(&host->cmd_dump_lock, flags);
+#endif
+}
+
+/* all cases which except softirq of IO */
+void dbg_add_host_log(struct mmc_host *mmc, int type,
+		int cmd, int arg)
+{
+	__dbg_add_host_log(mmc, type, cmd, arg, -1, 0);
+}
+
+/* only used in softirq of IO (end io) */
+void dbg_add_sirq_log(struct mmc_host *mmc, int type,
+		int cmd, int arg, int cpu, unsigned long active_reqs)
+{
+	__dbg_add_host_log(mmc, type, cmd, arg, cpu, active_reqs);
 }
 
 #ifdef MTK_MSDC_LOW_IO_DEBUG
@@ -436,12 +479,14 @@ void mmc_cmd_dump(char **buff, unsigned long *size, struct seq_file *m,
 	int tag = -1;
 	int is_read, is_rel, is_fprg;
 	unsigned long long time_sec, time_usec;
-	int type, cmd, arg, skip, cnt;
+	int type, cmd, arg, skip, cnt, cpu;
+	unsigned long active_reqs;
 	struct msdc_host *host;
 	u32 dump_cnt;
 #ifdef CONFIG_MTK_EMMC_HW_CQ
 	unsigned long curr_state;
 #endif
+
 
 	if (!mmc || !mmc->card)
 		return;
@@ -463,6 +508,13 @@ void mmc_cmd_dump(char **buff, unsigned long *size, struct seq_file *m,
 		cmd = dbg_run_host_log_dat[i].cmd;
 		arg = dbg_run_host_log_dat[i].arg;
 		skip = dbg_run_host_log_dat[i].skip;
+		if (dbg_run_host_log_dat[i].type == 70) {
+			cpu = dbg_run_host_log_dat[i].cpu;
+			active_reqs = dbg_run_host_log_dat[i].active_reqs;
+		} else {
+			cpu = -1;
+			active_reqs = 0;
+		}
 		if (cmd == 44 && !type) {
 			cnt = arg & 0xffff;
 			tag = (arg >> 16) & 0x1f;
@@ -483,9 +535,9 @@ void mmc_cmd_dump(char **buff, unsigned long *size, struct seq_file *m,
 				type, cmd, arg, tag);
 		} else
 			SPREAD_PRINTF(buff, size, m,
-			"%03d [%5llu.%06llu]%2d %3d %08x (%d)\n",
+			"%03d [%5llu.%06llu]%2d %3d %08x (%d) (0x%08lx) (%d)\n",
 				j, time_sec, time_usec,
-				type, cmd, arg, skip);
+				type, cmd, arg, skip, active_reqs, cpu);
 		i--;
 		if (i < 0)
 			i = dbg_max_cnt - 1;
@@ -508,7 +560,7 @@ void mmc_cmd_dump(char **buff, unsigned long *size, struct seq_file *m,
 		"curr_state  : 0x%lx\n",
 		curr_state);
 	SPREAD_PRINTF(buff, size, m,
-		"%s %s %s %s %s %s\n",
+		"%s %s %s %s %s\n",
 		curr_state & (1 << CMDQ_STATE_ERR) ?
 			"ERR":"",
 		curr_state & (1 << CMDQ_STATE_DCMD_ACTIVE) ?
@@ -518,19 +570,20 @@ void mmc_cmd_dump(char **buff, unsigned long *size, struct seq_file *m,
 		curr_state & (1 << CMDQ_STATE_CQ_DISABLE) ?
 			"CQ_DISABLE":"",
 		curr_state & (1 << CMDQ_STATE_REQ_TIMED_OUT) ?
-			"REQ_TIMED_OUT":"",
-		curr_state & (1 << CMDQ_STATE_FETCH_QUEUE) ?
-			"FETCH_QUEUE":"");
+			"REQ_TIMED_OUT":"");
 	SPREAD_PRINTF(buff, size, m,
 		"part_curr  : %d\n",
 		mmc->card->part_curr);
-	SPREAD_PRINTF(buff, size, m,
-		"claimed(%d),claim_cnt(%d),claimer pid(%d) comm %s\n",
-		mmc->claimed, mmc->claim_cnt,
-		mmc->claimer ? mmc->claimer->pid : 0,
-		mmc->claimer ? mmc->claimer->comm : "NULL");
 #endif
+	SPREAD_PRINTF(buff, size, m,
+		"claimed(%d), claim_cnt(%d), claimer pid(%d), comm %s\n",
+		mmc->claimed, mmc->claim_cnt,
+		mmc->claimer && mmc->claimer->task ?
+			mmc->claimer->task->pid : 0,
+		mmc->claimer && mmc->claimer->task ?
+			mmc->claimer->task->comm : "NULL");
 }
+
 void msdc_dump_host_state(char **buff, unsigned long *size,
 	struct seq_file *m, struct msdc_host *host)
 {
@@ -553,7 +606,34 @@ void msdc_dump_host_state(char **buff, unsigned long *size,
 			MSDC_READ32(MSDC_DMA_CFG) & MSDC_DMA_CFG_STS,
 			host->start_dma_time, host->stop_dma_time);
 	}
+
+	/* add log description*/
+	SPREAD_PRINTF(buff, size, m,
+		"column 1   : log number(Reverse order);\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 2   : kernel time\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 3   : type(0-cmd, 1-resp, 5-cqhci cmd, 60-cqhci dcmd doorbell,");
+	SPREAD_PRINTF(buff, size, m,
+		"61-cqhci dcmd complete(irq in), 70-cqhci softirq in);\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 4&5 : cmd index&arg(1XX-task XX's task descriptor low 32bit, ");
+	SPREAD_PRINTF(buff, size, m,
+		"2XX-task XX's task descriptor high 32bit, ");
+	SPREAD_PRINTF(buff, size, m,
+		"5XX-task XX's task completion(irq in), ");
+	SPREAD_PRINTF(buff, size, m,
+		"others index-command index(non 70 type) or cmd/data error(70 type)) ");
+	SPREAD_PRINTF(buff, size, m,
+		"others arg-command arg(non 70 type) or cmdq_req->tag(70 type));\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 6   : repeat count(The role of problem analysis is low);\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 7   : record data_active_reqs;\n");
+	SPREAD_PRINTF(buff, size, m,
+		"column 8   : only record softirq's running CPU id(only for 70 type);\n");
 }
+
 static void msdc_proc_dump(struct seq_file *m, u32 id)
 {
 	struct msdc_host *host = mtk_msdc_host[id];
@@ -564,9 +644,10 @@ static void msdc_proc_dump(struct seq_file *m, u32 id)
 	}
 
 	msdc_dump_host_state(NULL, NULL, m, host);
-	mmc_cmd_dump(NULL, NULL, m, host->mmc, 500);
+	mmc_cmd_dump(NULL, NULL, m, host->mmc, dbg_max_cnt);
 	mmc_low_io_dump(NULL, NULL, m, host->mmc);
 }
+
 void get_msdc_aee_buffer(unsigned long *vaddr, unsigned long *size)
 {
 	struct msdc_host *host = mtk_msdc_host[0];
@@ -580,7 +661,7 @@ void get_msdc_aee_buffer(unsigned long *vaddr, unsigned long *size)
 
 	buff = msdc_aee_buffer;
 	msdc_dump_host_state(&buff, &free_size, NULL, host);
-	mmc_cmd_dump(&buff, &free_size, NULL, host->mmc, 500);
+	mmc_cmd_dump(&buff, &free_size, NULL, host->mmc, dbg_max_cnt);
 	mmc_low_io_dump(&buff, &free_size, NULL, host->mmc);
 	/* retrun start location */
 	*vaddr = (unsigned long)msdc_aee_buffer;
@@ -646,6 +727,17 @@ void msdc_cmdq_status_print(struct msdc_host *host, struct seq_file *m)
 	seq_printf(m, "cq_tuning_now: %d\n",
 		atomic_read(&mmc->cq_tuning_now));
 #endif
+	seq_printf(m, "host claimed : %d\n",
+		mmc->claimed);
+	seq_printf(m, "host claim cnt : %d\n",
+		mmc->claim_cnt);
+	seq_printf(m, "host claimer pid : %d\n",
+		mmc->claimer && mmc->claimer->task ?
+			mmc->claimer->task->pid : 0);
+	seq_printf(m, "host claimer comm : %s\n",
+		mmc->claimer && mmc->claimer->task ?
+			mmc->claimer->task->comm : "NULL");
+
 #if defined(CONFIG_MTK_EMMC_HW_CQ)
 	curr_state = mmc->cmdq_ctx.curr_state;
 
@@ -653,7 +745,7 @@ void msdc_cmdq_status_print(struct msdc_host *host, struct seq_file *m)
 		mmc->cmdq_ctx.active_reqs);
 	seq_printf(m, "curr_state  : 0x%lx\n",
 		curr_state);
-	seq_printf(m, "%s %s %s %s %s %s\n",
+	seq_printf(m, "%s %s %s %s %s\n",
 		curr_state & (1 << CMDQ_STATE_ERR) ?
 			"ERR":"",
 		curr_state & (1 << CMDQ_STATE_DCMD_ACTIVE) ?
@@ -663,19 +755,9 @@ void msdc_cmdq_status_print(struct msdc_host *host, struct seq_file *m)
 		curr_state & (1 << CMDQ_STATE_CQ_DISABLE) ?
 			"CQ_DISABLE":"",
 		curr_state & (1 << CMDQ_STATE_REQ_TIMED_OUT) ?
-			"REQ_TIMED_OUT":"",
-		curr_state & (1 << CMDQ_STATE_FETCH_QUEUE) ?
-			"FETCH_QUEUE":"");
+			"REQ_TIMED_OUT":"");
 	seq_printf(m, "part_curr  : %d\n",
 		mmc->card->part_curr);
-	seq_printf(m, "host claimed : %d\n",
-		mmc->claimed);
-	seq_printf(m, "host claim cnt : %d\n",
-		mmc->claim_cnt);
-	seq_printf(m, "host claimer pid : %d\n",
-		mmc->claimer ? mmc->claimer->pid : 0);
-	seq_printf(m, "host claimer comm : %s\n",
-		mmc->claimer ? mmc->claimer->comm : "NULL");
 	seq_puts(m, "hardware cq support\n");
 #endif
 
@@ -685,8 +767,8 @@ void msdc_cmdq_status_print(struct msdc_host *host, struct seq_file *m)
 #if defined(CONFIG_MTK_HW_FDE) && !defined(CONFIG_MTK_HW_FDE_AES)
 	seq_puts(m, "hardware fde support\n");
 #endif
-#if defined(CONFIG_HIE)
-	seq_puts(m, "hardware hie support\n");
+#if defined(CONFIG_MMC_CRYPTO)
+	seq_puts(m, "hardware inline crypto\n");
 #endif
 }
 
@@ -704,7 +786,7 @@ void msdc_cmdq_func(struct msdc_host *host, const int num, struct seq_file *m)
 		msdc_cmdq_status_print(host, m);
 		break;
 	case 2:
-		mmc_cmd_dump(NULL, NULL, m, host->mmc, 500);
+		mmc_cmd_dump(NULL, NULL, m, host->mmc, dbg_max_cnt);
 		break;
 #ifdef CONFIG_MTK_EMMC_HW_CQ
 	case 32:
@@ -1058,14 +1140,6 @@ void msdc_performance(u32 opcode, u32 sizes, u32 bRx, u32 ticks)
 		result->total_tx_bytes += sizes;
 
 	result->total_tc += ticks;
-#if 0
-	/* dump when total_tc > 30s */
-	if (result->total_tc >= sdio_pro_time * TICKS_ONE_MS * 1000) {
-		msdc_sdio_profile(result);
-		memset(result, 0, sizeof(struct sdio_profile));
-	}
-#endif
-
 	endtime = sched_clock();
 	if ((endtime - sdio_profiling_start) >=
 		sdio_pro_time * 1000000000) {
@@ -1184,7 +1258,7 @@ static int multi_rw_compare_core(int host_num, int read, uint address,
 	struct mmc_host *mmc;
 	int result = 0, forIndex = 0;
 #if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
-	bool cmdq_en;
+	int cmdq_en;
 	int ret;
 #endif
 
@@ -1229,17 +1303,17 @@ static int multi_rw_compare_core(int host_num, int read, uint address,
 
 	mmc = host_ctl->mmc;
 
-	mmc_get_card(mmc->card);
+	mmc_get_card(mmc->card, NULL);
 
 #if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
 	cmdq_en = !!mmc_card_cmdq(mmc->card);
 	if (cmdq_en) {
 		/* cmdq enabled, turn it off first */
-		pr_debug("[MSDC] cmdq enabled, turn it off\n");
-		ret = mmc_blk_cmdq_switch(host_ctl->mmc->card, 0);
+		pr_debug("[MSDC_DBG] cmdq enabled, turn it off\n");
+		ret = mmc_cmdq_disable(host_ctl->mmc->card);
 		if (ret) {
-			pr_notice("[MSDC] turn off cmdq en failed\n");
-			mmc_put_card(host_ctl->mmc->card);
+			pr_notice("[MSDC_DBG] turn off cmdq en failed\n");
+			mmc_put_card(host_ctl->mmc->card, NULL);
 			result = -1;
 			goto free;
 		}
@@ -1320,13 +1394,13 @@ skip_check:
 #if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
 	if (cmdq_en) {
 		pr_debug("[MSDC_DBG] turn on cmdq\n");
-		ret = mmc_blk_cmdq_switch(host_ctl->mmc->card, 1);
+		ret = mmc_cmdq_enable(host_ctl->mmc->card);
 		if (ret)
-			pr_notice("[MSDC] turn on cmdq en failed\n");
+			pr_notice("[MSDC_DBG] turn on cmdq en failed\n");
 	}
 #endif
 
-	mmc_put_card(host_ctl->mmc->card);
+	mmc_put_card(host_ctl->mmc->card, NULL);
 
 	if (msdc_cmd.error)
 		result = msdc_cmd.error;
@@ -1773,12 +1847,12 @@ static int rwThread(void *data)
 
 		i++;
 		if (i == 10000) {
-			pr_info("[***rwThread %s***]",
+			pr_info("[***%s: %s***]", __func__,
 				read_write_state == 1 ? "read" : "write");
 			i = 0;
 		}
 	}
-	pr_info("[SD_Debug]rwThread exit\n");
+	pr_info("[SD_Debug]%s exit\n", __func__);
 	return 0;
 }
 
@@ -1917,7 +1991,7 @@ static void msdc_enable_emmc_cache(struct seq_file *m,
 
 	card = host->mmc->card;
 
-	(void)mmc_get_card(card);
+	(void)mmc_get_card(card, NULL);
 
 	c_ctrl = card->ext_csd.cache_ctrl;
 
@@ -1933,7 +2007,7 @@ static void msdc_enable_emmc_cache(struct seq_file *m,
 			seq_printf(m, "msdc%d: %s cache successfully\n",
 				host->id, enable ? "enable" : "disable");
 	}
-	mmc_put_card(card);
+	mmc_put_card(card, NULL);
 }
 
 #ifdef MTK_MSDC_ERROR_TUNE_DEBUG
@@ -2105,6 +2179,7 @@ static u16 sdio_setting_offsets[] = {
 
 	0xFFFF /*as mark of end */
 };
+
 static void msdc_dump_sdio_setting(struct msdc_host *host, struct seq_file *m)
 {
 	void __iomem *base = host->base;
@@ -2227,8 +2302,7 @@ static int msdc_debug_proc_show(struct seq_file *m, void *v)
 			msdc_dump_info(NULL, 0, NULL, host->id);
 		}
 	} else if (cmd == SD_TOOL_SET_DRIVING) {
-		char *device_str = NULL;
-		char *get_set_str = NULL;
+		char *device_str, *get_set_str;
 
 		id = p2;
 		if (id >= HOST_MAX_NUM || id < 0)
@@ -2376,14 +2450,14 @@ static int msdc_debug_proc_show(struct seq_file *m, void *v)
 		}
 	} else if (cmd == SD_TOOL_MSDC_HOST_MODE) {
 		id = p2;
-		host = mtk_msdc_host[id];
 		spd_mode = p3;
 		if (id >= HOST_MAX_NUM || id < 0)
 			goto invalid_host_id;
+		host = mtk_msdc_host[id];
 		if (p1 == 1) {
-			mmc_get_card(host->mmc->card);
+			mmc_get_card(host->mmc->card, NULL);
 			msdc_set_host_mode_speed(m, host->mmc, spd_mode);
-			mmc_put_card(host->mmc->card);
+			mmc_put_card(host->mmc->card, NULL);
 		}
 		msdc_get_host_mode_speed(m, host->mmc);
 	} else if (cmd == SD_TOOL_DMA_STATUS) {
@@ -2764,16 +2838,49 @@ static int msdc_ext_csd_show(struct seq_file *m, void *v)
 #define EXT_CSD_STR_LEN 1025
 	struct msdc_host *host;
 	struct mmc_card *card;
-	u8 *ext_csd;
+	u8 *ext_csd = NULL;
 	int err, i;
+#if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
+	int cmdq_en;
+	int ret;
+#endif
 
 	host = mtk_msdc_host[0];
+	if (!host || !host->mmc || !host->mmc->card)
+		return 0;
+
 	card = host->mmc->card;
-	mmc_get_card(card);
+	mmc_get_card(card, NULL);
+
+#if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
+	cmdq_en = !!mmc_card_cmdq(card);
+	if (cmdq_en) {
+		/* cmdq enabled, turn it off first */
+		pr_debug("[%s] cmdq enabled, turn it off\n", __func__);
+		ret = mmc_cmdq_disable(card);
+		if (ret) {
+			pr_notice("[%s] turn off cmdq en failed\n", __func__);
+			mmc_put_card(card, NULL);
+			return 0;
+		}
+	}
+#endif
+
 	err = mmc_get_ext_csd(card, &ext_csd);
-	mmc_put_card(card);
+
+#if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
+	if (cmdq_en) {
+		pr_debug("[%s] turn on cmdq\n", __func__);
+		ret = mmc_cmdq_enable(card);
+		if (ret)
+			pr_notice("[%s] turn on cmdq en failed\n", __func__);
+	}
+#endif
+
+	mmc_put_card(card, NULL);
 	if (err) {
-		seq_puts(m, "mmc_get_ext_csd failed!\n");
+		pr_notice("[%s ]mmc_get_ext_csd failed!\n", __func__);
+		kfree(ext_csd);
 		return 0;
 	}
 	for (i = 0; i < 512; i++)
@@ -2782,7 +2889,6 @@ static int msdc_ext_csd_show(struct seq_file *m, void *v)
 	seq_puts(m, "\n");
 	kfree(ext_csd);
 	return 0;
-
 }
 
 static int mmc_ext_csd_open(struct inode *inode, struct file *file)
@@ -2834,6 +2940,7 @@ MSDC_PROC_SHOW(size, "%d\n", ((u32)card->ext_csd.raw_sectors[3]<<24)
 	+ ((u32)card->ext_csd.raw_sectors[2]<<16) +
 ((u32)card->ext_csd.raw_sectors[1]<<8)+((u32)card->ext_csd.raw_sectors[0]));
 
+#ifdef CONFIG_MTK_MMC_DEBUG
 static const struct file_operations *proc_fops_list[] = {
 	&cid_fops,
 	&life_time_est_typ_a_fops,
@@ -2916,4 +3023,16 @@ int msdc_debug_proc_init(void)
 #endif
 	return 0;
 }
+#else
+int msdc_debug_proc_init_bootdevice(void)
+{
+	pr_notice("[%s]: CONFIG_MTK_MMC_DEBUG is not set\n", __func__);
+	return 0;
+}
+int msdc_debug_proc_init(void)
+{
+	pr_notice("[%s]: CONFIG_MTK_MMC_DEBUG is not set\n", __func__);
+	return 0;
+}
+#endif
 EXPORT_SYMBOL_GPL(msdc_debug_proc_init);

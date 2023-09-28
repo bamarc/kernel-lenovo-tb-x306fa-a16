@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #define DEBUG 1
@@ -28,145 +20,8 @@
 #include <linux/signal.h>
 #include <trace/events/signal.h>
 
-#ifdef CONFIG_MTK_ENG_BUILD
-
-MT_DEBUG_ENTRY(log);
-static unsigned long print_num;
-static unsigned long long second = 1;
-
-static int mt_log_show(struct seq_file *m, void *v)
-{
-	SEQ_printf(m, "Print %ld lines log in %lld second in last time.\n",
-		print_num, second);
-	SEQ_printf(m,
-		"show: Please echo m n > log again. m: second, n: level.\n");
-	return 0;
-}
-
-static ssize_t mt_log_write(struct file *filp,
-				const char *ubuf,
-				size_t cnt,
-				loff_t *data)
-{
-	char buf[64];
-	unsigned long long t1 = 0, t2 = 0;
-	int level = 0;
-
-	if (cnt >= sizeof(buf))
-		return -EINVAL;
-
-	if (copy_from_user(&buf, ubuf, cnt))
-		return -EFAULT;
-
-	buf[cnt] = 0;
-
-	if (sscanf(buf, "%lld %d ", &second, &level) == 2) {
-		SEQ_printf(NULL, "will print log in level %d",
-			level);
-		SEQ_printf(NULL, " about %lld second.\n",
-			second);
-	} else {
-		SEQ_printf(NULL, "Please echo m n > log;");
-		SEQ_printf(NULL, "m: second, n: level.\n");
-		return cnt;
-	}
-	t1 = sched_clock();
-	pr_info("printk debug log: start time: %lld.\n", t1);
-	print_num = 0;
-	for (;;) {
-		t2 = sched_clock();
-		if (t2 - t1 > second * 1000000000)
-			break;
-		pr_info("printk debug log: the %ld line, time: %lld.\n",
-			print_num++, t2);
-		switch (level) {
-		case 0:
-			break;
-		case 1:
-			__delay(1);
-			break;
-		case 2:
-			__delay(5);
-			break;
-		case 3:
-			__delay(10);
-			break;
-		case 4:
-			__delay(50);
-			break;
-		case 5:
-			__delay(100);
-			break;
-		case 6:
-			__delay(200);
-			break;
-		case 7:
-			__delay(500);
-			break;
-		case 8:
-			__delay(1000);
-			break;
-		case 9:
-			msleep(20);
-			break;
-		default:
-			msleep(20);
-			break;
-		}
-	}
-
-	pr_info("mt log total write %ld line in %lld second.\n",
-		print_num, second);
-	return cnt;
-}
-#endif
-
-/* 6. reboot pid*/
-MT_DEBUG_ENTRY(pid);
-
-int reboot_pid;
-static int mt_pid_show(struct seq_file *m, void *v)
-{
-	SEQ_printf(m, "reboot pid %d.\n", reboot_pid);
-	return 0;
-}
-
-static ssize_t mt_pid_write(struct file *filp, const char *ubuf,
-	   size_t cnt, loff_t *data)
-{
-	char buf[10];
-	unsigned long val = 0;
-	int ret;
-	struct task_struct *tsk;
-
-	if (cnt >= sizeof(buf)) {
-		pr_debug("mt_pid input stream size to large.\n");
-		return -EINVAL;
-	}
-
-	if (copy_from_user(&buf, ubuf, cnt))
-		return -EFAULT;
-	buf[cnt] = 0;
-	ret = kstrtoul(buf, 10, &val);
-
-	reboot_pid = val;
-	if (reboot_pid > PID_MAX_DEFAULT) {
-		pr_debug("get reboot pid error %d.\n", reboot_pid);
-		reboot_pid = 0;
-		return -EFAULT;
-	}
-	pr_debug("get reboot pid: %d.\n", reboot_pid);
-
-	if (reboot_pid > 1) {
-		tsk = find_task_by_vpid(reboot_pid);
-		if (tsk != NULL)
-			pr_info("Reboot Process(%s:%d).\n",
-				tsk->comm, tsk->pid);
-	}
-
-	return cnt;
-
-}
+//#define MTK_DEATH_SIGNAL_LOG
+//#define MTK_FORK_EXIT_LOG
 
 #define STORE_SIGINFO(_errno, _code, info)			\
 	do {							\
@@ -183,6 +38,7 @@ static ssize_t mt_pid_write(struct file *filp, const char *ubuf,
 		}						\
 	} while (0)
 
+#define SIGNAL_DELIVER_RES_LEN 5
 static const char * const signal_deliver_results[] = {
 	"delivered",
 	"ignored",
@@ -199,6 +55,10 @@ enum {
 	SI_DELIVER  = (1 << 1),
 } SI_LOG_MASK;
 
+#ifndef TASK_STATE_TO_CHAR_STR
+#define TASK_STATE_TO_CHAR_STR "RSDTtXZxKWPNn"
+#endif
+
 static const char stat_nam[] = TASK_STATE_TO_CHAR_STR;
 static unsigned int enabled_signal_log;
 
@@ -207,17 +67,21 @@ static void probe_signal_generate(void *ignore, int sig, struct siginfo *info,
 {
 	unsigned int state = task->state ? __ffs(task->state) + 1 : 0;
 	int errno, code;
-
+	bool res_state = true;
 	/*
 	 * only log delivered signals
 	 */
 	STORE_SIGINFO(errno, code, info);
-	pr_debug("[signal][%d:%s]generate sig %d",
-		 current->pid, current->comm, sig);
-	pr_debug(" to [%d:%s:%c] errno=%d code=%d grp=%d res=%s\n",
+
+	if (result < 0 || result >= SIGNAL_DELIVER_RES_LEN)
+		res_state = false;
+
+	printk_deferred("[signal][%d:%s]generate sig %d to [%d:%s:%c] errno=%d code=%d grp=%d res=%s\n",
+		current->pid, current->comm, sig,
 		task->pid, task->comm,
 		state < sizeof(stat_nam) - 1 ? stat_nam[state] : '?',
-		errno, code, group, signal_deliver_results[result]);
+		errno, code, group,
+		res_state ? signal_deliver_results[result] : "?");
 }
 
 static void probe_signal_deliver(void *ignore, int sig, struct siginfo *info,
@@ -226,18 +90,12 @@ static void probe_signal_deliver(void *ignore, int sig, struct siginfo *info,
 	int errno, code;
 
 	STORE_SIGINFO(errno, code, info);
-	pr_debug("[signal]sig %d delivered to [%d:%s]",
-		sig,
-		current->pid,
-		current->comm);
-	pr_debug(" errno=%d code=%d sa_handler=%lx sa_flags=%lx\n",
-		errno,
-		code,
-		(unsigned long)ka->sa.sa_handler,
-		ka->sa.sa_flags);
-
+	printk_deferred("[signal]sig %d delivered to [%d:%s] errno=%d code=%d sa_handler=%lx sa_flags=%lx\n",
+			sig, current->pid, current->comm, errno, code,
+			(unsigned long)ka->sa.sa_handler, ka->sa.sa_flags);
 }
 
+#ifdef MTK_DEATH_SIGNAL_LOG
 static void probe_death_signal(void *ignore, int sig, struct siginfo *info,
 		struct task_struct *task, int _group, int result)
 {
@@ -283,7 +141,8 @@ static void probe_death_signal(void *ignore, int sig, struct siginfo *info,
 			return;
 
 		state = task->state ? __ffs(task->state) + 1 : 0;
-		pr_debug("[signal][%d:%s]send death sig %d to[%d:%s:%c]\n",
+
+		printk_deferred("[signal][%d:%s]send death sig %d to[%d:%s:%c]\n",
 			 current->pid, current->comm,
 			 sig, task->pid, task->comm,
 			 state < sizeof(stat_nam) - 1 ? stat_nam[state] : '?');
@@ -298,14 +157,15 @@ static void probe_death_signal(void *ignore, int sig, struct siginfo *info,
 			return;
 
 		state = task->state ? __ffs(task->state) + 1 : 0;
-		pr_debug("[signal][%d:%s]send %s sig %d to[%d:%s:%c]\n",
+
+		printk_deferred("[signal][%d:%s]send %s sig %d to[%d:%s:%c]\n",
 			 current->pid, current->comm,
 			 (sig == SIGCONT) ? "continue" : "stop",
 			 sig, task->pid, task->comm,
 			 state < sizeof(stat_nam) - 1 ? stat_nam[state] : '?');
 	}
 }
-
+#endif
 static int mt_signal_log_show(struct seq_file *m, void *v)
 {
 	SEQ_printf(m, "%d: debug message for signal being generated\n",
@@ -356,9 +216,12 @@ static void __init init_signal_log(void)
 		register_trace_signal_generate(probe_signal_generate, NULL);
 	if (enabled_signal_log & SI_DELIVER)
 		register_trace_signal_deliver(probe_signal_deliver, NULL);
+#ifdef MTK_DEATH_SIGNAL_LOG
 	register_trace_signal_generate(probe_death_signal, NULL);
+#endif
 }
 
+#ifdef MTK_FORK_EXIT_LOG
 /* 8. fork & exit logs */
 #include <trace/events/sched.h>
 
@@ -458,6 +321,7 @@ static void __init init_fork_exit_log(void)
 		register_trace_sched_process_exit(probe_sched_process_exit,
 			NULL);
 }
+#endif
 
 /*-------------------------------------------------------------------*/
 static int __init init_mtsched_prof(void)
@@ -466,25 +330,19 @@ static int __init init_mtsched_prof(void)
 
 	if (!proc_mkdir("mtprof", NULL))
 		return -1;
-	pe = proc_create("mtprof/reboot_pid", 0660, NULL, &mt_pid_fops);
-	if (!pe)
-		return -ENOMEM;
 	init_signal_log();
 	pe = proc_create("mtprof/signal_log", 0664, NULL, &mt_signal_log_fops);
 	if (!pe)
 		return -ENOMEM;
 
+#ifdef MTK_FORK_EXIT_LOG
 	init_fork_exit_log();
 	pe = proc_create("mtprof/fork_exit_log", 0664, NULL,
 		&mt_fork_exit_log_fops);
 	if (!pe)
 		return -ENOMEM;
-
-#ifdef CONFIG_MTK_ENG_BUILD
-	pe = proc_create("mtprof/log", 0664, NULL, &mt_log_fops);
-	if (!pe)
-		return -ENOMEM;
 #endif
+
 	return 0;
 }
 

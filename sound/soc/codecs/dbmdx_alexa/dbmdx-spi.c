@@ -750,7 +750,7 @@ static void spi_transport_enable(struct dbmdx_private *p, bool enable)
 	if (enable) {
 
 #ifdef CONFIG_PM_WAKELOCKS
-		__pm_stay_awake(&spi_p->ps_nosuspend_wl);
+		__pm_stay_awake(spi_p->ps_nosuspend_wl);
 #endif
 		ret = wait_event_interruptible(dbmdx_wq,
 			spi_p->interface_enabled);
@@ -770,7 +770,7 @@ static void spi_transport_enable(struct dbmdx_private *p, bool enable)
 			msleep(DBMDX_MSLEEP_SPI_WAKEUP);
 	} else {
 #ifdef CONFIG_PM_WAKELOCKS
-		__pm_relax(&spi_p->ps_nosuspend_wl);
+		__pm_relax(spi_p->ps_nosuspend_wl);
 #endif
 		p->wakeup_release(p);
 	}
@@ -1146,7 +1146,11 @@ int spi_common_probe(struct spi_device *client)
 		goto out_err_mem_free1;
 
 #ifdef CONFIG_PM_WAKELOCKS
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	p->ps_nosuspend_wl = wakeup_source_register(p->dev, "dbmdx_nosuspend_wakelock_spi");
+#else
 	wakeup_source_init(&p->ps_nosuspend_wl, "dbmdx_nosuspend_wakelock_spi");
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #endif
 
 	/* fill in chip interface functions */
@@ -1198,7 +1202,11 @@ int spi_common_remove(struct spi_device *client)
 	struct dbmdx_spi_private *p = (struct dbmdx_spi_private *)ci->pdata;
 
 #ifdef CONFIG_PM_WAKELOCKS
+#ifdef    USE_KERNEL_ABOVE_4_17_XX
+	wakeup_source_unregister(p->ps_nosuspend_wl);
+#else
 	wakeup_source_trash(&p->ps_nosuspend_wl);
+#endif /* USE_KERNEL_ABOVE_4_17_XX */
 #endif
 	kfree(p->pdata->send);
 	kfree(p->pdata->recv);

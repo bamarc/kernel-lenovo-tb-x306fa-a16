@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef TMEM_DEVICE_H
@@ -47,19 +39,15 @@ struct profile_data_context {
 #endif
 
 enum TRUSTED_MEM_TYPE {
-	TRUSTED_MEM_PHYICAL_START = 0,
-	TRUSTED_MEM_SVP = TRUSTED_MEM_PHYICAL_START,
+	TRUSTED_MEM_START = 0,
+	TRUSTED_MEM_SVP = TRUSTED_MEM_START,
 	TRUSTED_MEM_PROT = 1,
 	TRUSTED_MEM_WFD = 2,
 	TRUSTED_MEM_HAPP = 3,
 	TRUSTED_MEM_HAPP_EXTRA = 4,
 	TRUSTED_MEM_SDSP = 5,
 	TRUSTED_MEM_SDSP_SHARED = 6,
-	TRUSTED_MEM_PHYSICAL_END = TRUSTED_MEM_SDSP_SHARED,
-
-	TRUSTED_MEM_VIRT_START = 7,
-	TRUSTED_MEM_SVP_VIRT_2D_FR = TRUSTED_MEM_VIRT_START,
-	TRUSTED_MEM_VIRT_END = TRUSTED_MEM_SVP_VIRT_2D_FR,
+	TRUSTED_MEM_2D_FR = 7,
 
 	TRUSTED_MEM_MAX = 8,
 	TRUSTED_MEM_INVALID = 0xFFFFFFFF
@@ -89,52 +77,52 @@ struct trusted_driver_cmd_params {
 };
 
 struct trusted_driver_operations {
-	int (*session_open)(void **peer_data, void *priv);
-	int (*session_close)(void *peer_data, void *priv);
+	int (*session_open)(void **peer_data, void *dev_desc);
+	int (*session_close)(void *peer_data, void *dev_desc);
 	int (*memory_alloc)(u32 alignment, u32 size, u32 *refcount,
 			    u32 *sec_handle, u8 *owner, u32 id, u32 clean,
-			    void *peer_data, void *priv);
+			    void *peer_data, void *dev_desc);
 	int (*memory_free)(u32 sec_handle, u8 *owner, u32 id, void *peer_data,
 			   void *priv);
-	int (*memory_grant)(u64 pa, u32 size, void *peer_data, void *priv);
-	int (*memory_reclaim)(void *peer_data, void *priv);
+	int (*memory_grant)(u64 pa, u32 size, void *peer_data, void *dev_desc);
+	int (*memory_reclaim)(void *peer_data, void *dev_desc);
 	int (*invoke_cmd)(struct trusted_driver_cmd_params *invoke_params,
-			  void *peer_data, void *priv);
+			  void *peer_data, void *dev_desc);
 };
 
 struct ssmr_operations {
-	int (*offline)(u64 *pa, u32 *size, u32 feat, void *priv);
-	int (*online)(u32 feat, void *priv);
+	int (*offline)(u64 *pa, u32 *size, u32 feat, void *dev_desc);
+	int (*online)(u32 feat, void *dev_desc);
 };
 
 struct peer_mgr_desc {
 	int (*mgr_sess_open)(struct trusted_driver_operations *drv_ops,
 			     struct trusted_peer_session *sess_data,
-			     void *peer_priv);
+			     void *dev_desc);
 	int (*mgr_sess_close)(bool keep_alive,
 			      struct trusted_driver_operations *drv_ops,
 			      struct trusted_peer_session *sess_data,
-			      void *peer_priv);
+			      void *dev_desc);
 	int (*mgr_sess_mem_alloc)(u32 alignment, u32 size, u32 *refcount,
 				  u32 *sec_handle, u8 *owner, u32 id, u32 clean,
 				  struct trusted_driver_operations *drv_ops,
 				  struct trusted_peer_session *sess_data,
-				  void *peer_priv);
+				  void *dev_desc);
 	int (*mgr_sess_mem_free)(u32 sec_handle, u8 *owner, u32 id,
 				 struct trusted_driver_operations *drv_ops,
 				 struct trusted_peer_session *sess_data,
-				 void *peer_priv);
+				 void *dev_desc);
 	int (*mgr_sess_mem_add)(u64 pa, u32 size,
 				struct trusted_driver_operations *drv_ops,
 				struct trusted_peer_session *sess_data,
-				void *peer_priv);
+				void *dev_desc);
 	int (*mgr_sess_mem_remove)(struct trusted_driver_operations *drv_ops,
 				   struct trusted_peer_session *sess_data,
-				   void *peer_priv);
+				   void *dev_desc);
 	int (*mgr_sess_invoke_cmd)(
 		struct trusted_driver_cmd_params *invoke_params,
 		struct trusted_driver_operations *drv_ops,
-		struct trusted_peer_session *sess_data, void *peer_priv);
+		struct trusted_peer_session *sess_data, void *dev_desc);
 	struct trusted_peer_session peer_mgr_data;
 };
 
@@ -171,14 +159,14 @@ struct profile_mgr_desc {
 	struct profile_data_context data;
 	struct ssmr_operations *profiled_ssmr_ops;
 	struct trusted_driver_operations *profiled_peer_ops;
-	void *profiled_peer_priv;
+	void *profiled_dev_desc;
 };
 #endif
 
 struct trusted_mem_device {
 	struct ssmr_operations *ssmr_ops;
 	struct trusted_driver_operations *peer_ops;
-	void *peer_priv;
+	void *dev_desc;
 
 	struct peer_mgr_desc *peer_mgr;
 	struct region_mgr_desc *reg_mgr;
@@ -192,8 +180,6 @@ struct trusted_mem_device {
 #ifdef TCORE_PROFILING_SUPPORT
 	struct profile_mgr_desc *profile_mgr;
 #endif
-
-	void *shared_trusted_mem_device;
 };
 
 #endif /* end of TMEM_DEVICE_H */

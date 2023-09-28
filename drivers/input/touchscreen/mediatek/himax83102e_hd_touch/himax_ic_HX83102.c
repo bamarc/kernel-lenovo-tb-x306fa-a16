@@ -1908,6 +1908,11 @@ static int himax_hx83102_remove(void)
 static int __init himax_hx83102_init(void)
 {
 	int ret = 0;
+	I("lcm_detect_name %s\n", lcm_detect_name);
+	if ( !lcm_detect_name || !strcmp(lcm_detect_name, "mipi_nt36523a_inx_video_800p")) {
+		I("%s:lcm is not himax\n", __func__);
+		return -1;
+	}
 
 	I("%s\n", __func__);
 	ret = himax_hx83102_probe();
@@ -1919,7 +1924,7 @@ static void __exit himax_hx83102_exit(void)
 	himax_hx83102_remove();
 }
 
-module_init(himax_hx83102_init);
+late_initcall(himax_hx83102_init);
 module_exit(himax_hx83102_exit);
 
 MODULE_DESCRIPTION("HIMAX HX83102 touch driver");

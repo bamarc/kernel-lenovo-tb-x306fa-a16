@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -81,27 +73,6 @@ EXPORT_SYMBOL(upower_update_degree_by_eem);
 /* for EAS to get pointer of tbl */
 struct upower_tbl_info **upower_get_tbl(void)
 {
-#if 0
-	struct upower_tbl_info *ptr;
-	#ifdef UPOWER_PROFILE_API_TIME
-	upower_get_start_time_us(GET_TBL_PTR);
-	#endif
-
-	#ifdef UPOWER_RCU_LOCK
-	upower_read_lock();
-	ptr = rcu_dereference(p_upower_tbl_infos);
-	upower_read_unlock();
-	#else
-	ptr = p_upower_tbl_infos;
-	#endif
-
-	#ifdef UPOWER_PROFILE_API_TIME
-	upower_get_diff_time_us(GET_TBL_PTR);
-	print_diff_results(GET_TBL_PTR);
-	#endif
-
-	return ptr;
-#endif
 	return &p_upower_tbl_infos;
 
 }

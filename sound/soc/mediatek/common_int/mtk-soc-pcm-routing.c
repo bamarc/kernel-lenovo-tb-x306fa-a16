@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /****************************************************************************
@@ -82,7 +71,7 @@
 
 static int mtk_afe_routing_probe(struct platform_device *pdev);
 static int mtk_routing_pcm_close(struct snd_pcm_substream *substream);
-static int mtk_afe_routing_platform_probe(struct snd_soc_platform *platform);
+static int mtk_afe_routing_component_probe(struct snd_soc_component *component);
 
 static int mDac_Sinegen = 27; /* "OFF" */
 static const char *const DAC_DL_SINEGEN[] = {
@@ -880,16 +869,18 @@ static int mtk_routing_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 }
 
 static int mtk_routing_pcm_copy(struct snd_pcm_substream *substream,
-				int channel, snd_pcm_uframes_t pos,
-				void __user *dst, snd_pcm_uframes_t count)
+				int channel,
+				unsigned long pos,
+				void __user *buf,
+				unsigned long bytes)
 {
-	count = count << 2;
 	return 0;
 }
 
 static int mtk_routing_pcm_silence(struct snd_pcm_substream *substream,
-				   int channel, snd_pcm_uframes_t pos,
-				   snd_pcm_uframes_t count)
+				   int channel,
+				   unsigned long pos,
+				   unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -931,38 +922,44 @@ static struct snd_pcm_ops mtk_afe_ops = {
 	.hw_free = mtk_routing_pcm_hw_free,
 	.prepare = mtk_routing_pcm_prepare,
 	.trigger = mtk_routing_pcm_trigger,
-	.copy = mtk_routing_pcm_copy,
-	.silence = mtk_routing_pcm_silence,
+	.copy_user = mtk_routing_pcm_copy,
+	.fill_silence = mtk_routing_pcm_silence,
 	.page = mtk_routing_pcm_page,
 };
 
-static struct snd_soc_platform_driver mtk_soc_routing_platform = {
-	.ops = &mtk_afe_ops, .probe = mtk_afe_routing_platform_probe,
+static struct snd_soc_component_driver mtk_soc_routing_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_afe_ops,
+	.probe = mtk_afe_routing_component_probe,
 };
 
 static int mtk_afe_routing_probe(struct platform_device *pdev)
 {
-	pr_debug("mtk_afe_routing_probe\n");
+	pr_debug("%s\n", __func__);
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_ROUTING_PCM);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
-	return snd_soc_register_platform(&pdev->dev, &mtk_soc_routing_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_routing_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_afe_routing_platform_probe(struct snd_soc_platform *platform)
+static int mtk_afe_routing_component_probe(struct snd_soc_component *component)
 {
-	pr_debug("mtk_afe_routing_platform_probe\n");
+	pr_debug("%s\n", __func__);
 
 	/* add  controls */
-	snd_soc_add_platform_controls(platform, Audio_snd_routing_controls,
+	snd_soc_add_component_controls(component, Audio_snd_routing_controls,
 				      ARRAY_SIZE(Audio_snd_routing_controls));
-	snd_soc_add_platform_controls(platform, Afe_Anc_controls,
+	snd_soc_add_component_controls(component, Afe_Anc_controls,
 				      ARRAY_SIZE(Afe_Anc_controls));
 	/*Auddrv_Devtree_Init();*/
 	return 0;
@@ -971,7 +968,7 @@ static int mtk_afe_routing_platform_probe(struct snd_soc_platform *platform)
 static int mtk_afe_routing_remove(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

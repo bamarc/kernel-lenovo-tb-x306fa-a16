@@ -1,12 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * RNDIS MSG parser
  *
  * Authors:	Benedikt Spranger, Pengutronix
  *		Robert Schwebel, Pengutronix
- *
- *              This program is free software; you can redistribute it and/or
- *              modify it under the terms of the GNU General Public License
- *              version 2, as published by the Free Software Foundation.
  *
  *		This software was originally developed in conformance with
  *		Microsoft's Remote NDIS Specification License Agreement.
@@ -42,13 +39,6 @@
 
 #include "rndis.h"
 
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-#include "port_ipc.h"
-#include "ccci_ipc_task_ID.h"
-#include "ccci_ipc_msg_id.h"
-#include "mtk_gadget.h"
-#endif
-
 int rndis_ul_max_pkt_per_xfer_rcvd;
 module_param(rndis_ul_max_pkt_per_xfer_rcvd, int, 0444);
 MODULE_PARM_DESC(rndis_ul_max_pkt_per_xfer_rcvd,
@@ -58,8 +48,6 @@ int rndis_ul_max_xfer_size_rcvd;
 module_param(rndis_ul_max_xfer_size_rcvd, int, 0444);
 MODULE_PARM_DESC(rndis_ul_max_xfer_size_rcvd,
 		"Max size of bus transfer received");
-
-
 /* The driver for your USB chip needs to support ep0 OUT to work with
  * RNDIS, plus all three CDC Ethernet endpoints (interrupt not optional).
  *
@@ -67,13 +55,9 @@ MODULE_PARM_DESC(rndis_ul_max_xfer_size_rcvd,
  * and will be happier if you provide the host_addr module parameter.
  */
 
-#if 1
 static int rndis_debug = 0;
 module_param(rndis_debug, uint, 0644);
 MODULE_PARM_DESC (rndis_debug, "enable debugging");
-#else
-#define rndis_debug		0
-#endif
 
 #ifdef CONFIG_USB_GADGET_DEBUG_FILES
 
@@ -97,8 +81,7 @@ static const struct file_operations rndis_proc_fops;
 #endif /* CONFIG_USB_GADGET_DEBUG_FILES */
 
 /* supported OIDs */
-static const u32 oid_supported_list[] =
-{
+static const u32 oid_supported_list[] = {
 	/* the general stuff */
 	RNDIS_OID_GEN_SUPPORTED_LIST,
 	RNDIS_OID_GEN_HARDWARE_STATUS,
@@ -187,192 +170,6 @@ static const u32 oid_supported_list[] =
 
 #define RNDIS_DBG(fmt, args...) pr_notice("RNDIS,%s, " fmt, __func__, ## args)
 
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-
-struct md_ep0_data {
-	struct work_struct	ep0_work;
-	struct list_head	msg_queue;
-	spinlock_t	lock;
-};
-
-struct md_ep0_msg {
-	struct list_head	list;
-	ufpm_send_md_ep0_msg_t	*msg;
-	u32	msg_id;
-};
-
-static struct md_ep0_data md_ep0_data_par;
-
-static int send_md_ep0_msg(ufpm_send_md_ep0_msg_t *req, u32 msg_id)
-{
-	struct ipc_ilm ilm;
-	struct local_para *p_local_para = NULL;
-
-	pr_debug("%s\n", __func__);
-
-	memset(&ilm, 0, sizeof(ilm));
-	p_local_para = kzalloc(sizeof(struct local_para) +
-		sizeof(ufpm_send_md_ep0_msg_t), GFP_KERNEL);
-
-	if (p_local_para == NULL)
-		return -ENOMEM;
-
-	p_local_para->msg_len = sizeof(struct local_para) +
-		sizeof(ufpm_send_md_ep0_msg_t);
-	memcpy(p_local_para->data, req, sizeof(ufpm_send_md_ep0_msg_t));
-
-	ilm.src_mod_id = AP_MOD_USB;
-	ilm.dest_mod_id = MD_MOD_UFPM;
-	ilm.msg_id = msg_id;
-	ilm.local_para_ptr = p_local_para;
-
-	#if 0
-	if (p_local_para->msg_len) {
-		int i;
-
-		pr_debug("msg_len=%d, data=0x", p_local_para->msg_len);
-
-		for (i = 0; i < p_local_para->msg_len; i++)
-			pr_debug("%02x ", *((u8 *)p_local_para->data + i));
-
-		pr_debug("\n");
-	}
-	#endif
-
-	ccci_ipc_send_ilm(0, &ilm);
-	kfree(p_local_para);
-
-	return 0;
-}
-
-static void rndis_send_md_ep0_handler(struct work_struct *work)
-{
-	md_ep0_data *ep0_data = container_of(work, md_ep0_data, ep0_work);
-	struct md_ep0_msg *ep0_msg;
-	unsigned long flags;
-
-
-	while (!list_empty(&ep0_data->msg_queue)) {
-
-		spin_lock_irqsave(&ep0_data->lock, flags);
-		ep0_msg = list_first_entry(&ep0_data->msg_queue,
-							 md_ep0_msg, list);
-		list_del(&ep0_msg->list);
-		spin_unlock_irqrestore(&ep0_data->lock, flags);
-
-		pr_debug("%s: mas_id=0x%x\n", __func__, ep0_msg->msg_id);
-
-		send_md_ep0_msg(ep0_msg->msg, ep0_msg->msg_id);
-
-		kfree(ep0_msg->msg);
-		kfree(ep0_msg);
-	}
-}
-
-static int rndis_send_md_ep0_msg(u8 *buf, struct usb_ctrlrequest *ctrl_req,
-					u32 msg_id, u32 buf_len)
-{
-	struct md_ep0_msg *ep0_msg;
-	ufpm_send_md_ep0_msg_t *msg;
-
-	ep0_msg = kzalloc(sizeof(md_ep0_msg), GFP_ATOMIC);
-	if (!ep0_msg)
-		return -ENOMEM;
-
-	msg = kzalloc(sizeof(ufpm_send_md_ep0_msg_t), GFP_ATOMIC);
-	if (!msg) {
-		kfree(ep0_msg);
-		return -ENOMEM;
-	}
-
-	#if 0
-	if (buf_len) {
-		int i;
-
-		pr_debug("buf_len=%d, buf=0x", buf_len);
-
-		for (i = 0; i < buf_len; i++)
-			pr_debug("%02x ", *((u8 *)buf+i));
-
-		pr_debug("\n");
-	}
-	#endif
-
-	msg->mode = UFPM_FUNC_MODE_TETHER;
-	memcpy(msg->pBuffer, ctrl_req, sizeof(struct usb_ctrlrequest));
-	memcpy(msg->pBuffer + sizeof(struct usb_ctrlrequest),
-		   buf, buf_len);
-
-	ep0_msg->msg = msg;
-	ep0_msg->msg_id = msg_id;
-
-	spin_lock(&md_ep0_data_par.lock);
-	list_add_tail(&ep0_msg->list, &md_ep0_data_par.msg_queue);
-	spin_unlock(&md_ep0_data_par.lock);
-	schedule_work(&md_ep0_data_par.ep0_work);
-	return 0;
-}
-
-rndis_resp_t *rndis_add_md_response(struct rndis_params *params,
-					u32 length)
-{
-	return rndis_add_response(params, length);
-}
-
-void rndis_get_pkt_info(struct rndis_params *params, u32 *maxPacketsPerTransfer,
-			u32 *maxTransferSize)
-{
-	*maxPacketsPerTransfer = cpu_to_le32(params->max_pkt_per_xfer);
-	*maxTransferSize = cpu_to_le32(params->max_pkt_per_xfer *
-		(params->dev->mtu
-		+ sizeof(struct ethhdr)
-		+ sizeof(struct rndis_packet_msg_type)
-		+ 22));
-}
-
-void rndis_get_net_stats(struct rndis_params *params, tethering_net_stats_t
-			*net_stats)
-{
-	struct net_device *net;
-	struct rtnl_link_stats64 temp;
-	const struct rtnl_link_stats64 *stats;
-
-	net = params->dev;
-	stats = dev_get_stats(net, &temp);
-
-	if (stats) {
-		net_stats->rx_packets = stats->rx_packets;
-		net_stats->tx_packets = stats->tx_packets;
-		net_stats->rx_errors = stats->rx_errors;
-		net_stats->tx_errors = stats->tx_errors;
-		net_stats->rx_dropped = stats->rx_dropped;
-		net_stats->tx_dropped = stats->tx_dropped;
-		net_stats->rx_frame_errors = stats->rx_frame_errors;
-	}
-}
-
-void rndis_set_net_stats(struct rndis_params *params, tethering_net_stats_t
-			*net_stats)
-{
-	struct net_device *net;
-	struct rtnl_link_stats64 temp;
-	struct rtnl_link_stats64 *stats;
-
-	net = params->dev;
-	stats = dev_get_stats(net, &temp);
-
-	if (stats) {
-		stats->rx_packets = net_stats->rx_packets;
-		stats->tx_packets = net_stats->tx_packets;
-		stats->rx_errors = net_stats->rx_errors;
-		stats->tx_errors = net_stats->tx_errors;
-		stats->rx_dropped = net_stats->rx_dropped;
-		stats->tx_dropped = net_stats->tx_dropped;
-		stats->rx_frame_errors = net_stats->rx_frame_errors;
-	}
-}
-#endif
-
 /* NDIS Functions */
 static int gen_ndis_query_resp(struct rndis_params *params, u32 OID, u8 *buf,
 			       unsigned buf_len, rndis_resp_t *r)
@@ -408,7 +205,6 @@ static int gen_ndis_query_resp(struct rndis_params *params, u32 OID, u8 *buf,
 
 	net = params->dev;
 	stats = dev_get_stats(net, &temp);
-
 	if (rndis_debug)
 		RNDIS_DBG("OID is 0x%x\n", OID);
 
@@ -684,12 +480,13 @@ static int gen_ndis_query_resp(struct rndis_params *params, u32 OID, u8 *buf,
 		break;
 
 	default:
-		pr_warning("%s: query unknown OID 0x%08X\n",
+		pr_debug("%s: query unknown OID 0x%08X\n",
 			 __func__, OID);
 	}
 	if (retval < 0) {
 		length = 0;
-		RNDIS_DBG("bad gen_ndis_query_resp, retval is %d\n", retval);
+		RNDIS_DBG("%s, retval is %d\n",
+				__func__, retval);
 	}
 
 	resp->InformationBufferLength = cpu_to_le32(length);
@@ -720,7 +517,6 @@ static int gen_ndis_set_resp(struct rndis_params *params, u32 OID,
 				get_unaligned_le32(&buf[i + 12]));
 		}
 	}
-
 	if (rndis_debug)
 		RNDIS_DBG("OID is 0x%x\n", OID);
 
@@ -761,13 +557,12 @@ static int gen_ndis_set_resp(struct rndis_params *params, u32 OID,
 		break;
 
 	default:
-		pr_warning("%s: set unknown OID 0x%08X, size %d\n",
-			 __func__, OID, buf_len);
+		pr_warn("%s: set unknown OID 0x%08X, size %d\n",
+			__func__, OID, buf_len);
 	}
 
 	if (retval)
 		RNDIS_DBG("retval is %d\n", retval);
-
 	return retval;
 }
 
@@ -856,7 +651,7 @@ static int rndis_query_response(struct rndis_params *params,
 }
 
 static int rndis_set_response(struct rndis_params *params,
-				rndis_set_msg_type *buf)
+			      rndis_set_msg_type *buf)
 {
 	u32 BufLength, BufOffset;
 	rndis_set_cmplt_type *resp;
@@ -864,7 +659,7 @@ static int rndis_set_response(struct rndis_params *params,
 
 	r = rndis_add_response(params, sizeof(rndis_set_cmplt_type));
 	if (!r) {
-		pr_info("rndis_set_response, rndis_add_response return NULL\n");
+		pr_info("%s, rndis_add_response return NULL\n", __func__);
 		return -ENOMEM;
 	}
 	resp = (rndis_set_cmplt_type *)r->buf;
@@ -909,7 +704,6 @@ static int rndis_reset_response(struct rndis_params *params,
 	/* drain the response queue */
 	while ((xbuf = rndis_get_next_response(params, &length)))
 		rndis_free_response(params, xbuf);
-
 	rndis_test_reset_msg_cnt++;
 
 	r = rndis_add_response(params, sizeof(rndis_reset_cmplt_type));
@@ -1020,9 +814,6 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 {
 	u32 MsgType, MsgLength, MsgID;
 	__le32 *tmp;
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-	struct f_rndis *rndis;
-#endif
 
 	if (!buf)
 		return -ENOMEM;
@@ -1031,7 +822,6 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 	MsgType   = get_unaligned_le32(tmp++);
 	MsgLength = get_unaligned_le32(tmp++);
 	MsgID = get_unaligned_le32(tmp++);
-
 	if (rndis_debug)
 		RNDIS_DBG("MsgType is %d, RequestID is 0x%x\n",
 				MsgType, MsgID);
@@ -1039,10 +829,6 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 
 	if (!params)
 		return -ENOTSUPP;
-
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-	rndis = (struct f_rndis *)(params->v);
-#endif
 
 	/* NOTE: RNDIS is *EXTREMELY* chatty ... Windows constantly polls for
 	 * rx/tx statistics and link status, in addition to KEEPALIVE traffic
@@ -1060,14 +846,6 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 	case RNDIS_MSG_HALT:
 		pr_debug("%s: RNDIS_MSG_HALT\n",
 			__func__);
-
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-		if (rndis->direct_state == DIRECT_STATE_ACTIVATED) {
-			rndis_send_md_ep0_msg(buf, &rndis->ctrl_req,
-					IPC_MSG_ID_UFPM_SEND_MD_USB_EP0_IND,
-					MsgLength);
-		}
-#endif
 		params->state = RNDIS_UNINITIALIZED;
 		if (params->dev) {
 			netif_carrier_off(params->dev);
@@ -1076,50 +854,17 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 		return 0;
 
 	case RNDIS_MSG_QUERY:
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-		if (rndis->direct_state == DIRECT_STATE_ACTIVATED) {
-			return rndis_send_md_ep0_msg(buf, &rndis->ctrl_req,
-					IPC_MSG_ID_UFPM_SEND_MD_USB_EP0_REQ,
-					MsgLength);
-		} else {
-			return rndis_query_response(params,
-						(rndis_query_msg_type *)buf);
-		}
-#else
 		return rndis_query_response(params,
 					(rndis_query_msg_type *)buf);
-#endif
 
 	case RNDIS_MSG_SET:
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-		if (rndis->direct_state == DIRECT_STATE_ACTIVATED) {
-			return rndis_send_md_ep0_msg(buf, &rndis->ctrl_req,
-					IPC_MSG_ID_UFPM_SEND_MD_USB_EP0_REQ,
-					MsgLength);
-		} else {
 		return rndis_set_response(params, (rndis_set_msg_type *)buf);
-		}
-#else
-		return rndis_set_response(params, (rndis_set_msg_type *)buf);
-#endif
 
 	case RNDIS_MSG_RESET:
 		pr_debug("%s: RNDIS_MSG_RESET\n",
 			__func__);
-
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-		if (rndis->direct_state == DIRECT_STATE_ACTIVATED) {
-			return rndis_send_md_ep0_msg(buf, &rndis->ctrl_req,
-					IPC_MSG_ID_UFPM_SEND_MD_USB_EP0_REQ,
-					MsgLength);
-		} else {
-			return rndis_reset_response(params,
-						(rndis_reset_msg_type *)buf);
-		}
-#else
 		return rndis_reset_response(params,
 					(rndis_reset_msg_type *)buf);
-#endif
 
 	case RNDIS_MSG_KEEPALIVE:
 		/* For USB: host does this every 5 seconds */
@@ -1129,26 +874,13 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
 		return rndis_keepalive_response(params,
 						 (rndis_keepalive_msg_type *)
 						 buf);
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-		/* fall-through */
-	case RNDIS_MSG_KEEPALIVE_C:
-		if (rndis_debug > 1)
-			pr_debug("%s: RNDIS_MSG_KEEPALIVE_C\n",
-				__func__);
-		if (rndis->direct_state == DIRECT_STATE_ACTIVATED)
-			rndis_send_md_ep0_msg(buf, &rndis->ctrl_req,
-					IPC_MSG_ID_UFPM_SEND_MD_USB_EP0_IND,
-					MsgLength);
-
-		return 0;
-#endif
 
 	default:
 		/* At least Windows XP emits some undefined RNDIS messages.
 		 * In one case those messages seemed to relate to the host
 		 * suspending itself.
 		 */
-		pr_warning("%s: unknown RNDIS message 0x%08X len %d\n",
+		pr_warn("%s: unknown RNDIS message 0x%08X len %d\n",
 			__func__, MsgType, MsgLength);
 		{
 			unsigned int i;
@@ -1238,12 +970,6 @@ struct rndis_params *rndis_register(void (*resp_avail)(void *v), void *v)
 	INIT_LIST_HEAD(&(params->resp_queue));
 	pr_debug("%s: configNr = %d\n", __func__, i);
 
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-	INIT_WORK(&md_ep0_data_par.ep0_work, rndis_send_md_ep0_handler);
-	INIT_LIST_HEAD(&md_ep0_data_par.msg_queue);
-	spin_lock_init(&md_ep0_data_par.lock);
-#endif
-
 	return params;
 }
 EXPORT_SYMBOL_GPL(rndis_register);
@@ -1268,18 +994,6 @@ void rndis_deregister(struct rndis_params *params)
 	}
 #endif
 
-#ifdef CONFIG_MTK_MD_DIRECT_TETHERING_SUPPORT
-	cancel_work_sync(&md_ep0_data_par.ep0_work);
-	/* free memeory*/
-	while (!list_empty(&md_ep0_data_par.msg_queue)) {
-		struct md_ep0_msg *ep0_msg =
-				list_first_entry(&md_ep0_data_par.msg_queue,
-				md_ep0_msg, list);
-		list_del(&ep0_msg->list);
-		kfree(ep0_msg->msg);
-		kfree(ep0_msg);
-	}
-#endif
 	kfree(params);
 	rndis_put_nr(i);
 }
@@ -1399,7 +1113,6 @@ static rndis_resp_t *rndis_add_response(struct rndis_params *params, u32 length)
 
 	if (rndis_debug > 2)
 		RNDIS_DBG("\n");
-
 	/* NOTE: this gets copied into ether.c USB_BUFSIZ bytes ... */
 	r = kmalloc(sizeof(rndis_resp_t) + length, GFP_ATOMIC);
 	if (!r) return NULL;
@@ -1420,18 +1133,16 @@ int rndis_rm_hdr(struct gether *port,
 
 	if (skb->len > rndis_ul_max_xfer_size_rcvd)
 		rndis_ul_max_xfer_size_rcvd = skb->len;
-
 	while (skb->len) {
 		struct rndis_packet_msg_type *hdr;
 		struct sk_buff          *skb2;
 		u32             msg_len, data_offset, data_len;
 
-		/* some rndis hosts send extra byte to avoid zlp, ignore it */
+	/* MessageType, MessageLength */
 		if (skb->len == 1) {
 			dev_kfree_skb_any(skb);
 			return 0;
 		}
-
 		if (skb->len < sizeof(*hdr)) {
 			pr_info("invalid rndis pkt: skblen:%u hdr_len:%zu",
 					skb->len, sizeof(*hdr));
@@ -1461,28 +1172,22 @@ int rndis_rm_hdr(struct gether *port,
 			dev_kfree_skb_any(skb);
 			return -EINVAL;
 		}
-
 		skb_pull(skb, data_offset + 8);
-
 		if (msg_len == skb->len) {
 			skb_trim(skb, data_len);
 			break;
 		}
-
 		skb2 = skb_clone(skb, GFP_ATOMIC);
 		if (!skb2) {
 			pr_info("%s:skb clone failed\n", __func__);
 			dev_kfree_skb_any(skb);
 			return -ENOMEM;
 		}
-
 		skb_pull(skb, msg_len - sizeof(*hdr));
 		skb_trim(skb2, data_len);
 		skb_queue_tail(list, skb2);
-
 		num_pkts++;
 	}
-
 	if (num_pkts > rndis_ul_max_pkt_per_xfer_rcvd)
 		rndis_ul_max_pkt_per_xfer_rcvd = num_pkts;
 
@@ -1593,5 +1298,4 @@ static const struct file_operations rndis_proc_fops = {
 define	NAME_TEMPLATE "driver/rndis-%03d"
 
 static struct proc_dir_entry *rndis_connect_state[RNDIS_MAX_CONFIGS];
-
 #endif /* CONFIG_USB_GADGET_DEBUG_FILES */

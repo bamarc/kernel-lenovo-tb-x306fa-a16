@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -96,7 +89,7 @@ struct mt6370_pmu_charger_data {
 	struct device *dev;
 	wait_queue_head_t wait_queue;
 	bool err_state;
-	CHARGER_TYPE chg_type;
+	enum charger_type chg_type;
 	bool chg_online;
 	u8 irq_flag[MT6370_CHG_IRQIDX_MAX];
 	u32 zcv;
@@ -668,7 +661,7 @@ static int mt6370_get_adc(struct mt6370_pmu_charger_data *chg_data,
 		__func__, adc_sel, adc_data[0], adc_data[1]);
 
 	dev_dbg(chg_data->dev,
-		"%s: 0x4e~51 = (0x%02X, 0x%02X, 0x%02X, 0x%02X)\n", __func__,
+		"%s: 0x4E~51 = (0x%02X, 0x%02X, 0x%02X, 0x%02X)\n", __func__,
 		adc_data[2], adc_data[3], adc_data[4], adc_data[5]);
 
 	/* Calculate ADC value */
@@ -1046,7 +1039,7 @@ static int _mt6370_set_ichg(struct mt6370_pmu_charger_data *chg_data, u32 uA)
 		reg_ichg << MT6370_SHIFT_ICHG
 	);
 
-	if (chg_data->chip->chip_vid == 0xf0)
+	if (chg_data->chip->chip_vid == 0xF0)
 		goto bypass_ieoc_workaround;
 	/* Workaround to make IEOC accurate */
 	if (uA < 900000) /* 900mA */
@@ -1744,52 +1737,6 @@ static int mt6370_enable_otg(struct mtk_charger_info *mchr_info, void *data)
 	return ret;
 }
 
-#if 0
-static int mt6370_enable_discharge(struct mtk_charger_info *mchr_info,
-	void *data)
-{
-	int ret = 0, i = 0;
-	const u32 check_dischg_max = 3;
-	bool is_dischg = true;
-	bool en = *((bool *)data);
-	struct mt6370_pmu_charger_data *chg_data =
-		(struct mt6370_pmu_charger_data *)mchr_info;
-
-	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
-
-	ret = mt6370_enable_hidden_mode(chg_data, true);
-	if (ret < 0)
-		return ret;
-
-	/* Set bit2 of reg[0x31] to 1/0 to enable/disable discharging */
-	ret = (en ? mt6370_pmu_reg_set_bit : mt6370_pmu_reg_clr_bit)
-		(chg_data->chip, MT6370_PMU_REG_CHGHIDDENCTRL1, 0x04);
-	if (ret < 0) {
-		dev_err(chg_data->dev, "%s: en = %d failed, ret = %d\n",
-			__func__, en, ret);
-		return ret;
-	}
-
-	if (!en) {
-		for (i = 0; i < check_dischg_max; i++) {
-			ret = mt6370_pmu_reg_test_bit(chg_data->chip,
-				MT6370_PMU_REG_CHGHIDDENCTRL1, 2, &is_dischg);
-			if (!is_dischg)
-				break;
-			ret = mt6370_pmu_reg_clr_bit(chg_data->chip,
-				MT6370_PMU_REG_CHGHIDDENCTRL1, 0x04);
-		}
-		if (i == check_dischg_max)
-			dev_err(chg_data->dev,
-				"%s: disable discharg failed, ret = %d\n",
-				__func__, ret);
-	}
-
-	ret = mt6370_enable_hidden_mode(chg_data, false);
-	return ret;
-}
-#endif
-
 static int mt6370_set_pep_current_pattern(struct mtk_charger_info *mchr_info,
 	void *data)
 {
@@ -1912,40 +1859,6 @@ static int mt6370_set_pep20_efficiency_table(struct mtk_charger_info *mchr_info,
 
 	return ret;
 }
-
-#if 0
-static int mt6370_enable_cable_drop_comp(struct mtk_charger_info *mchr_info,
-	void *data)
-{
-	int ret = 0;
-	bool en = *((bool *)data);
-	struct mt6370_pmu_charger_data *chg_data =
-		(struct mt6370_pmu_charger_data *)mchr_info;
-
-	dev_info(chg_data->dev, "%s: en = %d\n", __func__, en);
-
-	/* Set to PEP2.0 */
-	ret = mt6370_pmu_reg_set_bit(chg_data->chip, MT6370_PMU_REG_CHGCTRL17,
-		MT6370_MASK_PUMPX_20_10);
-	if (ret < 0)
-		return ret;
-
-	/* Set Voltage */
-	ret = mt6370_pmu_reg_update_bits(
-		chg_data->chip,
-		MT6370_PMU_REG_CHGCTRL17,
-		MT6370_MASK_PUMPX_DEC,
-		0x1F << MT6370_SHIFT_PUMPX_DEC
-	);
-	if (ret < 0)
-		return ret;
-
-	/* Enable PumpX */
-	ret = mt6370_enable_pump_express(chg_data, true);
-
-	return ret;
-}
-#endif
 
 static int mt6370_is_charging_done(struct mtk_charger_info *mchr_info,
 	void *data)
@@ -3516,7 +3429,7 @@ MODULE_DESCRIPTION("MediaTek MT6370 PMU Charger");
 MODULE_VERSION(MT6370_PMU_CHARGER_DRV_VERSION);
 
 /*
- * Version Note
+ * Release Note
  * 1.1.12_MTK
  * (1) Enable charger before sending PE+/PE+20 pattern
  * (2) Select to use reg AICR as input limit -> disable HW limit

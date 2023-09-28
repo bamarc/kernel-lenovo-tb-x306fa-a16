@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
- * Copyright (C) 2019 MediaTek Inc.
+ * Copyright (c) 2019 MediaTek Inc.
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -17,20 +10,22 @@
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/mmc/mt6765-msdc.h>
 #include <dt-bindings/sound/dspg.h>
-
 /dts-v1/;
 /plugin/;
+
+/*
 &reserved_memory {
-	#address-cells = <2>;
-	#size-cells = <2>;
-	ranges;
-		zmc-default {
-				compatible = "mediatek,zone_movable_cma";
-				size = <0 0x10000000>;
-				alignment = <0 0x10000000>;
-				alloc-ranges = <0 0 0 0xc0000000 1 0x00000000>;
-		};
-	 };
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+                zmc-default {
+                                compatible = "mediatek,zone_movable_cma";
+                                size = <0 0x10000000>;
+                                alignment = <0 0x10000000>;
+                                alloc-ranges = <0 0 0 0xc0000000 1 0x00000000>;
+                };
+         };
+*/
 /* chosen */
 &chosen {
 
@@ -128,7 +123,7 @@
 	  tui-size = <0 0>;
 	  wfd-size = <0 0>;
 	  prot-sharedmem-size = <0 0>;
-};
+	};
 	hall_1:hall_1@4 {
                 compatible = "hall,switch";
                 int-gpios = <&pio 4 0>;
@@ -302,16 +297,21 @@
 		asrp_delay = <30>;
 		amodel_options = <1>;
 	};
+
 };
+
 
 
 &i2c0 {
-	himax@48 {
-		compatible = "mediatek,himax_touch";
-		reg = <0x48>;
-		status = "okay";
+       himax@48 {
+               compatible = "mediatek,himax_touch";
+               reg = <0x48>;
+               status = "okay";
+	
 	};
 };
+
+#include "mediatek/novatek-nt36523-i2c.dtsi"
 
 &i2c3 {
 	sx932x@28 {
@@ -344,13 +344,27 @@
 		vsel_pin = <2>;
 	};
 
-	i2c_lcd_bias@3e {
-		compatible = "mediatek,i2c_lcd_bias";
-		reg = <0x3e>;
-		bias_gpio_enn = <&pio 168 0>;
-		bias_gpio_enp = <&pio 167 0>;
+	aw87519@58 {
+		compatible = "awinic,aw87519_left";
+		reg = <0x58>;
+		reset-gpio = <&pio 174 0>;
 		status = "okay";
 	};
+
+	aw87519@5b {
+		compatible = "awinic,aw87519_right";
+		reg = <0x5b>;
+		reset-gpio = <&pio 153 0>;
+		status = "okay";
+	};
+
+        i2c_lcd_bias@3e {
+                compatible = "mediatek,i2c_lcd_bias";
+                reg = <0x3e>;
+                bias_gpio_enn = <&pio 168 0>;
+                bias_gpio_enp = <&pio 167 0>;
+                status = "okay";
+        };
 	ac107@37 {
 		compatible = "ac107_0";
 		reg = <0x37>;
@@ -440,9 +454,15 @@
 		ti,bq2560x,enable_term;
 		ti,bq2560x,stat-pin-ctrl = <3>;
 		ti,bq2560x,vac-ovp-threshold = <6500>;
+
+		otg_vbus: usb-otg-vbus {
+			regulator-compatible = "usb-otg-vbus";
+			regulator-name = "usb-otg-vbus";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+		};
 	};
 };
-
 &i2c6 {
 		mm8013@55 {
 		status = "ok";
@@ -451,7 +471,6 @@
 		};
 
 };
-
 /* CONSYS GPIO standardization */
 &pio {
 	consys_pins_default: consys_default {
@@ -686,21 +705,21 @@
 			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
 		};
 		pins_cmd3_dat {
-                        pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
-                };
-        };
+			pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
+		};
+	};
 
-        aud_pins_smartpa_ac107_on: aud_pins_smartpa_ac107_on {
-                pins_cmd0_dat {
-                        pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
-                };
-                pins_cmd1_dat {
-                        pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
-                };
-                pins_cmd2_dat {
-                        pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
-                };
-                pins_cmd3_dat {
+	aud_pins_smartpa_ac107_on: aud_pins_smartpa_ac107_on {
+		pins_cmd0_dat {
+			pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
+		};
+		pins_cmd1_dat {
+			pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
+		};
+		pins_cmd2_dat {
+			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
+		};
+		pins_cmd3_dat {
 			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
 			input-enable;
 			slew-rate = <0>;
@@ -781,10 +800,8 @@
 			bias-disable;
 		};
 	};
-
 };
 /* AUDIO end */
-
 /*DSPG start*/
 &spi3 {
 		status = "okay";
@@ -798,28 +815,40 @@
 		};
 
 };
+&keypad {
+	pinctrl-names = "default";
+	pinctrl-0 = <&kpd_pins_default>;
+};
+
+&pio {
+	kpd_pins_default: kpdgpiodefault {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+			output-low;
+			input-schmitt-enable;
+		};
+	};
+};
 
 /* FLASHLIGHT GPIO standardization */
 &odm {
 	flashlights_sywt78: flashlights_sywt78 {
 		compatible = "mediatek,flashlights_sywt78";
+		pinctrl-names = "default",
+				"flash_low",
+				"flash_high",
+				"torch_low",
+				"torch_high";
+
+		pinctrl-0 = <&flash_default>;
+		pinctrl-1 = <&flash_en_pin0>;
+		pinctrl-2 = <&flash_en_pin1>;
+		pinctrl-3 = <&torch_en_pin0>;
+		pinctrl-4 = <&torch_en_pin1>;
+
+		status = "okay";
 	};
-};
-
-&flashlights_sywt78 {
-	pinctrl-names = "default",
-			"flash_low",
-			"flash_high",
-			"torch_low",
-			"torch_high";
-
-	pinctrl-0 = <&flash_default>;
-	pinctrl-1 = <&flash_en_pin0>;
-	pinctrl-2 = <&flash_en_pin1>;
-	pinctrl-3 = <&torch_en_pin0>;
-	pinctrl-4 = <&torch_en_pin1>;
-
-	status = "okay";
 };
 
 &pio {
@@ -888,10 +917,18 @@
 };
 
 /* DISPSYS GPIO standardization end*/
-#include <amar_row_wifi_com/cust.dtsi>
-#include "cust_tb8768_camera.dtsi"
+
+
+
+#include <amar_row_wifi/cust.dtsi>
+#include "mediatek/cust_mt8768_camera.dtsi"
 
 &msdc1 {
 	cd_level = /bits/ 8 <MSDC_CD_HIGH>;
 };
+
+&mt6370_chg {
+	bc12_sel = <1>;
+};
+
 /*End of this file, DO NOT ADD ANYTHING HERE*/

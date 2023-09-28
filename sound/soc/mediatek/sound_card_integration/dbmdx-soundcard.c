@@ -48,6 +48,22 @@ static struct snd_soc_ops snd_dbmdx_soundcard_ops = {
 	.hw_params = snd_dbmdx_soundcard_hw_params,
 };
 
+#ifdef CONFIG_SND_SOC_DBMDX_ALEXA
+static struct snd_soc_dai_link snd_dbmdx_soundcard_dai[] = {
+{
+	.name		= "DBMDX",
+	.stream_name	= "DBMDX",
+	.cpu_dai_name	= "bcm2708-i2s.0",
+	.codec_dai_name	= "DBMDX_i2s_codec",
+	.platform_name	= "bcm2708-i2s.0",
+	.codec_name	= "soc:dbmdx",
+	.dai_fmt	= SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+				SND_SOC_DAIFMT_CBS_CFS,
+	.ops		= &snd_dbmdx_soundcard_ops,
+	.init		= snd_dbmdx_soundcard_init,
+},
+};
+#else
 static struct snd_soc_dai_link snd_dbmdx_soundcard_dai[] = {
 {
 	.name		= "DBMDX",
@@ -62,6 +78,7 @@ static struct snd_soc_dai_link snd_dbmdx_soundcard_dai[] = {
 	.init		= snd_dbmdx_soundcard_init,
 },
 };
+#endif
 
 /* audio machine driver */
 static struct snd_soc_card snd_dbmdx_soundcard = {

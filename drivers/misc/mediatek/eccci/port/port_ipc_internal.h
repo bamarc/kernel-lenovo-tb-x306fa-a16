@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __PORT_IPC_I_H__
@@ -17,6 +9,7 @@
 #include <linux/wait.h>
 #include "ccci_core.h"
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "port_t.h"
 
 #define MAX_NUM_IPC_TASKS 10
@@ -61,15 +54,15 @@ struct garbage_filter_item {
 	u32 magic_code;
 } __packed;
 
-typedef enum {
+enum GF_IP_TYPE {
 	GF_IPV4V6 = 0,
 	GF_IPV4,
 	GF_IPV6
-} GF_IP_TYPE;
+};
 
-typedef enum {
+enum GF_PROTOCOL_TYPE {
 	GF_TCP = 6,
 	GF_UDP = 17
-} GF_PROTOCOL_TYPE;
+};
 
 #endif				/* __PORT_IPC_I_H__ */

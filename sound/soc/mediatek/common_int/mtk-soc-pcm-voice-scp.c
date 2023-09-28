@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -106,7 +95,7 @@ static int scp_voice_Irq_mode = Soc_Aud_IRQ_MCU_MODE_IRQ7_MCU_MODE;
 static int mtk_scp_voice_probe(struct platform_device *pdev);
 static int mtk_pcm_voice_scp_close(struct snd_pcm_substream *substream);
 static int mtk_asoc_pcm_voice_scp_new(struct snd_soc_pcm_runtime *rtd);
-static int mtk_afe_voice_scp_probe(struct snd_soc_platform *platform);
+static int mtk_afe_voice_scp_component_probe(struct snd_soc_component *component);
 static void
 stop_scp_voice_i2s2adc2_hardware(struct snd_pcm_substream *substream);
 static void
@@ -897,10 +886,12 @@ static int mtk_pcm_scp_voice_trigger(struct snd_pcm_substream *substream,
 }
 
 static int mtk_pcm_scp_voice_copy(struct snd_pcm_substream *substream,
-				  int channel, snd_pcm_uframes_t pos,
-				  void __user *dst, snd_pcm_uframes_t count)
+				  int channel,
+				  unsigned long pos,
+				  void __user *buf,
+				  unsigned long bytes)
 {
-	count = audio_frame_to_bytes(substream, count);
+	count = bytes;
 	return count;
 }
 
@@ -913,31 +904,35 @@ static struct snd_pcm_ops mtk_scp_voice_ops = {
 	.prepare = mtk_pcm_scp_voice_prepare,
 	.trigger = mtk_pcm_scp_voice_trigger,
 	.pointer = mtk_pcm_scp_voice_pointer,
-	.copy = mtk_pcm_scp_voice_copy,
+	.copy_user = mtk_pcm_scp_voice_copy,
 };
 
-static struct snd_soc_platform_driver mtk_scp_voice_soc_platform = {
+static struct snd_soc_component_driver mtk_scp_voice_soc_component = {
+	.name = AFE_PCM_NAME,
 	.ops = &mtk_scp_voice_ops,
 	.pcm_new = mtk_asoc_pcm_voice_scp_new,
-	.probe = mtk_afe_voice_scp_probe,
+	.probe = mtk_afe_voice_scp_component_probe,
 };
 
 static int mtk_scp_voice_probe(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_SCP_VOICE_PCM);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 	mDev = &pdev->dev;
 
-	return snd_soc_register_platform(&pdev->dev,
-					 &mtk_scp_voice_soc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_scp_voice_soc_component,
+					  NULL,
+					  0);
 }
 
 static int mtk_asoc_pcm_voice_scp_new(struct snd_soc_pcm_runtime *rtd)
@@ -948,10 +943,10 @@ static int mtk_asoc_pcm_voice_scp_new(struct snd_soc_pcm_runtime *rtd)
 	return ret;
 }
 
-static int mtk_afe_voice_scp_probe(struct snd_soc_platform *platform)
+static int mtk_afe_voice_scp_component_probe(struct snd_soc_component *component)
 {
-	pr_debug("mtk_afe_voice_scp_probe\n");
-	snd_soc_add_platform_controls(platform, Audio_Scp_voice_controls,
+	pr_debug("%s\n", __func__);
+	snd_soc_add_platform_controls(component, Audio_Scp_voice_controls,
 				      ARRAY_SIZE(Audio_Scp_voice_controls));
 #ifdef use_wake_lock
 	aud_wake_lock_init(&scp_voice_suspend_lock, "scpvoice lock");
@@ -965,7 +960,7 @@ static int mtk_scp_voice_remove(struct platform_device *pdev)
 #ifdef use_wake_lock
 	aud_wake_lock_destroy(&scp_voice_suspend_lock);
 #endif
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

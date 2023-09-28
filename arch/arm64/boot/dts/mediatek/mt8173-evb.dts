@@ -14,6 +14,7 @@
 
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/regulator/dialog,da9211.h>
 #include "mt8173.dtsi"
 
 / {
@@ -64,9 +65,6 @@
 	status = "okay";
 };
 
-&hdmi_phy {
-	status = "okay";
-};
 
 &hdmi0 {
 	status = "okay";
@@ -98,6 +96,9 @@
 				regulator-max-microamp	= <4400000>;
 				regulator-ramp-delay = <10000>;
 				regulator-always-on;
+				regulator-allowed-modes = <
+					DA9211_BUCK_MODE_SYNC
+					DA9211_BUCK_MODE_AUTO>;
 			};
 
 			da9211_vgpu_reg: BUCKB {
@@ -107,6 +108,9 @@
 				regulator-min-microamp	= <2000000>;
 				regulator-max-microamp	= <3000000>;
 				regulator-ramp-delay = <10000>;
+				regulator-allowed-modes = <
+					DA9211_BUCK_MODE_SYNC
+					DA9211_BUCK_MODE_AUTO>;
 			};
 		};
 	};
@@ -475,7 +479,7 @@
 	status = "okay";
 };
 
-&usb30 {
+&usb {
 	vusb33-supply = <&mt6397_vusb_reg>;
 	vbus-supply = <&usb_p1_vbus>;
 	mediatek,wakeup-src = <1>;

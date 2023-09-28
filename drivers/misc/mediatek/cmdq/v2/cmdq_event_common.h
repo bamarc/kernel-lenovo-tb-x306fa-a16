@@ -1,16 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
-
 /* MDP start frame */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_RDMA0_SOF, 0, mdp_rdma0_sof)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_RDMA1_SOF, 1, mdp_rdma1_sof)
@@ -78,14 +69,18 @@ DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_TDSHP_EOF, 57, mdp_tdshp_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_TDSHP0_EOF, 58, mdp_tdshp0_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_TDSHP1_EOF, 59, mdp_tdshp1_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WDMA_EOF, 60, mdp_wdma_frame_done)
-DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT_WRITE_EOF, 61, mdp_wrot_write_frame_done)
-DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT_READ_EOF, 62, mdp_wrot_read_frame_done)
+DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT_WRITE_EOF, 61,
+	mdp_wrot_write_frame_done)
+DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT_READ_EOF, 62,
+	mdp_wrot_read_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT0_WRITE_EOF, 63,
-		   mdp_wrot0_write_frame_done)
-DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT0_READ_EOF, 64, mdp_wrot0_read_frame_done)
+	mdp_wrot0_write_frame_done)
+DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT0_READ_EOF, 64,
+	mdp_wrot0_read_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT1_WRITE_EOF, 65,
-		   mdp_wrot1_write_frame_done)
-DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT1_READ_EOF, 66, mdp_wrot1_read_frame_done)
+	mdp_wrot1_write_frame_done)
+DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT1_READ_EOF, 66,
+	mdp_wrot1_read_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT0_W_EOF, 67, mdp_wrot0_write_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT0_R_EOF, 68, mdp_wrot0_read_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_WROT1_W_EOF, 69, mdp_wrot1_write_frame_done)
@@ -199,108 +194,108 @@ DECLARE_CMDQ_EVENT(CMDQ_EVENT_MDP_RDMA1_RST_DONE, 155, mdp_rdma1_rst_done)
 
 /* Display Mutex */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD0, 156,
-		   disp_mutex_all_module_upd0)
+	disp_mutex_all_module_upd0)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD1, 157,
-		   disp_mutex_all_module_upd1)
+	disp_mutex_all_module_upd1)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD2, 158,
-		   disp_mutex_all_module_upd2)
+	disp_mutex_all_module_upd2)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD3, 159,
-		   disp_mutex_all_module_upd3)
+	disp_mutex_all_module_upd3)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD4, 160,
-		   disp_mutex_all_module_upd4)
+	disp_mutex_all_module_upd4)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD5, 161,
-		   disp_mutex_all_module_upd5)
+	disp_mutex_all_module_upd5)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD6, 162,
-		   disp_mutex_all_module_upd6)
+	disp_mutex_all_module_upd6)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD7, 163,
-		   disp_mutex_all_module_upd7)
+	disp_mutex_all_module_upd7)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD8, 164,
-		   disp_mutex_all_module_upd8)
+	disp_mutex_all_module_upd8)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD9, 165,
-		   disp_mutex_all_module_upd9)
+	disp_mutex_all_module_upd9)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD10, 166,
-		   disp_mutex_all_module_upd10)
+	disp_mutex_all_module_upd10)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD11, 167,
-		   disp_mutex_all_module_upd11)
+	disp_mutex_all_module_upd11)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD12, 168,
-		   disp_mutex_all_module_upd12)
+	disp_mutex_all_module_upd12)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD13, 169,
-		   disp_mutex_all_module_upd13)
+	disp_mutex_all_module_upd13)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD14, 170,
-		   disp_mutex_all_module_upd14)
+	disp_mutex_all_module_upd14)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_ALL_MODULE_UPD15, 171,
-		   disp_mutex_all_module_upd15)
+	disp_mutex_all_module_upd15)
 
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE0, 172,
-		   disp_mutex_reg_upd_for_module0)
+	disp_mutex_reg_upd_for_module0)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE1, 173,
-		   disp_mutex_reg_upd_for_module1)
+	disp_mutex_reg_upd_for_module1)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE2, 174,
-		   disp_mutex_reg_upd_for_module2)
+	disp_mutex_reg_upd_for_module2)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE3, 175,
-		   disp_mutex_reg_upd_for_module3)
+	disp_mutex_reg_upd_for_module3)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE4, 176,
-		   disp_mutex_reg_upd_for_module4)
+	disp_mutex_reg_upd_for_module4)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE5, 177,
-		   disp_mutex_reg_upd_for_module5)
+	disp_mutex_reg_upd_for_module5)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE6, 178,
-		   disp_mutex_reg_upd_for_module6)
+	disp_mutex_reg_upd_for_module6)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE7, 179,
-		   disp_mutex_reg_upd_for_module7)
+	disp_mutex_reg_upd_for_module7)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE8, 180,
-		   disp_mutex_reg_upd_for_module8)
+	disp_mutex_reg_upd_for_module8)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE9, 181,
-		   disp_mutex_reg_upd_for_module9)
+	disp_mutex_reg_upd_for_module9)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE10, 182,
-		   disp_mutex_reg_upd_for_module10)
+	disp_mutex_reg_upd_for_module10)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE11, 183,
-		   disp_mutex_reg_upd_for_module11)
+	disp_mutex_reg_upd_for_module11)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE12, 184,
-		   disp_mutex_reg_upd_for_module12)
+	disp_mutex_reg_upd_for_module12)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE13, 185,
-		   disp_mutex_reg_upd_for_module13)
+	disp_mutex_reg_upd_for_module13)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE14, 186,
-		   disp_mutex_reg_upd_for_module14)
+	disp_mutex_reg_upd_for_module14)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE15, 187,
-		   disp_mutex_reg_upd_for_module15)
+	disp_mutex_reg_upd_for_module15)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE16, 188,
-		   disp_mutex_reg_upd_for_module16)
+	disp_mutex_reg_upd_for_module16)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE17, 189,
-		   disp_mutex_reg_upd_for_module17)
+	disp_mutex_reg_upd_for_module17)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE18, 190,
-		   disp_mutex_reg_upd_for_module18)
+	disp_mutex_reg_upd_for_module18)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE19, 191,
-		   disp_mutex_reg_upd_for_module19)
+	disp_mutex_reg_upd_for_module19)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE20, 192,
-		   disp_mutex_reg_upd_for_module20)
+	disp_mutex_reg_upd_for_module20)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE21, 193,
-		   disp_mutex_reg_upd_for_module21)
+	disp_mutex_reg_upd_for_module21)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE22, 194,
-		   disp_mutex_reg_upd_for_module22)
+	disp_mutex_reg_upd_for_module22)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE23, 195,
-		   disp_mutex_reg_upd_for_module23)
+	disp_mutex_reg_upd_for_module23)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE24, 196,
-		   disp_mutex_reg_upd_for_module24)
+	disp_mutex_reg_upd_for_module24)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE25, 197,
-		   disp_mutex_reg_upd_for_module25)
+	disp_mutex_reg_upd_for_module25)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE26, 198,
-		   disp_mutex_reg_upd_for_module26)
+	disp_mutex_reg_upd_for_module26)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE27, 199,
-		   disp_mutex_reg_upd_for_module27)
+	disp_mutex_reg_upd_for_module27)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE28, 200,
-		   disp_mutex_reg_upd_for_module28)
+	disp_mutex_reg_upd_for_module28)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE29, 201,
-		   disp_mutex_reg_upd_for_module29)
+	disp_mutex_reg_upd_for_module29)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE30, 202,
-		   disp_mutex_reg_upd_for_module30)
+	disp_mutex_reg_upd_for_module30)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE31, 203,
-		   disp_mutex_reg_upd_for_module31)
+	disp_mutex_reg_upd_for_module31)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE32, 204,
-		   disp_mutex_reg_upd_for_module32)
+	disp_mutex_reg_upd_for_module32)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE33, 205,
-		   disp_mutex_reg_upd_for_module33)
+	disp_mutex_reg_upd_for_module33)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_MUTEX_REG_UPD_FOR_MODULE34, 206,
-		   disp_mutex_reg_upd_for_module34)
+	disp_mutex_reg_upd_for_module34)
 
 /* ISP frame done */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_ISP_PASS2_2_EOF, 207, isp_frame_done_p2_2)
@@ -311,35 +306,35 @@ DECLARE_CMDQ_EVENT(CMDQ_EVENT_ISP_PASS1_0_EOF, 211, isp_frame_done_p1_0)
 
 /* ISP (IMGSYS) frame done */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD0_EOF, 212,
-		   dip_cq_thread0_frame_done)
+	dip_cq_thread0_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD1_EOF, 213,
-		   dip_cq_thread1_frame_done)
+	dip_cq_thread1_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD2_EOF, 214,
-		   dip_cq_thread2_frame_done)
+	dip_cq_thread2_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD3_EOF, 215,
-		   dip_cq_thread3_frame_done)
+	dip_cq_thread3_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD4_EOF, 216,
-		   dip_cq_thread4_frame_done)
+	dip_cq_thread4_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD5_EOF, 217,
-		   dip_cq_thread5_frame_done)
+	dip_cq_thread5_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD6_EOF, 218,
-		   dip_cq_thread6_frame_done)
+	dip_cq_thread6_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD7_EOF, 219,
-		   dip_cq_thread7_frame_done)
+	dip_cq_thread7_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD8_EOF, 220,
-		   dip_cq_thread8_frame_done)
+	dip_cq_thread8_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD9_EOF, 221,
-		   dip_cq_thread9_frame_done)
+	dip_cq_thread9_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD10_EOF, 222,
-		   dip_cq_thread10_frame_done)
+	dip_cq_thread10_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD11_EOF, 223,
-		   dip_cq_thread11_frame_done)
+	dip_cq_thread11_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD12_EOF, 224,
-		   dip_cq_thread12_frame_done)
+	dip_cq_thread12_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD13_EOF, 225,
-		   dip_cq_thread13_frame_done)
+	dip_cq_thread13_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DIP_CQ_THREAD14_EOF, 226,
-		   dip_cq_thread14_frame_done)
+	dip_cq_thread14_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DPE_EOF, 227, dpe_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DVE_EOF, 228, dve_frame_done)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_WMF_EOF, 229, wmf_frame_done)
@@ -350,7 +345,7 @@ DECLARE_CMDQ_EVENT(CMDQ_EVENT_RSC_EOF, 233, rsc_frame_done)
 
 /* ISP (IMGSYS) engine events */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_ISP_SENINF_CAM1_2_3_FULL, 234,
-		   seninf_cam1_2_3_fifo_full)
+	seninf_cam1_2_3_fifo_full)
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_ISP_SENINF_CAM0_FULL, 235, seninf_cam0_fifo_full)
 
 /* VENC frame done */
@@ -386,6 +381,7 @@ DECLARE_CMDQ_EVENT(CMDQ_EVENT_SENINF_7_FIFO_FULL, 256, seninf_7_fifo_full)
 
 /* DPI1 frame done */
 DECLARE_CMDQ_EVENT(CMDQ_EVENT_DISP_DPI1_EOF, 257, disp_dpi1_frame_done)
+
 
 /* Keep this at the end of HW events */
 DECLARE_CMDQ_EVENT(CMDQ_MAX_HW_EVENT_COUNT, 400, hw_event_conunt)
@@ -427,7 +423,8 @@ DECLARE_CMDQ_EVENT(CMDQ_SYNC_DISP_WDMA0_2NONSEC_END, 426, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_DISP_WDMA1_2NONSEC_END, 427, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_DISP_EXT_STREAM_EOF, 428, sw_token)
 
-/* Event for CMDQ to block executing command when append command
+/**
+ * Event for CMDQ to block executing command when append command
  * Plz sync CMDQ_SYNC_TOKEN_APPEND_THR(id) in cmdq_core source file.
  */
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_APPEND_THR0, 432, sw_token)
@@ -447,10 +444,9 @@ DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_APPEND_THR13, 445, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_APPEND_THR14, 446, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_APPEND_THR15, 447, sw_token)
 
-/* GPR access tokens (for HW register backup) */
-/* There are 15 32-bit GPR, 3 GPR form a set (64-bit for address, 32-bit for
- * value)
- */
+/* GPR access tokens (for hardware register backup) */
+/* There are 15 32-bit GPR, 3 GPR form a */
+/* set (64-bit for address, 32-bit for value) */
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_GPR_SET_0, 450, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_GPR_SET_1, 451, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_GPR_SET_2, 452, sw_token)
@@ -461,7 +457,8 @@ DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_GPR_SET_4, 454, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_RESOURCE_WROT0, 460, sw_token)
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_RESOURCE_WROT1, 461, sw_token)
 
-/* Event for CMDQ delay implement
+/**
+ * Event for CMDQ delay implement
  * Plz sync CMDQ_SYNC_TOKEN_DELAY_THR(id) in cmdq_core source file.
  */
 DECLARE_CMDQ_EVENT(CMDQ_SYNC_TOKEN_DELAY_THR0, 470, sw_token)

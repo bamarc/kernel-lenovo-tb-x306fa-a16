@@ -1,15 +1,6 @@
-/*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
+// SPDX-License-Identifier: GPL-2.0
+//
+// Copyright (c) 2016 MediaTek Inc.
 
 #include <linux/module.h>       /* needed by all modules */
 #include <linux/init.h>         /* needed by module macros */
@@ -83,7 +74,7 @@
 #undef ipi_dbg
 #endif
 
-#if 0
+#ifdef DEBUG_IPI
 #define ipi_dbg(x...) pr_info(x)
 #else
 #define ipi_dbg(x...)
@@ -297,7 +288,7 @@ static int parsing_ipi_msg_from_user_space(
 				ipi_msg.ack_type = AUDIO_IPI_MSG_NEED_ACK;
 			}
 		}
-#if 0 /* debug only */
+#ifdef DEBUG_IPI /* debug only */
 		DUMP_IPI_MSG("dma", &ipi_msg);
 #endif
 	}

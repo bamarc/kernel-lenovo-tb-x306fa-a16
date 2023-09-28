@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -116,7 +108,7 @@ static int tsallts_get_temp(struct thermal_zone_device *thermal, int *t)
 
 	index = tsallts_get_index(thermal);
 	curr_temp = get_immediate_tsX[index]();
-	tsallts_dprintk("tsallts_get_temp ts%d =%d\n", index, curr_temp);
+	tsallts_dprintk("%s ts%d =%d\n", __func__, index, curr_temp);
 
 	*t = curr_temp;
 
@@ -132,7 +124,7 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	int table_val = -1, index, i;
 
 	index = tsallts_get_index(thermal);
-	tsallts_dprintk("[tsallts_bind ts%d]\n", index);
+	tsallts_dprintk("[%s ts%d]\n", __func__, index);
 
 	for (i = 0; i < 10; i++) {
 		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
@@ -144,17 +136,17 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	if (table_val == -1)
 		return 0;
 
-	tsallts_dprintk("[tsallts_bind ts %d] %s\n", index, cdev->type);
+	tsallts_dprintk("[%s ts %d] %s\n", __func__, index, cdev->type);
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
 		tsallts_dprintk(
-			"[tsallts_bind ts %d] error binding cooling dev\n",
+			"[%s ts %d] error binding cooling dev\n", __func__,
 			index);
 
 		return -EINVAL;
 	}
 
-	tsallts_dprintk("[tsallts_bind ts %d] binding OK, %d\n", index,
+	tsallts_dprintk("[%s ts %d] binding OK, %d\n", __func__, index,
 								table_val);
 	return 0;
 }
@@ -165,7 +157,7 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	int table_val = -1, index, i;
 
 	index = tsallts_get_index(thermal);
-	tsallts_dprintk("[tsallts_unbind ts%d]\n", index);
+	tsallts_dprintk("[%s ts%d]\n", __func__, index);
 
 	for (i = 0; i < 10; i++) {
 		if (!strcmp(cdev->type, g_tsData[index].bind[i])) {
@@ -177,17 +169,17 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 	if (table_val == -1)
 		return 0;
 
-	tsallts_dprintk("[tsallts_unbind ts %d] %s\n", index, cdev->type);
+	tsallts_dprintk("[%s ts %d] %s\n", __func__, index, cdev->type);
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		tsallts_dprintk(
-			"[tsallts_unbind ts %d] error unbinding cooling dev\n",
+			"[%s ts %d] error unbinding cooling dev\n", __func__,
 			index);
 
 		return -EINVAL;
 	}
 
-	tsallts_dprintk("[tsallts_unbind ts %d] unbinding OK\n", index);
+	tsallts_dprintk("[%s ts %d] unbinding OK\n", __func__, index);
 	return 0;
 }
 
@@ -661,7 +653,7 @@ static int __init tsallts_init(void)
 	char temp[20] = { 0 };
 #endif
 
-	tsallts_dprintk("[tsallts_init]\n");
+	tsallts_dprintk("[%s]\n", __func__);
 
 	if (TS_ENUM_MAX > RESERVED_TZS) {
 		tsallts_printk("Didn't reserve enough memory for all tsX\n");
@@ -771,7 +763,7 @@ static void tsallts_unregister_thermal(void)
 {
 	int i;
 
-	tsallts_dprintk("[tsallts_unregister_thermal]\n");
+	tsallts_dprintk("[%s]\n", __func__);
 
 	for (i = 0; i < RESERVED_TZS; i++) {
 		down(&g_tsData[i].sem_mutex);
@@ -782,7 +774,7 @@ static void tsallts_unregister_thermal(void)
 
 static void __exit tsallts_exit(void)
 {
-	tsallts_dprintk("[tsallts_exit] tsallts_exit\n");
+	tsallts_dprintk("[%s]\n", __func__);
 	tsallts_unregister_thermal();
 	mtkTTimer_unregister("tztsAll");
 }

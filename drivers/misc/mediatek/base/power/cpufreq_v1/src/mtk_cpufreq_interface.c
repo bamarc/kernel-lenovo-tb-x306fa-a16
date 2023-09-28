@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #include <linux/proc_fs.h>
@@ -191,11 +183,12 @@ static ssize_t cpufreq_oppidx_proc_write(struct file *file,
 			p->dvfs_disable_by_procfs = true;
 #ifdef CONFIG_HYBRID_CPU_DVFS
 			/* if (!cpu_dvfs_is(p, MT_CPU_DVFS_CCI)) */
-			cpuhvfs_set_freq(arch_get_cluster_id(p->cpu_id),
-			cpu_dvfs_get_freq_by_idx(p, oppidx));
+				cpuhvfs_set_freq(
+					cpufreq_get_cluster_id(p->cpu_id),
+					cpu_dvfs_get_freq_by_idx(p, oppidx));
 #else
 			_mt_cpufreq_dvfs_request_wrapper(p, oppidx,
-			MT_CPU_DVFS_NORMAL, NULL);
+				MT_CPU_DVFS_NORMAL, NULL);
 #endif
 		} else {
 			p->dvfs_disable_by_procfs = false;
@@ -214,7 +207,8 @@ static int cpufreq_freq_proc_show(struct seq_file *m, void *v)
 	struct mt_cpu_dvfs *p = m->private;
 	struct pll_ctrl_t *pll_p = id_to_pll_ctrl(p->Pll_id);
 
-	seq_printf(m, "%d KHz\n", pll_p->pll_ops->get_cur_freq(pll_p));
+	if (pll_p != NULL)
+		seq_printf(m, "%d KHz\n", pll_p->pll_ops->get_cur_freq(pll_p));
 
 	return 0;
 }
@@ -254,15 +248,25 @@ static ssize_t cpufreq_freq_proc_write(struct file *file,
 
 			if (found == 1) {
 				p->dvfs_disable_by_procfs = true;
+
 #ifdef CONFIG_HYBRID_CPU_DVFS
 				/* if (!cpu_dvfs_is(p, MT_CPU_DVFS_CCI)) */
-				cpuhvfs_set_freq(
-				arch_get_cluster_id(p->cpu_id),
-				cpu_dvfs_get_freq_by_idx(p, i));
+#ifdef SINGLE_CLUSTER
+				cpuhvfs_set_freq(cpufreq_get_cluster_id(
+					p->cpu_id), freq);
 #else
-				_mt_cpufreq_dvfs_request_wrapper(p,
-				i, MT_CPU_DVFS_NORMAL, NULL);
+				cpuhvfs_set_freq(
+					arch_get_cluster_id(p->cpu_id), freq);
 #endif
+				/* else */
+					/* cpuhvfs_set_freq( */
+						/* MT_CPU_DVFS_CCI, freq); */
+#else
+				_mt_cpufreq_dvfs_request_wrapper(
+					p, i, MT_CPU_DVFS_NORMAL, NULL);
+#endif
+
+
 			} else {
 				p->dvfs_disable_by_procfs = false;
 				tag_pr_info
@@ -284,9 +288,11 @@ static int cpufreq_volt_proc_show(struct seq_file *m, void *v)
 	unsigned long flags;
 
 	cpufreq_lock(flags);
-	seq_printf(m, "Vproc: %d uV\n",
+	if (vproc_p != NULL)
+		seq_printf(m, "Vproc: %d uV\n",
 		vproc_p->buck_ops->get_cur_volt(vproc_p) * 10);
-	seq_printf(m, "Vsram: %d uV\n",
+	if (vsram_p != NULL)
+		seq_printf(m, "Vsram: %d uV\n",
 		vsram_p->buck_ops->get_cur_volt(vsram_p) * 10);
 	cpufreq_unlock(flags);
 
@@ -318,14 +324,20 @@ static ssize_t cpufreq_volt_proc_write(struct file *file,
 		p->dvfs_disable_by_procfs = true;
 		cpufreq_lock(flags);
 #ifdef CONFIG_HYBRID_CPU_DVFS
+#ifdef CONFIG_MTK_CPU_MSSV
 		/* if (!cpu_dvfs_is(p, MT_CPU_DVFS_CCI)) */
-		/* cpuhvfs_set_volt(arch_get_cluster_id(p->cpu_id), uv / 10); */
+#ifdef SINGLE_CLUSTER
+		cpuhvfs_set_volt(cpufreq_get_cluster_id(p->cpu_id), uv/10);
+#else
+		cpuhvfs_set_volt(arch_get_cluster_id(p->cpu_id), uv/10);
+#endif
+#endif
 #else
 		vproc_p->fix_volt = uv / 10;
 		ret = set_cur_volt_wrapper(p, vproc_p->fix_volt);
 		if (ret)
 			tag_pr_info("%s err to set_cur_volt_wrapper ret = %d\n",
-				__func__, ret);
+				    __func__, ret);
 #endif
 		cpufreq_unlock(flags);
 	}
@@ -448,7 +460,7 @@ static ssize_t cpufreq_dvfs_time_profile_proc_write(struct file *file,
 	else {
 		if (temp == 1) {
 			for (i = 0; i < NR_SET_V_F; i++)
-				max[i].tv64 = 0;
+				max[i] = ktime_set(0, 0);
 		}
 	}
 

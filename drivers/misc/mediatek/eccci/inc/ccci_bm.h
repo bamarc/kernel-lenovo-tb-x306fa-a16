@@ -1,19 +1,12 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __CCCI_BM_H__
 #define __CCCI_BM_H__
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_core.h"
 
 /*
@@ -52,15 +45,15 @@
  * Tx: policy is determined by sender;
  * Rx: policy is determined by receiver;
  */
-typedef enum {
+enum DATA_POLICY {
 	FREE = 0,		/* simply free the skb */
 	RECYCLE,		/* put the skb back into our pool */
-} DATA_POLICY;
+};
 
 /* ccci buffer control structure. Must be less than NET_SKB_PAD */
 struct ccci_buffer_ctrl {
 	unsigned int head_magic;
-	DATA_POLICY policy;
+	enum DATA_POLICY policy;
 	/* bit7: override or not; bit0: IOC setting */
 	unsigned char ioc_override;
 	unsigned char blocking;

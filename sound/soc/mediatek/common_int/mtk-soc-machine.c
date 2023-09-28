@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -85,7 +74,7 @@
 
 #include "mtk-soc-codec-63xx.h"
 #include <linux/clk.h>
-#include <linux/debugfs.h>
+
 #include <linux/delay.h>
 #include <linux/gpio.h>
 #include <linux/platform_device.h>
@@ -96,7 +85,6 @@
 #include <sound/soc-dapm.h>
 #include "mtk-soc-speaker-amp.h"
 
-#include "mtk-hw-component.h"
 #if defined(CONFIG_SND_SOC_CS43130)
 #include "mtk-cs43130-machine-ops.h"
 #endif
@@ -104,13 +92,16 @@
 #include "mtk-cs35l35-machine-ops.h"
 #endif
 
+#ifdef CONFIG_DEBUG_FS
+#include <linux/debugfs.h>
+
 static struct dentry *mt_sco_audio_debugfs;
 #define DEBUG_FS_NAME "mtksocaudio"
 #define DEBUG_ANA_FS_NAME "mtksocanaaudio"
 
 static int mt_soc_ana_debug_open(struct inode *inode, struct file *file)
 {
-	pr_debug("mt_soc_ana_debug_open\n");
+	pr_debug("%s()\n", __func__);
 	return 0;
 }
 
@@ -134,7 +125,7 @@ static ssize_t mt_soc_ana_debug_read(struct file *file, char __user *buf,
 
 	n = Ana_Debug_Read(buffer, size);
 
-	pr_debug("mt_soc_ana_debug_read len = %d\n", n);
+	pr_debug("%s(), len = %d\n", __func__, n);
 
 	audckbufEnable(false);
 	AudDrv_Clk_Off();
@@ -167,7 +158,7 @@ static ssize_t mt_soc_debug_read(struct file *file, char __user *buf,
 	AudDrv_Clk_On();
 
 	n = AudDrv_Reg_Dump(buffer, size);
-	pr_debug("mt_soc_debug_read len = %d\n", n);
+	pr_debug("%s(), len = %d\n", __func__, n);
 
 	AudDrv_Clk_Off();
 
@@ -210,7 +201,7 @@ static ssize_t mt_soc_debug_write(struct file *f, const char __user *buf,
 	memset_io((void *)InputBuf, 0, MAX_DEBUG_WRITE_INPUT);
 
 	if (copy_from_user((InputBuf), buf, count)) {
-		pr_debug("%s(), copy_from_user fail, mt_soc_debug_write count = %zu\n",
+		pr_debug("%s(), copy_from_user fail, count = %zu\n",
 			 __func__, count);
 		goto exit;
 	}
@@ -224,7 +215,7 @@ static ssize_t mt_soc_debug_write(struct file *f, const char __user *buf,
 	temp = str_begin;
 
 	pr_debug(
-		"copy_from_user mt_soc_debug_write count = %zu, temp = %s, pointer = %p\n",
+		"copy_from_user, count = %zu, temp = %s, pointer = %p\n",
 		count, str_begin, str_begin);
 	token1 = strsep(&temp, delim);
 	token2 = strsep(&temp, delim);
@@ -310,6 +301,7 @@ static const struct file_operations mtaudio_debug_ops = {
 static const struct file_operations mtaudio_ana_debug_ops = {
 	.open = mt_soc_ana_debug_open, .read = mt_soc_ana_debug_read,
 };
+#endif
 
 /* snd_soc_ops */
 static int mt_machine_trigger(struct snd_pcm_substream *substream, int cmd)
@@ -735,7 +727,6 @@ static struct snd_soc_dai_link
 #else
 /*DSPG M10 end */
 /**********end*******************/
-
 static struct snd_soc_dai_link
 	mt_soc_dai_component[ARRAY_SIZE(mt_soc_dai_common) +
 #ifdef CONFIG_SND_SOC_MTK_BTCVSD
@@ -744,30 +735,18 @@ static struct snd_soc_dai_link
 			     ARRAY_SIZE(mt_soc_exthp_dai) +
 			     ARRAY_SIZE(mt_soc_extspk_dai)];
 #endif
-
 static struct snd_soc_card mt_snd_soc_card_mt = {
 	.name = "mt-snd-card",
 	.dai_link = mt_soc_dai_common,
 	.num_links = ARRAY_SIZE(mt_soc_dai_common),
 };
 
-static void get_ext_dai_codec_name(void)
-{
-	/*****FK_ADD*******/
-/*DSPG M10 audio bring up begin */
-#ifdef CONFIG_SND_SOC_DBMDX
-	get_exthp_dai_codec_name(mt_soc_dbmdx_dai);
-#endif
-/*DSPG M10 end */
-/**********end*******************/
-	get_extspk_dai_codec_name(mt_soc_extspk_dai);
-	get_exthp_dai_codec_name(mt_soc_exthp_dai);
-}
-
 static int mt_soc_snd_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &mt_snd_soc_card_mt;
+#ifdef CONFIG_SND_SOC_MTK_BTCVSD
 	struct device_node *btcvsd_node;
+#endif
 	int ret;
 	int daiLinkNum = 0;
 
@@ -778,9 +757,9 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	get_ext_dai_codec_name();
-	pr_debug("mt_soc_snd_probe dai_link = %p\n",
-		mt_snd_soc_card_mt.dai_link);
+	/* get_ext_dai_codec_name(); */
+	pr_debug("%s(), dai_link = %p\n",
+		 __func__, mt_snd_soc_card_mt.dai_link);
 
 	/* DEAL WITH DAI LINK */
 	memcpy(mt_soc_dai_component, mt_soc_dai_common,
@@ -809,7 +788,6 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 	memcpy(mt_soc_dai_component + daiLinkNum, mt_soc_extspk_dai,
 	       sizeof(mt_soc_extspk_dai));
 	daiLinkNum += ARRAY_SIZE(mt_soc_extspk_dai);
-
 /*****FK_ADD*******/
 /*DSPG M10 audio bring up begin */
 #ifdef CONFIG_SND_SOC_DBMDX
@@ -819,7 +797,6 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 #endif
 /*DSPG M10 end */
 /**********end*******************/
-
 	mt_snd_soc_card_mt.dai_link = mt_soc_dai_component;
 	mt_snd_soc_card_mt.num_links = daiLinkNum;
 
@@ -831,6 +808,7 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "%s snd_soc_register_card fail %d\n",
 			__func__, ret);
 
+#ifdef CONFIG_DEBUG_FS
 	/* create debug file */
 	mt_sco_audio_debugfs =
 		debugfs_create_file(DEBUG_FS_NAME, S_IFREG | 0444, NULL,
@@ -840,14 +818,16 @@ static int mt_soc_snd_probe(struct platform_device *pdev)
 	mt_sco_audio_debugfs = debugfs_create_file(
 		DEBUG_ANA_FS_NAME, S_IFREG | 0444, NULL,
 		(void *)DEBUG_ANA_FS_NAME, &mtaudio_ana_debug_ops);
+#endif
 
+	dev_info(&pdev->dev, "%s(), done\n", __func__);
 	return ret;
 }
 
 static int mt_soc_snd_remove(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

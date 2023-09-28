@@ -796,7 +796,9 @@ static int sx932x_suspend(struct device *dev)
 static int sx932x_resume(struct device *dev)
 {
 	psx93XX_t this = dev_get_drvdata(dev);
+	printk(KERN_ERR "sx932x resume begin\n");
 	sx93XX_resume(this);
+	printk(KERN_ERR "sx932x resume done\n");
 	return 0;
 }
 /*====================================================*/
@@ -944,10 +946,11 @@ void sx93XX_resume(psx93XX_t this)
 {
 	if (this) {
 		sx93XX_schedule_work(this,0);
-		if (this->init)
-			this->init(this);
+	//	if (this->init)
+	//		this->init(this);
 	enable_irq(this->irq);
 	}
+	write_register(this,SX932x_CTRL1_REG,0x27);
 }
 
 int sx93XX_IRQ_init(psx93XX_t this)

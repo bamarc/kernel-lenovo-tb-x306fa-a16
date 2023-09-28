@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -131,7 +120,7 @@
 
 static int mtk_anc_probe(struct platform_device *pdev);
 static int mtk_anc_close(struct snd_pcm_substream *substream);
-static int mtk_anc_platform_probe(struct snd_soc_platform *platform);
+static int mtk_anc_component_probe(struct snd_soc_component *component);
 
 static DEFINE_MUTEX(to_md32_ipc_lock);
 
@@ -951,14 +940,14 @@ static int mtk_anc_trigger(struct snd_pcm_substream *substream, int cmd)
 }
 
 static int mtk_anc_copy(struct snd_pcm_substream *substream, int channel,
-			snd_pcm_uframes_t pos, void __user *dst,
-			snd_pcm_uframes_t count)
+			unsigned long pos, void __user *buf,
+			unsigned long bytes)
 {
 	return 0;
 }
 
 static int mtk_anc_silence(struct snd_pcm_substream *substream, int channel,
-			   snd_pcm_uframes_t pos, snd_pcm_uframes_t count)
+			   unsigned long pos, unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -996,13 +985,15 @@ static struct snd_pcm_ops mtk_afe_ops = {
 	.hw_free = mtk_anc_hw_free,
 	.prepare = mtk_anc_prepare,
 	.trigger = mtk_anc_trigger,
-	.copy = mtk_anc_copy,
-	.silence = mtk_anc_silence,
+	.copy_user = mtk_anc_copy,
+	.fill_silence = mtk_anc_silence,
 	.page = mtk_anc_page,
 };
 
-static struct snd_soc_platform_driver mtk_soc_anc_platform = {
-	.ops = &mtk_afe_ops, .probe = mtk_anc_platform_probe,
+static struct snd_soc_component_driver mtk_soc_anc_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_afe_ops,
+	.probe = mtk_anc_component_probe,
 };
 
 irqreturn_t AudDrv_ANC_IRQ_handler(int irq, void *dev_id)
@@ -1040,12 +1031,14 @@ static int mtk_anc_probe(struct platform_device *pdev)
 
 	pr_debug("mtk_anc_probe\n");
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_ANC_PCM);
+	pdev->name = pdev->dev.kobj.name;
+
 	Register_Aud_ANC_Irq(&pdev->dev);
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 
@@ -1056,18 +1049,21 @@ static int mtk_anc_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	return snd_soc_register_platform(&pdev->dev, &mtk_soc_anc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_anc_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_anc_platform_probe(struct snd_soc_platform *platform)
+static int mtk_anc_component_probe(struct snd_soc_component *component)
 {
-	pr_debug("mtk_anc_platform_probe\n");
+	pr_debug("mtk_anc_component_probe\n");
 	return 0;
 }
 
 static int mtk_afeanc_remove(struct platform_device *pdev)
 {
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

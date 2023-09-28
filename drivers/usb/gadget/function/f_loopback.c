@@ -1,13 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
  * f_loopback.c - USB peripheral loopback configuration driver
  *
  * Copyright (C) 2003-2008 David Brownell
  * Copyright (C) 2008 by Nokia Corporation
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
  */
 
 /* #define VERBOSE_DEBUG */
@@ -245,32 +241,28 @@ static void loopback_complete(struct usb_ep *ep, struct usb_request *req)
 	switch (status) {
 	case 0:				/* normal completion? */
 		if (ep == loop->out_ep) {
-			/* loop this OUT packet back IN to the host */
+			/*
+			 * We received some data from the host so let's
+			 * queue it so host can read the from our in ep
+			 */
 			struct usb_request *in_req = req->context;
 
-			in_req->zero = (req->actual % ep->maxpacket == 0)?1:0;
+			in_req->zero = (req->actual < req->length);
 			in_req->length = req->actual;
-			in_req->actual = 0;
-
-			memcpy(in_req->buf, req->buf, req->length);
-
-			status = usb_ep_queue(loop->in_ep, in_req, GFP_ATOMIC);
-			if (status == 0)
-				return;
-
-			/* "should never get here" */
-			ERROR(cdev, "can't loop %s to %s: %d\n",
-				ep->name, loop->in_ep->name,
-				status);
+			ep = loop->in_ep;
+			req = in_req;
+		} else {
+			/*
+			 * We have just looped back a bunch of data
+			 * to host. Now let's wait for some more data.
+			 */
+			req = req->context;
+			ep = loop->out_ep;
 		}
 
-		if (ep == loop->in_ep) {
-			struct usb_request *out_req = req->context;
-			/* queue the buffer for some later OUT packet */
-			out_req->length = buflen;
-			status = usb_ep_queue(loop->out_ep, out_req, GFP_ATOMIC)
-				;
-			if (status == 0)
+		/* queue the buffer back to host or for next bunch of data */
+		status = usb_ep_queue(ep, req, GFP_ATOMIC);
+		if (status == 0) {
 			return;
 		} else {
 			ERROR(cdev, "Unable to loop back buffer to %s: %d\n",
@@ -279,8 +271,6 @@ static void loopback_complete(struct usb_ep *ep, struct usb_request *req)
 		}
 
 		/* "should never get here" */
-		/* FALLTHROUGH */
-
 	default:
 		ERROR(cdev, "%s loop complete --> %d, %d/%d\n", ep->name,
 				status, req->actual, req->length);
@@ -389,74 +379,28 @@ out:
 static int
 enable_loopback(struct usb_composite_dev *cdev, struct f_loopback *loop)
 {
-	/* use old way */
 	int					result = 0;
-	struct usb_ep				*ep;
-	unsigned int				i;
 
-	/* one endpoint writes data back IN to the host */
-	ep = loop->in_ep;
-	result = config_ep_by_speed(cdev->gadget, &(loop->function), ep);
+	result = enable_endpoint(cdev, loop, loop->in_ep);
 	if (result)
-		return result;
-	result = usb_ep_enable(ep);
-	if (result < 0)
-		return result;
-	ep->driver_data = loop;
+		goto out;
 
-	/* one endpoint just reads OUT packets */
-	ep = loop->out_ep;
-	result = config_ep_by_speed(cdev->gadget, &(loop->function), ep);
+	result = enable_endpoint(cdev, loop, loop->out_ep);
 	if (result)
-		goto fail0;
+		goto disable_in;
 
-	result = usb_ep_enable(ep);
-	if (result < 0) {
-fail0:
-		ep = loop->in_ep;
-		usb_ep_disable(ep);
-		ep->driver_data = NULL;
-		return result;
-	}
-	ep->driver_data = loop;
-
-	/* allocate a bunch of read buffers and queue them all at once.
-	 * we buffer at most 'qlen' transfers; fewer if any need more
-	 * than 'buflen' bytes each.
-	 */
-	for (i = 0; i < qlen && result == 0; i++) {
-		struct usb_request			*out_req;
-		struct usb_request			*in_req;
-		/* lb_alloc_ep_req */
-		out_req = lb_alloc_ep_req(loop->out_ep, 0);
-		if (out_req) {
-			out_req->complete = loopback_complete;
-			result = usb_ep_queue(loop->out_ep, out_req, GFP_ATOMIC)
-				;
-			if (result)
-				ERROR(cdev, "%s queue req --> %d\n",
-						loop->out_ep->name, result);
-		} else {
-	usb_ep_disable(loop->out_ep);
-			loop->out_ep->driver_data = NULL;
-			result = -ENOMEM;
-			goto fail0;
-		}
-		/* lb_alloc_ep_req */
-		in_req = lb_alloc_ep_req(loop->in_ep, 0);
-		if (in_req) {
-			in_req->complete = loopback_complete;
-		} else {
-	usb_ep_disable(loop->in_ep);
-			loop->in_ep->driver_data = NULL;
-			result = -ENOMEM;
-			goto fail0;
-		}
-		in_req->context = out_req;
-		out_req->context = in_req;
-	}
+	result = alloc_requests(cdev, loop);
+	if (result)
+		goto disable_out;
 
 	DBG(cdev, "%s enabled\n", loop->function.name);
+	return 0;
+
+disable_out:
+	usb_ep_disable(loop->out_ep);
+disable_in:
+	usb_ep_disable(loop->in_ep);
+out:
 	return result;
 }
 
@@ -493,12 +437,10 @@ static struct usb_function *loopback_alloc(struct usb_function_instance *fi)
 	lb_opts->refcnt++;
 	mutex_unlock(&lb_opts->lock);
 
-	buflen = lb_opts->bulk_buflen;
-	if (!buflen)
-		buflen = 512;
-	qlen = lb_opts->qlen;
-	if (!qlen)
-		qlen = 8;
+	loop->buflen = lb_opts->bulk_buflen;
+	loop->qlen = lb_opts->qlen;
+	if (!loop->qlen)
+		loop->qlen = 32;
 
 	loop->function.name = "loopback";
 	loop->function.bind = loopback_bind;
@@ -610,7 +552,7 @@ static struct configfs_attribute *lb_attrs[] = {
 	NULL,
 };
 
-static struct config_item_type lb_func_type = {
+static const struct config_item_type lb_func_type = {
 	.ct_item_ops    = &lb_item_ops,
 	.ct_attrs	= lb_attrs,
 	.ct_owner       = THIS_MODULE,
@@ -645,13 +587,9 @@ DECLARE_USB_FUNCTION(Loopback, loopback_alloc_instance, loopback_alloc);
 
 int __init lb_modinit(void)
 {
-	int ret;
-
-	ret = usb_function_register(&Loopbackusb_func);
-	if (ret)
-		return ret;
-	return ret;
+	return usb_function_register(&Loopbackusb_func);
 }
+
 void __exit lb_modexit(void)
 {
 	usb_function_unregister(&Loopbackusb_func);

@@ -1,15 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- *
+ * Copyright (c) 2019 MediaTek Inc.
+ */
+
+/*
  * History: V1.0 --- [2013.03.14]Driver creation
  *          V1.1 --- [2013.07.03]Re-write I2C function to fix the bug that
  *                               i2c access error on MT6589 platform.
@@ -96,7 +90,7 @@ static int barohub_get_pressure(char *buf, int bufsize)
 
 	return err;
 }
-static ssize_t show_sensordata_value(struct device_driver *ddri, char *buf)
+static ssize_t sensordata_show(struct device_driver *ddri, char *buf)
 {
 	char strbuf[BAROHUB_BUFSIZE] = {0};
 	int err = 0;
@@ -111,10 +105,9 @@ static ssize_t show_sensordata_value(struct device_driver *ddri, char *buf)
 		pr_err("barohub_set_powermode fail!!\n");
 		return 0;
 	}
-
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
-static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
+static ssize_t trace_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t res = 0;
 	struct barohub_ipi_data *obj = obj_ipi_data;
@@ -128,7 +121,7 @@ static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t store_trace_value(struct device_driver *ddri,
+static ssize_t trace_store(struct device_driver *ddri,
 			const char *buf, size_t count)
 {
 	struct barohub_ipi_data *obj = obj_ipi_data;
@@ -153,8 +146,8 @@ static ssize_t store_trace_value(struct device_driver *ddri,
 	}
 	return count;
 }
-static DRIVER_ATTR(sensordata, 0444, show_sensordata_value, NULL);
-static DRIVER_ATTR(trace, 0644, show_trace_value, store_trace_value);
+static DRIVER_ATTR_RO(sensordata);
+static DRIVER_ATTR_RW(trace);
 
 static struct driver_attribute *barohub_attr_list[] = {
 	&driver_attr_sensordata,	/* dump sensor data */
@@ -469,7 +462,6 @@ static int barohub_probe(struct platform_device *pdev)
 	barohub_init_flag = 0;
 	pr_debug("%s: OK\n", __func__);
 	return 0;
-
 
 exit_create_attr_failed:
 	barohub_delete_attr(&(barohub_init_info.platform_diver_addr->driver));

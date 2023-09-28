@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
  *
@@ -16,7 +17,6 @@
 #include <linux/init.h>
 #include <linux/linkage.h>
 #include <asm/asm-uaccess.h>
-#include <asm/uaccess.h>
 
 	.text
 .equ SCTLR_C_BIT,  0x00000004

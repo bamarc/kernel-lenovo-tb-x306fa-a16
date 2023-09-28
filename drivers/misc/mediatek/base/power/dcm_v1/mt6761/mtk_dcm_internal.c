@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #include <linux/of.h>
@@ -661,18 +653,6 @@ void dcm_set_hotplug_nb(void)
 		dcm_pr_info("[%s]: fail to register_cpu_notifier\n", __func__);
 #endif /* #ifdef CONFIG_HOTPLUG_CPU */
 }
-
-#if 0 /* Add API to mtk_secure_api.h if necessary. */
-int dcm_smc_get_cnt(int type_id)
-{
-	return dcm_smc_read_cnt(type_id);
-}
-
-void dcm_smc_msg_send(unsigned int msg)
-{
-	dcm_smc_msg(msg);
-}
-#endif
 
 short dcm_get_cpu_cluster_stat(void)
 {

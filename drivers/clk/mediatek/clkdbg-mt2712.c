@@ -1,15 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2017 MediaTek Inc.
+ * Copyright (c) 2019 MediaTek Inc.
  * Author: Weiyi Lu <weiyi.lu@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/clk-provider.h>
@@ -168,7 +160,7 @@ static const struct regname *get_all_regnames(void)
 
 static void __init init_regbase(void)
 {
-	int i;
+	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(rb); i++)
 		rb[i].virt = ioremap(rb[i].phys, PAGE_SIZE);
@@ -194,12 +186,6 @@ static void __init init_regbase(void)
 	clk_writel(addr, (clk_readl(addr) & ~(mask)) | (val))
 
 #define ABS_DIFF(a, b)	((a) > (b) ? (a) - (b) : (b) - (a))
-
-enum FMETER_TYPE {
-	FT_NULL,
-	ABIST,
-	CKGEN
-};
 
 #define FMCLK(_t, _i, _n) { .type = _t, .id = _i, .name = _n }
 
@@ -265,6 +251,8 @@ static const struct fmeter_clk fclks[] = {
 	FMCLK(ABIST,  77, "AD_LVDSTX1_MONCLK"),
 	FMCLK(ABIST,  78, "AD_MONREF1_CK"),
 	FMCLK(ABIST,  79, "AD_MONFBK1_CK"),
+	FMCLK(ABIST,  85, "trng_freq_debug_out0"),
+	FMCLK(ABIST,  86, "trng_freq_debug_out1"),
 	FMCLK(ABIST,  87, "AD_DSI0_LNTC_DSICLK_CKSYS"),
 	FMCLK(ABIST,  88, "AD_DSI0_MPLL_TST_CK_CKSYS"),
 	FMCLK(ABIST,  89, "AD_DSI1_LNTC_DSICLK_CKSYS"),
@@ -401,31 +389,31 @@ static const struct fmeter_clk fclks[] = {
 #define CVBSPLL_CON1	(rb[apmixed].virt + 0x314)
 #define CVBSREFPLL_CON1	(rb[apmixed].virt + 0x31c)
 
-#define RG_FRMTR_WINDOW     1023
+#define RG_FRMTR_WINDOW     1023U
 
 static void set_fmeter_divider_ca35(u32 k1)
 {
-	u32 v = clk_readl(CLK_MISC_CFG_1);
+	u32 val = clk_readl(CLK_MISC_CFG_1);
 
-	v = ALT_BITS(v, 15, 8, k1);
-	clk_writel(CLK_MISC_CFG_1, v);
+	val = ALT_BITS(val, 15, 8, k1);
+	clk_writel(CLK_MISC_CFG_1, val);
 }
 
 static void set_fmeter_divider_ca72(u32 k1)
 {
-	u32 v = clk_readl(CLK_MISC_CFG_2);
+	u32 val = clk_readl(CLK_MISC_CFG_2);
 
-	v = ALT_BITS(v, 7, 0, k1);
-	clk_writel(CLK_MISC_CFG_2, v);
+	val = ALT_BITS(val, 7, 0, k1);
+	clk_writel(CLK_MISC_CFG_2, val);
 }
 
 static void set_fmeter_divider(u32 k1)
 {
-	u32 v = clk_readl(CLK_MISC_CFG_1);
+	u32 val = clk_readl(CLK_MISC_CFG_1);
 
-	v = ALT_BITS(v, 7, 0, k1);
-	v = ALT_BITS(v, 31, 24, k1);
-	clk_writel(CLK_MISC_CFG_1, v);
+	val = ALT_BITS(val, 7, 0, k1);
+	val = ALT_BITS(val, 31, 24, k1);
+	clk_writel(CLK_MISC_CFG_1, val);
 }
 
 static u8 wait_fmeter_done(u32 tri_bit)
@@ -435,17 +423,19 @@ static u8 wait_fmeter_done(u32 tri_bit)
 	int i;
 
 	/* wait fmeter */
-	for (i = 0; i < wait_count && (clk_readl(CLK26CALI_0) & tri_bit); i++)
+	for (i = 0; i < wait_count &&
+			(clk_readl(CLK26CALI_0) & tri_bit) != 0U; i++)
 		udelay(20);
 
-	if (!(clk_readl(CLK26CALI_0) & tri_bit)) {
+	if ((clk_readl(CLK26CALI_0) & tri_bit) == 0U) {
 		max_wait_count = max(max_wait_count, i);
 		return 1;
 	}
 
 	return 0;
 }
-static u32 fmeter_freq(enum FMETER_TYPE type, int k1, int clk)
+
+static u32 fmeter_freq(enum FMETER_TYPE type, u32 k1, u32 clk)
 {
 	void __iomem *clk_cfg_reg = (type == CKGEN) ? CLK_CFG_M1 : CLK_CFG_M0;
 	void __iomem *cnt_reg = (type == CKGEN) ? CLK26CALI_2 : CLK26CALI_1;
@@ -476,10 +466,10 @@ static u32 fmeter_freq(enum FMETER_TYPE type, int k1, int clk)
 
 	clk_setl(CLK26CALI_0, tri_bit);	/* start fmeter */
 
-	if (wait_fmeter_done(tri_bit)) {
+	if (wait_fmeter_done(tri_bit) == 1U) {
 		cnt = clk_readl(cnt_reg) & 0xFFFF;
 		/* (KHz) ; freq = counter * 26M / 1024 */
-		freq = (cnt * 26000) * (k1 + 1) / (RG_FRMTR_WINDOW + 1);
+		freq = (cnt * 26000U) * (k1 + 1U) / (RG_FRMTR_WINDOW + 1U);
 	}
 
 	/* restore register settings */
@@ -492,13 +482,14 @@ static u32 fmeter_freq(enum FMETER_TYPE type, int k1, int clk)
 	return freq;
 }
 
-static u32 measure_stable_fmeter_freq(enum FMETER_TYPE type, int k1, int clk)
+static u32 measure_stable_fmeter_freq(enum FMETER_TYPE type, u32 k1, u32 clk)
 {
 	u32 last_freq = 0;
 	u32 freq = fmeter_freq(type, k1, clk);
 	u32 maxfreq = max(freq, last_freq);
 
-	while (maxfreq > 0 && ABS_DIFF(freq, last_freq) * 100 / maxfreq > 10) {
+	while (maxfreq != 0U &&
+		ABS_DIFF(freq, last_freq) * 100U / maxfreq > 10U) {
 		last_freq = freq;
 		freq = fmeter_freq(type, k1, clk);
 		maxfreq = max(freq, last_freq);
@@ -551,7 +542,7 @@ static void unprepare_fmeter(void *data)
 
 static u32 fmeter_freq_op(const struct fmeter_clk *fclk)
 {
-	if (fclk->type)
+	if (fclk->type != FT_NULL)
 		return measure_stable_fmeter_freq(fclk->type, 0, fclk->id);
 
 	return 0;
@@ -581,8 +572,6 @@ static const char * const *get_all_clk_names(void)
 		"armca72pll",
 		"etherpll",
 		"cvbspll",
-		/* apmixedsys */
-		"ref2usb_tx",
 		/* topckgen */
 		"armca35pll_ck",
 		"armca35pll_600m",
@@ -629,6 +618,7 @@ static const char * const *get_all_clk_names(void)
 		"f_bus_pll2_ck",
 		"apll1_ck",
 		"apll1_d2",
+		"apll1_d3",
 		"apll1_d4",
 		"apll1_d8",
 		"apll1_d16",
@@ -698,6 +688,9 @@ static const char * const *get_all_clk_names(void)
 		"apll_div_pdn5",
 		"apll_div_pdn6",
 		"apll_div_pdn7",
+		"nfi2x_en",
+		"nfiecc_en",
+		"nfi1x_ck_en",
 		"axi_sel",
 		"mem_sel",
 		"mm_sel",
@@ -768,6 +761,8 @@ static const char * const *get_all_clk_names(void)
 		"gcpu_sel",
 		"aud_apll1_sel",
 		"aud_apll2_sel",
+		"apll1_ref_sel",
+		"apll2_ref_sel",
 		"audull_vtx_sel",
 		/* mcucfg */
 		"mcu_mp0_sel",
@@ -931,6 +926,8 @@ static const char * const *get_all_clk_names(void)
 		"per_msdc30_3_en",
 		"per_msdc50_0_h",
 		"per_msdc50_3_h",
+		"per_msdc30_0_q",
+		"per_msdc30_3_q",
 		/* vdecsys */
 		"vdec_cken",
 		"vdec_larb1_cken",
@@ -975,15 +972,15 @@ static const char * const *get_pwr_names(void)
 		[19] = "USB2",
 		[20] = "",
 		[21] = "VENC",
-		[22] = "",
-		[23] = "",
+		[22] = "MFG_SC1",
+		[23] = "MFG_SC2",
 		[24] = "AUDIO",
 		[25] = "USB",
 		[26] = "",
 		[27] = "DDRPHY1",
 		[28] = "DDRPHY2",
 		[29] = "DDRPHY3",
-		[30] = "",
+		[30] = "MFG_SC3",
 		[31] = "",
 	};
 
@@ -994,7 +991,7 @@ static const char * const *get_pwr_names(void)
  * clkdbg dump_clks
  */
 
-void setup_provider_clk(struct provider_clk *pvdck)
+static void setup_provider_clk(struct provider_clk *pvdck)
 {
 	static const struct {
 		const char *pvdname;
@@ -1007,12 +1004,13 @@ void setup_provider_clk(struct provider_clk *pvdck)
 		{"vdecsys", BIT(3) | BIT(7)},
 		{"vencsys", BIT(3) | BIT(21)},
 		{"jpgdecsys", BIT(3) | BIT(21)},
+		{"audsys", BIT(24)},
 	};
 
-	int i;
+	size_t i;
 	const char *pvdname = pvdck->provider_name;
 
-	if (!pvdname)
+	if (pvdname == NULL)
 		return;
 
 	for (i = 0; i < ARRAY_SIZE(pvd_pwr_mask); i++) {
@@ -1049,7 +1047,7 @@ static void __init init_custom_cmds(void)
 
 static int __init clkdbg_mt2712_init(void)
 {
-	if (!of_machine_is_compatible("mediatek,mt2712"))
+	if (of_machine_is_compatible("mediatek,mt2712") == 0)
 		return -ENODEV;
 
 	init_regbase();

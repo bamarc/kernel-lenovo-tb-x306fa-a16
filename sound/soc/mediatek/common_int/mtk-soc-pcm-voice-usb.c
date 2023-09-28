@@ -1,19 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
+
 /*******************************************************************************
  *
  * Filename:
@@ -913,336 +903,18 @@ mtk_voice_usb_pointer(struct snd_pcm_substream *substream)
 	else
 		return mtk_voice_usb_pointer_cap(substream);
 }
-#if 0
-static DEFINE_SPINLOCK(auddrv_usb_cap_lock);
-static int mtk_voice_usb_copy_cap(struct snd_pcm_substream *substream,
-				  int channel, snd_pcm_uframes_t pos,
-				  void __user *dst, snd_pcm_uframes_t count)
+
+static int mtk_voice_usb_copy(struct snd_pcm_substream *substream,
+			      int channel,
+			      unsigned long pos,
+			      void __user *buf,
+			      unsigned long bytes)
 {
-	struct afe_mem_control_t *pAWB_MEM_ConTrol = NULL;
-	struct afe_block_t  *Awb_Block = NULL;
-	char *Read_Data_Ptr = (char *)dst;
-	kal_int32 DMA_Read_Ptr = 0, read_size = 0, read_count = 0;
-	unsigned long flags;
 	int stream = substream->stream;
 
-	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
-
-	pr_debug("%s(), pos = %lu count = %lu\n", __func__, pos, count);
-
-	/* check which memif nned to be write */
-	pAWB_MEM_ConTrol = Get_Mem_ControlT(usb_mem_blk[stream]);
-	Awb_Block = &(pAWB_MEM_ConTrol->rBlock);
-
-	if (pAWB_MEM_ConTrol == NULL) {
-		pr_err("cannot find MEM control !!!!!!!\n");
-		msleep(50);
-		return 0;
-	}
-
-	if (Awb_Block->u4BufferSize <= 0) {
-		msleep(50);
-		return 0;
-	}
-
-	if (!Awb_Block->pucVirtBufAddr) {
-		pr_err("%s(), pucVirtBufAddr == NULL\n", __func__);
-		return 0;
-	}
-
-	spin_lock_irqsave(&auddrv_usb_cap_lock, flags);
-	if (Awb_Block->u4DataRemained > Awb_Block->u4BufferSize) {
-		pr_debug("%s(), u4DataRemained %x > u4BufferSize %x\n",
-			__func__, Awb_Block->u4DataRemained,
-			Awb_Block->u4BufferSize);
-		Awb_Block->u4DataRemained = 0;
-		Awb_Block->u4DMAReadIdx   = Awb_Block->u4WriteIdx;
-	}
-	if (count >  Awb_Block->u4DataRemained)
-		read_size = Awb_Block->u4DataRemained;
-	else
-		read_size = count;
-
-	DMA_Read_Ptr = Awb_Block->u4DMAReadIdx;
-	spin_unlock_irqrestore(&auddrv_usb_cap_lock, flags);
-
-	pr_debug("%s f0,rcount:%x,r_size:%x,Remain:%x, RIdx:%x, WIdx:%x\n",
-		__func__, read_count, read_size, Awb_Block->u4DataRemained,
-		Awb_Block->u4DMAReadIdx, Awb_Block->u4WriteIdx);
-
-	if (DMA_Read_Ptr + read_size < Awb_Block->u4BufferSize) {
-		if (DMA_Read_Ptr != Awb_Block->u4DMAReadIdx) {
-			pr_warn("%s 1, read_size:0x%x, Remained:0x%x, Ptr:0x%x, ReadIdx:0x%x\n",
-				__func__, read_size, Awb_Block->u4DataRemained,
-				DMA_Read_Ptr, Awb_Block->u4DMAReadIdx);
-		}
-
-		if (copy_to_user((void __user *)Read_Data_Ptr,
-				 (Awb_Block->pucVirtBufAddr + DMA_Read_Ptr),
-				 read_size)) {
-			pr_err("%s Fail 1 copy to user Ptr:%p, Addr:%p, ReadIdx:0x%x, Read_Ptr:0x%x, size:%x",
-			       __func__, Read_Data_Ptr,
-			       Awb_Block->pucVirtBufAddr,
-			       Awb_Block->u4DMAReadIdx,
-			       DMA_Read_Ptr,
-			       read_size);
-			return 0;
-		}
-
-		read_count += read_size;
-		spin_lock(&auddrv_usb_cap_lock);
-		Awb_Block->u4DataRemained -= read_size;
-		Awb_Block->u4DMAReadIdx += read_size;
-		Awb_Block->u4DMAReadIdx %= Awb_Block->u4BufferSize;
-		DMA_Read_Ptr = Awb_Block->u4DMAReadIdx;
-		spin_unlock(&auddrv_usb_cap_lock);
-
-		Read_Data_Ptr += read_size;
-		count -= read_size;
-
-		pr_debug("%s f1, size:%x, RIdx:%x, Widx:%x, Remain%x\n",
-			__func__, read_size, Awb_Block->u4DMAReadIdx,
-			Awb_Block->u4WriteIdx,
-			Awb_Block->u4DataRemained);
-	} else {
-		unsigned int size_1 = Awb_Block->u4BufferSize - DMA_Read_Ptr;
-		unsigned int size_2 = read_size - size_1;
-
-		if (DMA_Read_Ptr != Awb_Block->u4DMAReadIdx) {
-			pr_warn("%s 2, size1:0x%x, Remained:0x%x, Read_Ptr:0x%x, ReadIdx:0x%x\n",
-				__func__, size_1, Awb_Block->u4DataRemained,
-				DMA_Read_Ptr, Awb_Block->u4DMAReadIdx);
-		}
-		if (copy_to_user((void __user *)Read_Data_Ptr,
-				 (Awb_Block->pucVirtBufAddr + DMA_Read_Ptr),
-				 size_1)) {
-			pr_err("%s Fail2 Ptr:%p, Add:%p, r:%x, Ptr:%x, size:%x",
-			       __func__, Read_Data_Ptr,
-			       Awb_Block->pucVirtBufAddr,
-			       Awb_Block->u4DMAReadIdx, DMA_Read_Ptr,
-			       read_size);
-			return 0;
-		}
-
-		read_count += size_1;
-		spin_lock(&auddrv_usb_cap_lock);
-		Awb_Block->u4DataRemained -= size_1;
-		Awb_Block->u4DMAReadIdx += size_1;
-		Awb_Block->u4DMAReadIdx %= Awb_Block->u4BufferSize;
-		DMA_Read_Ptr = Awb_Block->u4DMAReadIdx;
-		spin_unlock(&auddrv_usb_cap_lock);
-
-		pr_debug("%s 2, size_1:0x%x, ridx:0x%x, widx:0x%x, empty:0x%x\n",
-			__func__, size_1, Awb_Block->u4DMAReadIdx,
-			Awb_Block->u4WriteIdx, Awb_Block->u4DataRemained);
-
-		if (DMA_Read_Ptr != Awb_Block->u4DMAReadIdx) {
-			pr_warn("%s 3, size2:%x, empty:%x, rp:0x%x, ridx:%x\n",
-				__func__, size_2, Awb_Block->u4DataRemained,
-				DMA_Read_Ptr, Awb_Block->u4DMAReadIdx);
-		}
-		if (copy_to_user((void __user *)(Read_Data_Ptr + size_1),
-				 (Awb_Block->pucVirtBufAddr +
-				 DMA_Read_Ptr), size_2)) {
-			pr_warn("%s Fail userPtr:%p,Addr:%p,ridx:0x%x,Ptr:0x%x,size:0x%x",
-				__func__, Read_Data_Ptr,
-				Awb_Block->pucVirtBufAddr,
-				Awb_Block->u4DMAReadIdx,
-				DMA_Read_Ptr, read_size);
-			return read_count << 2;
-		}
-
-		read_count += size_2;
-		spin_lock(&auddrv_usb_cap_lock);
-		Awb_Block->u4DataRemained -= size_2;
-		Awb_Block->u4DMAReadIdx += size_2;
-		DMA_Read_Ptr = Awb_Block->u4DMAReadIdx;
-		spin_unlock(&auddrv_usb_cap_lock);
-
-		count -= read_size;
-		Read_Data_Ptr += read_size;
-
-		pr_debug("%s(),3, size_2:%x, Rdx:%x,WIdx:%x Re%x\n",
-			__func__, size_2, Awb_Block->u4DMAReadIdx,
-			Awb_Block->u4WriteIdx,
-			Awb_Block->u4DataRemained);
-	}
-
-	return read_count >> 2;
-}
-
-static DEFINE_SPINLOCK(auddrv_usb_play_lock);
-static int mtk_voice_usb_copy_play(struct snd_pcm_substream *substream,
-				   int channel, snd_pcm_uframes_t pos,
-				   void __user *dst, snd_pcm_uframes_t count)
-{
-	struct afe_block_t  *Afe_Block = NULL;
-	int copy_size = 0, Afe_WriteIdx_tmp;
-	unsigned long flags;
-	/* struct snd_pcm_runtime *runtime = substream->runtime; */
-	char *data_w_ptr = (char *)dst;
-	int stream = substream->stream;
-
-	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
-
-	/* check which memif nned to be write */
-	Afe_Block = &Get_Mem_ControlT(usb_mem_blk[stream])->rBlock;
-
-	/* handle for buffer management */
-	pr_debug("%s(), WriteIdx = 0x%x, ReadIdx = 0x%x, DataRemained = 0x%x\n",
-		__func__, Afe_Block->u4WriteIdx,
-		Afe_Block->u4DMAReadIdx, Afe_Block->u4DataRemained);
-
-	if (Afe_Block->u4BufferSize == 0) {
-		pr_err("%s(), error, u4BufferSize = 0", __func__);
-		return 0;
-	}
-
-	AudDrv_checkDLISRStatus();
-
-	spin_lock_irqsave(&auddrv_usb_play_lock, flags);
-	copy_size = Afe_Block->u4BufferSize -
-		    Afe_Block->u4DataRemained;  /* free space of the buffer */
-	spin_unlock_irqrestore(&auddrv_usb_play_lock, flags);
-
-	if (count <=  copy_size) {
-		if (copy_size < 0)
-			copy_size = 0;
-		else
-			copy_size = count;
-	}
-
-	/*copy_size = word_size_align(copy_size);*/
-	pr_debug("%s(), copy_size = 0x%x, count = 0x%x\n",
-		__func__, copy_size, (unsigned int)count);
-
-	if (copy_size != 0) {
-		spin_lock_irqsave(&auddrv_usb_play_lock, flags);
-		Afe_WriteIdx_tmp = Afe_Block->u4WriteIdx;
-		spin_unlock_irqrestore(&auddrv_usb_play_lock, flags);
-		/* copy once */
-		if (Afe_WriteIdx_tmp + copy_size < Afe_Block->u4BufferSize) {
-			if (!access_ok(VERIFY_READ, data_w_ptr, copy_size)) {
-				pr_warn("0ptr invalid data_w_ptr=%p, size=%d u4BufferSize=%d, u4DataRemained=%d",
-				data_w_ptr, copy_size,
-				Afe_Block->u4BufferSize,
-				Afe_Block->u4DataRemained);
-			} else {
-				pr_debug("Idx= %p w_ptr = %p size = 0x%x\n",
-					Afe_Block->pucVirtBufAddr +
-					Afe_WriteIdx_tmp,
-					data_w_ptr, copy_size);
-				if (copy_from_user((Afe_Block->pucVirtBufAddr +
-				    Afe_WriteIdx_tmp),
-				    data_w_ptr,
-				    copy_size)) {
-					pr_warn("[AudioWarn] Fail copy from user\n");
-					return -1;
-				}
-			}
-
-			spin_lock_irqsave(&auddrv_usb_play_lock, flags);
-			Afe_Block->u4DataRemained += copy_size;
-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + copy_size;
-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
-			spin_unlock_irqrestore(&auddrv_usb_play_lock, flags);
-			data_w_ptr += copy_size;
-			count -= copy_size;
-
-			pr_debug("1,size:%x, W:%x, R=%x, Remain:%x, count=%x\n",
-				copy_size, Afe_Block->u4WriteIdx,
-				Afe_Block->u4DMAReadIdx,
-				Afe_Block->u4DataRemained, (unsigned int)count);
-
-		} else { /* copy twice */
-			kal_uint32 size_1 = 0, size_2 = 0;
-
-			size_1 = (Afe_Block->u4BufferSize - Afe_WriteIdx_tmp);
-			size_2 = (copy_size - size_1);
-			pr_debug("size_1=0x%x, size_2=0x%x\n", size_1, size_2);
-
-			if (!access_ok(VERIFY_READ, data_w_ptr, size_1)) {
-				pr_warn("1ptr invalid data_w_ptr=%p, size_1=%d u4BufferSize=%d, u4DataRemained=%d",
-					data_w_ptr, size_1,
-					Afe_Block->u4BufferSize,
-					Afe_Block->u4DataRemained);
-			} else {
-				pr_debug("Idx= %p data_w_ptr = %p size_1 = %x\n",
-					Afe_Block->pucVirtBufAddr +
-					Afe_WriteIdx_tmp,
-					data_w_ptr, size_1);
-				if ((copy_from_user((Afe_Block->pucVirtBufAddr +
-				      Afe_WriteIdx_tmp),
-				      data_w_ptr,
-				      size_1))) {
-					pr_warn(" Fail 1 copy from user");
-					return -1;
-				}
-			}
-			spin_lock_irqsave(&auddrv_usb_play_lock, flags);
-			Afe_Block->u4DataRemained += size_1;
-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + size_1;
-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
-			Afe_WriteIdx_tmp = Afe_Block->u4WriteIdx;
-			spin_unlock_irqrestore(&auddrv_usb_play_lock, flags);
-
-			if (!access_ok(VERIFY_READ, data_w_ptr +
-			size_1, size_2)) {
-				pr_warn("2ptr data_w_ptr=%p, size_1=%d, size_2=%d Size=%d, u4DataRemained=%d",
-					data_w_ptr, size_1, size_2,
-					Afe_Block->u4BufferSize,
-					Afe_Block->u4DataRemained));
-			} else {
-				pr_debug("Idx= %p w_ptr+size_1=%p size_2=%x\n",
-					Afe_Block->pucVirtBufAddr +
-					Afe_WriteIdx_tmp,
-					data_w_ptr + size_1, size_2);
-				if ((copy_from_user((Afe_Block->pucVirtBufAddr +
-					Afe_WriteIdx_tmp),
-					(data_w_ptr + size_1), size_2))) {
-					pr_warn("write Fail 2 copy from user");
-					return -1;
-				}
-			}
-			spin_lock_irqsave(&auddrv_usb_play_lock, flags);
-
-			Afe_Block->u4DataRemained += size_2;
-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + size_2;
-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
-			spin_unlock_irqrestore(&auddrv_usb_play_lock, flags);
-			count -= copy_size;
-			data_w_ptr += copy_size;
-
-			pr_debug("2, size:%x, WIdx:%x,RIdx=%x Remai:%x\n",
-				copy_size, Afe_Block->u4WriteIdx,
-				Afe_Block->u4DMAReadIdx,
-				Afe_Block->u4DataRemained);
-		}
-	}
-	pr_debug("%s(), return\n", __func__);
-	return 0;
-}
-#endif
-static int mtk_voice_usb_copy(struct snd_pcm_substream *substream, int channel,
-			      snd_pcm_uframes_t pos, void __user *dst,
-			      snd_pcm_uframes_t count)
-{
-#if 1
-	int stream = substream->stream;
-
-	return mtk_memblk_copy(substream, channel, pos, dst, count,
+	return mtk_memblk_copy(substream, channel, pos, buf, bytes,
 			       Get_Mem_ControlT(usb_mem_blk[stream]),
 			       usb_mem_blk[stream]);
-#else
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		return mtk_voice_usb_copy_play(substream, channel, pos, dst,
-					       count);
-	else
-		return mtk_voice_usb_copy_cap(substream, channel, pos, dst,
-					      count);
-#endif
 }
 
 static struct snd_pcm_ops mtk_voice_usb_ops = {
@@ -1254,12 +926,12 @@ static struct snd_pcm_ops mtk_voice_usb_ops = {
 	.prepare = mtk_voice_usb_prepare,
 	.trigger = mtk_voice_usb_trigger,
 	.pointer = mtk_voice_usb_pointer,
-	.copy = mtk_voice_usb_copy,
+	.copy_user = mtk_voice_usb_copy,
 };
 
-static int mtk_voice_usb_platform_probe(struct snd_soc_platform *platform)
+static int mtk_voice_usb_component_probe(struct snd_soc_component *component)
 {
-	snd_soc_add_platform_controls(platform, speech_usb_controls,
+	snd_soc_add_component_controls(component, speech_usb_controls,
 				      ARRAY_SIZE(speech_usb_controls));
 	return 0;
 }
@@ -1281,33 +953,37 @@ static void mtk_voice_usb_pcm_free(struct snd_pcm *pcm)
 	snd_pcm_lib_preallocate_free_for_all(pcm);
 }
 
-static struct snd_soc_platform_driver mtk_soc_voice_usb_platform = {
+static struct snd_soc_component_driver mtk_soc_voice_usb_component = {
+	.name = AFE_PCM_NAME,
 	.ops = &mtk_voice_usb_ops,
-	.probe = mtk_voice_usb_platform_probe,
+	.probe = mtk_voice_usb_component_probe,
 	.pcm_new = mtk_voice_usb_pcm_new,
 	.pcm_free = mtk_voice_usb_pcm_free,
 };
 
 static int mtk_voice_usb_probe(struct platform_device *pdev)
 {
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_VOICE_USB);
+	pdev->name = pdev->dev.kobj.name;
 
 	usb_memif_lpbk.dev = &pdev->dev;
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
-	return snd_soc_register_platform(&pdev->dev,
-					 &mtk_soc_voice_usb_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_voice_usb_component,
+					  NULL,
+					  0);
 }
 
 static int mtk_voice_usb_remove(struct platform_device *pdev)
 {
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

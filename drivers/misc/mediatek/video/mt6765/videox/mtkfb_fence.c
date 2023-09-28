@@ -1,18 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "disp_drv_log.h"
 #include "ion_drv.h"
+#include "mtk_ion.h"
+#include <ion_priv.h>
 #include <linux/slab.h>
 #include <linux/wait.h>
 #include <linux/sched.h>
@@ -356,15 +350,6 @@ static struct ion_handle *mtkfb_ion_import_handle(struct ion_client *client,
 		pr_info("import ion handle failed!\n");
 		return NULL;
 	}
-	mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
-	mm_data.config_buffer_param.kernel_handle = handle;
-	mm_data.config_buffer_param.module_id = 0;
-	mm_data.config_buffer_param.security = 0;
-	mm_data.config_buffer_param.coherent = 0;
-
-	if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
-		(unsigned long)&mm_data))
-		pr_info("configure ion buffer failed!\n");
 
 	MTKFB_FENCE_LOG("import ion handle fd=%d,hnd=0x%p\n",
 		fd, handle);
@@ -392,6 +377,7 @@ static size_t mtkfb_ion_phys_mmu_addr(struct ion_client *client,
 {
 	size_t size;
 	ion_phys_addr_t phy_addr = 0;
+	struct ion_mm_data mm_data;
 
 	if (!ion_client) {
 		pr_info("invalid ion client!\n");
@@ -400,8 +386,40 @@ static size_t mtkfb_ion_phys_mmu_addr(struct ion_client *client,
 	if (!handle)
 		return 0;
 
-	ion_phys(client, handle, &phy_addr, &size);
-	*mva = (unsigned int)phy_addr;
+	if (handle->buffer && handle->buffer->heap) {
+		memset((void *)&mm_data, 0, sizeof(mm_data));
+		if (handle->buffer->heap->type == ION_HEAP_TYPE_MULTIMEDIA) {
+			mm_data.mm_cmd = ION_MM_GET_IOVA;
+			mm_data.config_buffer_param.kernel_handle = handle;
+			mm_data.config_buffer_param.module_id = 0;
+			if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
+				(unsigned long)&mm_data)) {
+				pr_info("[DISP][ION] ERR: get iova of mm heap failed!\n");
+				return 0;
+			}
+			*mva = (unsigned int)mm_data.get_phys_param.phy_addr;
+			size = (size_t)mm_data.get_phys_param.len;
+		} else {
+			ion_phys_addr_t phy_addr = 0;
+
+			mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
+			mm_data.config_buffer_param.kernel_handle = handle;
+			mm_data.config_buffer_param.module_id = 0;
+			mm_data.config_buffer_param.security = 0;
+			mm_data.config_buffer_param.coherent = 0;
+			if (ion_kernel_ioctl(ion_client, ION_CMD_MULTIMEDIA,
+				(unsigned long)&mm_data)) {
+				pr_info("[DISP][ION] ERR: get iova of fb heap failed!\n");
+				return 0;
+			}
+			ion_phys(client, handle, &phy_addr, &size);
+			*mva = (unsigned int)phy_addr;
+		}
+	} else {
+		pr_info("[DISP][ION] ERR: ion handle is not valid\n", __func__);
+		return 0;
+	}
+
 	MTKFB_FENCE_LOG("alloc mmu addr hnd=0x%p,mva=0x%08x\n",
 		handle, (unsigned int)*mva);
 	return size;
@@ -488,6 +506,12 @@ unsigned int mtkfb_query_buf_va(unsigned int session_id, unsigned int layer_id,
 	ASSERT(layer_id < DISP_SESSION_TIMELINE_COUNT);
 
 	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return 0;
+	}
+
 	layer_info = &(session_info->session_layer_info[layer_id]);
 	if (layer_id != layer_info->layer_id) {
 		pr_info("wrong layer id %d(rt), %d(in)!\n",
@@ -520,10 +544,17 @@ unsigned int mtkfb_query_release_idx(unsigned int session_id,
 	struct mtkfb_fence_buf_info *buf = NULL;
 	struct mtkfb_fence_buf_info *pre_buf = NULL;
 	unsigned int idx = 0x0;
-	struct disp_session_sync_info *session_info =
-		_get_session_sync_info(session_id);
-	struct disp_sync_info *layer_info =
-		&(session_info->session_layer_info[layer_id]);
+	struct disp_session_sync_info *session_info = NULL;
+	struct disp_sync_info *layer_info = NULL;
+
+	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return 0;
+	}
+
+	layer_info = &(session_info->session_layer_info[layer_id]);
 
 	if (layer_id != layer_info->layer_id) {
 		pr_info("wrong layer id %d(rt), %d(in)!\n",
@@ -591,6 +622,12 @@ unsigned int mtkfb_update_buf_ticket(unsigned int session_id,
 	}
 
 	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return 0;
+	}
+
 	layer_info = &(session_info->session_layer_info[layer_id]);
 
 	if (layer_id != layer_info->layer_id) {
@@ -612,20 +649,26 @@ unsigned int mtkfb_update_buf_ticket(unsigned int session_id,
 	return mva;
 }
 
-unsigned int mtkfb_query_idx_by_ticket(unsigned int session_id,
+int mtkfb_query_idx_by_ticket(unsigned int session_id,
 	unsigned int layer_id, unsigned int ticket)
 {
 	struct mtkfb_fence_buf_info *buf = NULL;
 	int idx = -1;
-	struct disp_session_sync_info *session_info =
-		_get_session_sync_info(session_id);
-	struct disp_sync_info *layer_info =
-		&(session_info->session_layer_info[layer_id]);
+	struct disp_session_sync_info *session_info = NULL;
+	struct disp_sync_info *layer_info = NULL;
 
+	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return idx;
+	}
+
+	layer_info = &(session_info->session_layer_info[layer_id]);
 	if (layer_id != layer_info->layer_id) {
 		DISPERR("wrong layer id %d(rt), %d(in)!\n",
 			layer_info->layer_id, layer_id);
-		return 0;
+		return idx;
 	}
 
 	mutex_lock(&layer_info->sync_lock);
@@ -653,6 +696,12 @@ bool mtkfb_update_buf_info_new(unsigned int session_id,
 	}
 
 	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return 0;
+	}
+
 	layer_info = &(session_info->session_layer_info[buf_info->layer_id]);
 	if (buf_info->layer_id != layer_info->layer_id) {
 		DISPERR("wrong layer id %d(rt), %d(in)!\n",
@@ -687,6 +736,12 @@ unsigned int mtkfb_query_buf_info(unsigned int session_id,
 	int query_info = 0;
 
 	session_info = _get_session_sync_info(session_id);
+	if (session_info == NULL) {
+		DISPERR("cant get sync info for session_id:0x%08x\n",
+			session_id);
+		return 0;
+	}
+
 	layer_info = &(session_info->session_layer_info[layer_id]);
 	if (layer_id != layer_info->layer_id) {
 		DISPERR("wrong layer id %d(rt), %d(in)!\n",
@@ -982,6 +1037,43 @@ void mtkfb_release_session_fence(unsigned int session_id)
 	for (i = 0; i < ARRAY_SIZE(session_sync_info->session_layer_info); i++)
 		mtkfb_release_layer_fence(session_id, i);
 }
+
+/* release primary display present fence */
+void mtkfb_release_present_fence(unsigned int session_id,
+	unsigned int fence_idx)
+{
+	struct disp_sync_info *layer_info = NULL;
+	unsigned int timeline_id = 0;
+	int fence_increment = 0;
+
+	timeline_id = disp_sync_get_present_timeline_id();
+	layer_info = _get_sync_info(session_id, timeline_id);
+	if (layer_info == NULL) {
+		DISPERR("%s, layer_info is null\n", __func__);
+		return;
+	}
+
+	mutex_lock(&layer_info->sync_lock);
+	fence_increment = fence_idx - layer_info->timeline->value;
+
+	if (fence_increment <= 0)
+		goto done;
+	if (fence_increment >= 2)
+		DISPPR_FENCE("Warning, R/%s%d/L%d/timeline idx:%d/fence:%d\n",
+			disp_session_mode_spy(session_id),
+			DISP_SESSION_DEV(session_id), timeline_id,
+			layer_info->timeline->value, fence_idx);
+
+	timeline_inc(layer_info->timeline, fence_increment);
+	DISPPR_FENCE("RL+/%s%d/L%d/id%d\n", disp_session_mode_spy(session_id),
+		DISP_SESSION_DEV(session_id), timeline_id, fence_idx);
+
+	mmprofile_log_ex(ddp_mmp_get_events()->present_fence_release,
+		MMPROFILE_FLAG_PULSE, fence_idx, fence_increment);
+done:
+	mutex_unlock(&layer_info->sync_lock);
+}
+
 int disp_sync_get_ovl_timeline_id(int layer_id)
 {
 	return DISP_SESSION_OVL_TIMELINE_ID(layer_id);
@@ -1175,7 +1267,7 @@ struct mtkfb_fence_buf_info *disp_sync_prepare_buf(
 	unsigned int session_id = 0;
 	unsigned int timeline_id = 0;
 	struct mtkfb_fence_buf_info *buf_info = NULL;
-	struct fence_data data;
+	struct mtk_sync_create_fence_data data;
 	struct disp_sync_info *layer_info = NULL;
 	struct disp_session_sync_info *session_info = NULL;
 
@@ -1222,7 +1314,10 @@ struct mtkfb_fence_buf_info *disp_sync_prepare_buf(
 	buf_info->idx = data.value;
 
 	if (buf->ion_fd >= 0)
-		prepare_ion_buf(buf, buf_info);
+		if (prepare_ion_buf(buf, buf_info) < 0) {
+			DISPERR("prepare ion buf failed\n");
+			return NULL;
+		}
 
 	buf_info->mva_offset = 0;
 	buf_info->trigger_ticket = 0;

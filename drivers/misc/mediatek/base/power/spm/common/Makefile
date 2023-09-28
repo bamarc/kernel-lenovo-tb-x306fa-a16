@@ -16,7 +16,7 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/uart/include/
 # Include teei header teei_client_main.h
 ifeq ($(CONFIG_MICROTRUST_TEE_SUPPORT), y)
-include $(srctree)/drivers/misc/mediatek/teei/Makefile.include
+include $(srctree)/drivers/tee/teei/Makefile.include
 endif
 # Include pwm header ddp_pwm.h
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/video/include/
@@ -41,7 +41,11 @@ endif
 # Include thermal header mtk_thermal.h
 ifeq ($(CONFIG_THERMAL), y)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/thermal/$(MTK_PLATFORM)/inc/mach/
+ccflags-y += -I$(srctree)/drivers/gpu/mediatek/gpufreq/include/
 endif
+
+
+obj-y += mtk_idle_fs/
 
 obj-y += mtk_idle.o
 obj-y += mtk_idle_select.o
@@ -54,8 +58,3 @@ obj-y += mtk_spm_resource_req.o
 obj-y += mtk_sleep.o
 obj-y += mtk_sleep_init.o
 obj-y += mtk_vcore_dvfs.o
-obj-y += mtk_idle_sysfs.o
-obj-y += mtk_idle_sysfs_debugfs.o
-obj-y += mtk_lp_kernfs.o
-obj-y += mtk_lp_sysfs.o
-obj-y += mtk_lp_sysfs_debugfs.o

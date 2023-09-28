@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "dpmaif_drv.h"
@@ -40,8 +32,8 @@ static void drv_dpmaif_dl_pit_only_update_enable_bit_done(unsigned char q_num)
 		if (++count >= 1600000) {
 			CCCI_ERROR_LOG(0, TAG,
 				"DPMAIF_PD_DL_PIT_INIT ready failed\n");
-			dpmaif_ctrl->ops->dump_status(
-				DPMAIF_HIF_ID, DUMP_FLAG_REG, -1);
+			dpmaif_ctrl->ops->dump_status(DPMAIF_HIF_ID,
+				DUMP_FLAG_REG, NULL, -1);
 			count = 0;
 			return;
 		}
@@ -52,8 +44,8 @@ static void drv_dpmaif_dl_pit_only_update_enable_bit_done(unsigned char q_num)
 		if (++count >= 1600000) {
 			CCCI_ERROR_LOG(0, TAG,
 				"DPMAIF_PD_DL_PIT_INIT not ready failed\n");
-			dpmaif_ctrl->ops->dump_status(
-				DPMAIF_HIF_ID, DUMP_FLAG_REG, -1);
+			dpmaif_ctrl->ops->dump_status(DPMAIF_HIF_ID,
+				DUMP_FLAG_REG, NULL, -1);
 			count = 0;
 			break;
 		}
@@ -79,8 +71,8 @@ static void drv_dpmaif_check_dl_fifo_idle(void)
 		if (++count >= 1600000) {
 			CCCI_ERROR_LOG(0, TAG,
 				"DPMAIF_AO_DL_PIT_STA3 failed\n");
-			dpmaif_ctrl->ops->dump_status(
-				DPMAIF_HIF_ID, DUMP_FLAG_REG, -1);
+			dpmaif_ctrl->ops->dump_status(DPMAIF_HIF_ID,
+				DUMP_FLAG_REG, NULL, -1);
 			count = 0;
 			return;
 		}
@@ -220,8 +212,8 @@ static int drv_dpmaif_dl_set_idle(bool set_en)
 			if (++count1 >= 1600000) {
 				CCCI_ERROR_LOG(0, TAG,
 					"DPMAIF_AO_DL_PIT_STA3 failed\n");
-				dpmaif_ctrl->ops->dump_status(
-					DPMAIF_HIF_ID, DUMP_FLAG_REG, -1);
+				dpmaif_ctrl->ops->dump_status(DPMAIF_HIF_ID,
+					DUMP_FLAG_REG, NULL, -1);
 				count1 = 0;
 				ret = HW_REG_CHK_FAIL;
 				break;
@@ -630,8 +622,8 @@ int drv_dpmaif_ul_add_wcnt(unsigned char q_num, unsigned short drb_wcnt)
 		if (++count >= 1600000) {
 			CCCI_ERROR_LOG(0, TAG, "drb_add rdy poll fail: 0x%x\n",
 				DPMA_READ_PD_UL(DPMAIF_PD_UL_DBG_STA2));
-			dpmaif_ctrl->ops->dump_status(
-				DPMAIF_HIF_ID, DUMP_FLAG_REG, -1);
+			dpmaif_ctrl->ops->dump_status(DPMAIF_HIF_ID,
+				DUMP_FLAG_REG, NULL, -1);
 			return HW_REG_CHK_FAIL;
 		}
 	}
@@ -710,7 +702,7 @@ void drv_dpmaif_dl_pit_init_done(unsigned char q_num)
 
 	while ((DPMA_READ_PD_DL(DPMAIF_PD_DL_PIT_INIT) &
 		DPMAIF_DL_PIT_INIT_NOT_READY) == DPMAIF_DL_PIT_INIT_NOT_READY)
-	;
+		;
 }
 
 void drv_dpmaif_dl_set_bat_base_addr(unsigned char q_num,

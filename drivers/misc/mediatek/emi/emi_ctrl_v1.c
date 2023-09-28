@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #include <linux/kernel.h>
@@ -32,6 +25,7 @@ static void __iomem *EMI_DBG_BASE[MAX_DBG_NR];
 static void __iomem *EMI_MPU_BASE;
 
 static struct emi_info_t emi_info;
+static unsigned int emi_dcm;
 
 static int emi_probe(struct platform_device *pdev);
 
@@ -179,6 +173,8 @@ static int emi_probe(struct platform_device *pdev)
 		}
 	}
 
+	of_property_read_u32(pdev->dev.of_node,
+				"emi_dcm", &emi_dcm);
 	plat_debug_api_init();
 #endif
 	pr_info("[EMI] get CEN_EMI_BASE @ %p\n", mt_cen_emi_base_get());
@@ -334,3 +330,9 @@ void __iomem *mt_emi_mpu_base_get(void)
 	return EMI_MPU_BASE;
 }
 EXPORT_SYMBOL(mt_emi_mpu_base_get);
+
+unsigned int mt_emi_dcm_config(void)
+{
+	return emi_dcm;
+}
+EXPORT_SYMBOL(mt_emi_dcm_config);

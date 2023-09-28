@@ -1,27 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
-
-/* flat sensor driver
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/interrupt.h>
@@ -46,8 +25,7 @@
 
 #include <SCP_sensorHub.h>
 #include <linux/notifier.h>
-#include "scp_helper.h"
-
+#include "include/scp.h"
 
 static int flat_get_data(int *probability, int *status)
 {
@@ -101,7 +79,7 @@ static int flat_recv_data(struct data_unit_t *event, void *reserved)
 	if (event->flush_action == FLUSH_ACTION)
 		pr_warn("flat do not support flush\n");
 	else if (event->flush_action == DATA_ACTION)
-		err = situation_notify(ID_FLAT);
+		err = situation_notify_t(ID_FLAT, (int64_t)event->time_stamp);
 	return err;
 }
 

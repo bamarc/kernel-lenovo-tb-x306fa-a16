@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 /*#include <generated/autoconf.h>*/
@@ -33,6 +25,7 @@
 #include <linux/atomic.h>
 #include <asm/cacheflush.h>
 #include <linux/io.h>
+#include <linux/types.h>
 #include "mtkfb.h"
 #include "mtkfb_info.h"
 #include <linux/bug.h>
@@ -73,7 +66,7 @@ static u32 fb_yres_update;
 /* local variables */
 /* ------------------------------------------------------------------------- */
 
-unsigned int fb_pa;
+unsigned long fb_pa;
 struct fb_info *mtkfb_fbi;
 unsigned int lcd_fps = 6000;
 char mtkfb_lcm_name[256] = { 0 };
@@ -243,9 +236,10 @@ static int mtkfb_check_var(struct fb_var_screeninfo *var, struct fb_info *fbi)
 
 	struct mtkfb_device *fbdev = (struct mtkfb_device *)fbi->par;
 
-	pr_info("mtkfb_check_var, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
-	       var->xres, var->yres, var->xres_virtual, var->yres_virtual,
-	       var->xoffset, var->yoffset, var->bits_per_pixel);
+	pr_info("%s, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
+	       __func__, var->xres, var->yres, var->xres_virtual,
+	       var->yres_virtual, var->xoffset, var->yoffset,
+	       var->bits_per_pixel);
 
 	bpp = var->bits_per_pixel;
 
@@ -289,17 +283,19 @@ static int mtkfb_check_var(struct fb_var_screeninfo *var, struct fb_info *fbi)
 			var->yres_virtual = max_frame_size / line_size;
 		}
 	}
-	pr_info("mtkfb_check_var, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
-	       var->xres, var->yres, var->xres_virtual, var->yres_virtual,
-	       var->xoffset, var->yoffset, var->bits_per_pixel);
+	pr_info("%s, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
+	       __func__, var->xres, var->yres, var->xres_virtual,
+	       var->yres_virtual, var->xoffset, var->yoffset,
+	       var->bits_per_pixel);
 	if (var->xres + var->xoffset > var->xres_virtual)
 		var->xoffset = var->xres_virtual - var->xres;
 	if (var->yres + var->yoffset > var->yres_virtual)
 		var->yoffset = var->yres_virtual - var->yres;
 
-	pr_info("mtkfb_check_var, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
-	       var->xres, var->yres, var->xres_virtual, var->yres_virtual,
-	       var->xoffset, var->yoffset, var->bits_per_pixel);
+	pr_info("%s, xres=%u, yres=%u, xres_virtual=%u, yres_virtual=%u, xoffset=%u, yoffset=%u, bits_per_pixel=%u)\n",
+	       __func__, var->xres, var->yres, var->xres_virtual,
+	       var->yres_virtual, var->xoffset, var->yoffset,
+	       var->bits_per_pixel);
 
 	if (bpp == 16) {
 		var->red.offset = 11;
@@ -418,21 +414,12 @@ static int mtkfb_fbinfo_init(struct fb_info *info)
 
 	var.transp.offset = 24;
 	var.red.length = 8;
-#if 0
-	var.red.offset = 16;
-	var.red.length = 8;
-	var.green.offset = 8;
-	var.green.length = 8;
-	var.blue.offset = 0;
-	var.blue.length = 8;
-#else
 	var.red.offset = 0;
 	var.red.length = 8;
 	var.green.offset = 8;
 	var.green.length = 8;
 	var.blue.offset = 16;
 	var.blue.length = 8;
-#endif
 
 	var.width = 0;
 	var.height = 0;
@@ -637,10 +624,10 @@ phys_addr_t mtkfb_get_fb_base(void)
 
 
 int mtkfb_allocate_framebuffer(phys_addr_t pa_start, phys_addr_t pa_end,
-	unsigned int *va, unsigned int *mva)
+	unsigned long *va, unsigned long *mva)
 {
 	*va = (unsigned long)ioremap_nocache(pa_start, pa_end - pa_start + 1);
-	pr_info("disphal_allocate_fb, pa=%pa, va=0x%08x\n", &pa_start, *va);
+	pr_info("disphal_allocate_fb, pa=%pa, va=0x%08lx\n", &pa_start, *va);
 	{
 		*mva = pa_start & 0xffffffffULL;
 	}
@@ -655,7 +642,7 @@ static int mtkfb_probe(struct device *dev)
 	int init_state;
 	int r = 0;
 
-	pr_info("mtkfb_probe begin\n");
+	pr_info("%s begin\n", __func__);
 
 #ifdef CONFIG_OF
 	_parse_tag_videolfb();
@@ -679,19 +666,19 @@ static int mtkfb_probe(struct device *dev)
 	{
 
 #ifdef CONFIG_OF
-		pr_info("mtkfb_probe:get FB MEM REG\n");
+		pr_info("%s:get FB MEM REG\n", __func__);
 		_parse_tag_videolfb();
-		pr_info("mtkfb_probe: fb_pa = 0x%p\n", (void *)fb_base);
+		pr_info("%s: fb_pa = 0x%p\n", __func__, (void *)fb_base);
 
 		mtkfb_allocate_framebuffer(fb_base, (fb_base + vramsize - 1),
-				   (unsigned int *)&fbdev->fb_va_base, &fb_pa);
+				   (unsigned long *)&fbdev->fb_va_base, &fb_pa);
 		fbdev->fb_pa_base = (dma_addr_t) fb_base;
 #else
 		struct resource *res =
 			platform_get_resource(pdev, IORESOURCE_MEM, 0);
 
 		disp_hal_allocate_framebuffer(res->start, res->end,
-				(unsigned int *)&fbdev->fb_va_base, &fb_pa);
+				(unsigned long *)&fbdev->fb_va_base, &fb_pa);
 		fbdev->fb_pa_base = res->start;
 #endif
 	}
@@ -737,13 +724,13 @@ static int mtkfb_probe(struct device *dev)
 		goto cleanup;
 	}
 	fbdev->state = MTKFB_ACTIVE;
-	pr_info("mtkfb_probe end\n");
+	pr_info("%s end\n", __func__);
 	return 0;
 
 cleanup:
 	mtkfb_free_resources(fbdev, init_state);
 
-	pr_info("mtkfb_probe end\n");
+	pr_info("%s end\n", __func__);
 	return r;
 }
 
@@ -805,7 +792,7 @@ int __init mtkfb_init(void)
 {
 	int r = 0;
 
-	pr_info("mtkfb_init init");
+	pr_info("%s init", __func__);
 
 	if (platform_driver_register(&mtkfb_driver)) {
 		pr_info("failed to register mtkfb driver\n");

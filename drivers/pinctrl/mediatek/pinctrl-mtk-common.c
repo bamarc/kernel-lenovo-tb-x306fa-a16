@@ -38,16 +38,12 @@
 #include "../core.h"
 #include "../pinconf.h"
 #include "../pinctrl-utils.h"
+#include "mtk-eint.h"
 #include "pinctrl-mtk-common.h"
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-struct mtk_pinctrl *pctl;
-#endif
 
 #define MAX_GPIO_MODE_PER_REG 5
 #define GPIO_MODE_BITS        3
 #define GPIO_MODE_PREFIX "GPIO"
-
 
 static const char * const mtk_gpio_functions[] = {
 	"func0", "func1", "func2", "func3",
@@ -56,240 +52,6 @@ static const char * const mtk_gpio_functions[] = {
 	"func12", "func13", "func14", "func15",
 };
 
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-static const struct mtk_pin_info *mtk_pinctrl_get_gpio_array(int pin,
-	int size, const struct mtk_pin_info pArray[])
-{
-	int i = 0;
-
-	for (i = 0; i < size; i++) {
-		if (pin == pArray[i].pin)
-			return &pArray[i];
-	}
-	return NULL;
-}
-
-int mtk_pinctrl_set_gpio_value(struct mtk_pinctrl *pctl, int pin,
-	bool value, int size, const struct mtk_pin_info pin_info[])
-{
-	unsigned int reg_bit, reg_set_addr, reg_rst_addr;
-	const struct mtk_pin_info *spec_pin_info;
-	unsigned char  port_align;
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-	struct regmap *regmap;
-#ifdef GPIO_BRINGUP
-	unsigned char bit_width;
-	unsigned int mask, reg_value;
-#endif
-#endif
-
-	spec_pin_info = mtk_pinctrl_get_gpio_array(pin, size, pin_info);
-	if (spec_pin_info != NULL) {
-		port_align = pctl->devdata->port_align;
-		reg_set_addr = spec_pin_info->offset + port_align;
-		reg_rst_addr = spec_pin_info->offset + (port_align << 1);
-		reg_bit = BIT(spec_pin_info->bit);
-#ifndef CONFIG_ARCH_MEDIATEK
-		regmap = pctl->regmap[spec_pin_info->ip_num];
-#ifndef GPIO_BRINGUP
-		if (value)
-			regmap_write(regmap, reg_set_addr, reg_bit);
-		else
-			regmap_write(regmap, reg_rst_addr, reg_bit);
-#else
-		reg_value = value << spec_pin_info->bit;
-		bit_width = spec_pin_info->width;
-		mask = (BIT(bit_width) - 1) << spec_pin_info->bit;
-		return regmap_update_bits(regmap,
-			spec_pin_info->offset, mask, reg_value);
-#endif/* end  GPIO_BRINGUP */
-#else
-		if (value)
-			regmap_write(pctl->regmap1, reg_set_addr, reg_bit);
-		else
-			regmap_write(pctl->regmap1, reg_rst_addr, reg_bit);
-#endif/* end  CONFIG_ARCH_MEDIATEK */
-	} else {
-		return -EPERM;
-	}
-	return 0;
-}
-
-int mtk_pinctrl_update_gpio_value(struct mtk_pinctrl *pctl, int pin,
-	unsigned char value, int size, const struct mtk_pin_info pin_info[])
-{
-	unsigned int reg_update_addr;
-	unsigned int mask, reg_value;
-	const struct mtk_pin_info *spec_update_pin;
-	struct regmap *regmap;
-	unsigned char bit_width;
-
-	spec_update_pin = mtk_pinctrl_get_gpio_array(pin, size, pin_info);
-
-	if (spec_update_pin != NULL) {
-		reg_update_addr = spec_update_pin->offset;
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-		regmap = pctl->regmap[spec_update_pin->ip_num];
-#else/* For Tablet */
-		regmap = pctl->regmap1;
-#endif
-		reg_value = value << spec_update_pin->bit;
-		bit_width = spec_update_pin->width;
-		mask = (BIT(bit_width) - 1) << spec_update_pin->bit;
-
-		return regmap_update_bits(regmap,
-			reg_update_addr, mask, reg_value);
-	} else {
-		return -EPERM;
-	}
-}
-
-int mtk_pinctrl_get_gpio_value(struct mtk_pinctrl *pctl,
-	int pin, int size, const struct mtk_pin_info pin_info[])
-{
-	unsigned int reg_value = 0, reg_get_addr;
-	const struct mtk_pin_info *spec_pin_info;
-	struct regmap *regmap;
-	unsigned char bit_width, reg_bit;
-
-	spec_pin_info = mtk_pinctrl_get_gpio_array(pin, size, pin_info);
-
-	if (spec_pin_info != NULL) {
-		reg_get_addr = spec_pin_info->offset;
-		bit_width = spec_pin_info->width;
-		reg_bit = spec_pin_info->bit;
-#ifndef CONFIG_ARCH_MEDIATEK/* For phone */
-		regmap = pctl->regmap[spec_pin_info->ip_num];
-#else/* For Tablet */
-		regmap = pctl->regmap1;
-#endif
-		regmap_read(regmap, reg_get_addr, &reg_value);
-		return ((reg_value >> reg_bit) & (BIT(bit_width) - 1));
-	} else {
-		return -EPERM;
-	}
-}
-
-static int mtk_pinctrl_get_gpio_output(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_dout, pctl->devdata->pin_dout_grps);
-}
-
-static int mtk_pinctrl_set_gpio_output(struct mtk_pinctrl *pctl,
-	int pin, int value)
-{
-#ifndef GPIO_DEBUG
-	return mtk_pinctrl_set_gpio_value(pctl, pin, value,
-		pctl->devdata->n_pin_dout, pctl->devdata->pin_dout_grps);
-#else
-	pr_info("config pin = %d, value = %d\n", pin, value);
-	mtk_pinctrl_set_gpio_value(pctl, pin, value,
-		pctl->devdata->n_pin_dout, pctl->devdata->pin_dout_grps);
-	pr_info("set pin = %d, value = %d\n", pin,
-		mtk_pinctrl_get_gpio_output(pctl, pin));
-	return 0;
-#endif
-}
-
-static int mtk_pinctrl_get_gpio_input(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_din, pctl->devdata->pin_din_grps);
-}
-
-static int mtk_pinctrl_get_gpio_direction(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_dir, pctl->devdata->pin_dir_grps);
-}
-static int mtk_pinctrl_set_gpio_direction(struct mtk_pinctrl *pctl,
-	int pin, bool input)
-{
-#ifndef GPIO_DEBUG
-	return mtk_pinctrl_set_gpio_value(pctl, pin, input,
-		pctl->devdata->n_pin_dir, pctl->devdata->pin_dir_grps);
-#else
-	pr_info("config pin = %d, dir = %d\n", pin, input);
-	mtk_pinctrl_set_gpio_value(pctl, pin, input,
-			pctl->devdata->n_pin_dir, pctl->devdata->pin_dir_grps);
-	pr_info("set pin = %d, dir = %d\n", pin,
-		mtk_pinctrl_get_gpio_direction(pctl, pin));
-	return 0;
-#endif
-}
-
-static int mtk_pinctrl_get_gpio_mode(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_mode, pctl->devdata->pin_mode_grps);
-}
-
-static int mtk_pinctrl_set_gpio_mode(struct mtk_pinctrl *pctl,
-	int pin, unsigned long mode)
-{
-#ifndef GPIO_DEBUG
-	return mtk_pinctrl_update_gpio_value(pctl, pin, mode,
-		pctl->devdata->n_pin_mode, pctl->devdata->pin_mode_grps);
-#else
-	pr_info("config pin = %d, mode = %d\n", pin, (int)mode);
-	mtk_pinctrl_update_gpio_value(pctl, pin, mode,
-		pctl->devdata->n_pin_mode, pctl->devdata->pin_mode_grps);
-	pr_info("set pin = %d, mode = %d\n", pin,
-		mtk_pinctrl_get_gpio_mode(pctl, pin));
-	return 0;
-#endif
-}
-
-static int mtk_pinctrl_get_gpio_driving(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_drv, pctl->devdata->pin_drv_grps);
-}
-
-static int mtk_pinctrl_set_gpio_driving(struct mtk_pinctrl *pctl,
-	int pin, unsigned char driving)
-{
-#ifndef GPIO_DEBUG
-	return mtk_pinctrl_update_gpio_value(pctl, pin, driving,
-		pctl->devdata->n_pin_drv, pctl->devdata->pin_drv_grps);
-#else
-	pr_info("config pin = %d, driving = %d\n", pin, driving);
-	mtk_pinctrl_update_gpio_value(pctl, pin, driving,
-			pctl->devdata->n_pin_drv, pctl->devdata->pin_drv_grps);
-	pr_info("set pin = %d, driving = %d\n", pin,
-		mtk_pinctrl_get_gpio_driving(pctl, pin));
-	return 0;
-#endif
-}
-
-static int mtk_pinctrl_get_gpio_smt(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_smt, pctl->devdata->pin_smt_grps);
-}
-
-static int mtk_pinctrl_set_gpio_smt(struct mtk_pinctrl *pctl,
-	int pin, bool enable)
-{
-	return mtk_pinctrl_set_gpio_value(pctl, pin, enable,
-		pctl->devdata->n_pin_smt, pctl->devdata->pin_smt_grps);
-}
-
-static int mtk_pinctrl_get_gpio_ies(struct mtk_pinctrl *pctl, int pin)
-{
-	return mtk_pinctrl_get_gpio_value(pctl, pin,
-		pctl->devdata->n_pin_ies, pctl->devdata->pin_ies_grps);
-}
-
-static int mtk_pinctrl_set_gpio_ies(struct mtk_pinctrl *pctl,
-	int pin, bool enable)
-{
-	return mtk_pinctrl_set_gpio_value(pctl, pin, enable,
-		pctl->devdata->n_pin_ies, pctl->devdata->pin_ies_grps);
-}
-#endif
 /*
  * There are two base address for pull related configuration
  * in mt8135, and different GPIO pins use different base address.
@@ -312,23 +74,18 @@ static unsigned int mtk_get_port(struct mtk_pinctrl *pctl, unsigned long pin)
 }
 
 static int mtk_pmx_gpio_set_direction(struct pinctrl_dev *pctldev,
-			struct pinctrl_gpio_range *range,
-			unsigned int offset, bool input)
+			struct pinctrl_gpio_range *range, unsigned offset,
+			bool input)
 {
 	unsigned int reg_addr;
 	unsigned int bit;
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_dir_grps)/* because input is true */
-		return mtk_pinctrl_set_gpio_direction(pctl, offset, !input);
-#endif
-
 	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->dir_offset;
 	bit = BIT(offset & 0xf);
 
 	if (pctl->devdata->spec_dir_set)
-		pctl->devdata->spec_dir_set(pctl, &reg_addr, offset, input);
+		pctl->devdata->spec_dir_set(&reg_addr, offset);
 
 	if (input)
 		/* Different SoC has different alignment offset. */
@@ -340,20 +97,12 @@ static int mtk_pmx_gpio_set_direction(struct pinctrl_dev *pctldev,
 	return 0;
 }
 
-static void mtk_gpio_set(struct gpio_chip *chip,
-	unsigned int offset, int value)
+static void mtk_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 {
 	unsigned int reg_addr;
 	unsigned int bit;
 	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
 
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_dout_grps) {
-		/* Just Used by smartphone projects */
-		mtk_pinctrl_set_gpio_output(pctl, offset, value);
-		return;
-	}
-#endif
 	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->dout_offset;
 	bit = BIT(offset & 0xf);
 
@@ -365,23 +114,11 @@ static void mtk_gpio_set(struct gpio_chip *chip,
 	regmap_write(mtk_get_regmap(pctl, offset), reg_addr, bit);
 }
 
-static int mtk_pconf_set_ies_smt(struct mtk_pinctrl *pctl, unsigned int pin,
+static int mtk_pconf_set_ies_smt(struct mtk_pinctrl *pctl, unsigned pin,
 		int value, enum pin_config_param arg)
 {
 	unsigned int reg_addr, offset;
 	unsigned int bit;
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_ies_grps ||
-		pctl->devdata->pin_smt_grps) {
-		if (arg == PIN_CONFIG_INPUT_ENABLE)
-			return mtk_pinctrl_set_gpio_ies(pctl,
-				pin, value);
-		else if (arg == PIN_CONFIG_INPUT_SCHMITT_ENABLE)
-			return mtk_pinctrl_set_gpio_smt(pctl,
-				pin, value);
-	}
-#endif
 
 	/**
 	 * Due to some soc are not support ies/smt config, add this special
@@ -402,8 +139,7 @@ static int mtk_pconf_set_ies_smt(struct mtk_pinctrl *pctl, unsigned int pin,
 	 * control register are discontinuous, so we need this special handle.
 	 */
 	if (pctl->devdata->spec_ies_smt_set) {
-		return pctl->devdata->spec_ies_smt_set(
-			mtk_get_regmap(pctl, pin),
+		return pctl->devdata->spec_ies_smt_set(mtk_get_regmap(pctl, pin),
 			pin, pctl->devdata->port_align, value, arg);
 	}
 
@@ -424,9 +160,8 @@ static int mtk_pconf_set_ies_smt(struct mtk_pinctrl *pctl, unsigned int pin,
 }
 
 int mtk_pconf_spec_set_ies_smt_range(struct regmap *regmap,
-		const struct mtk_pin_ies_smt_set *ies_smt_infos,
-		unsigned int info_num, unsigned int pin,
-		unsigned char align, int value)
+		const struct mtk_pin_ies_smt_set *ies_smt_infos, unsigned int info_num,
+		unsigned int pin, unsigned char align, int value)
 {
 	unsigned int i, reg_addr, bit;
 
@@ -464,14 +199,6 @@ static const struct mtk_pin_drv_grp *mtk_find_pin_drv_grp_by_pin(
 	return NULL;
 }
 
-static void mtk_pconf_set_direction(struct mtk_pinctrl *pctl, unsigned int pin,
-		int value, enum pin_config_param param)
-
-{
-	if (pctl->devdata->pin_dir_grps)
-		mtk_pinctrl_set_gpio_direction(pctl, pin, value);
-}
-
 static int mtk_pconf_set_driving(struct mtk_pinctrl *pctl,
 		unsigned int pin, unsigned char driving)
 {
@@ -479,17 +206,6 @@ static int mtk_pconf_set_driving(struct mtk_pinctrl *pctl,
 	unsigned int val;
 	unsigned int bits, mask, shift;
 	const struct mtk_drv_group_desc *drv_grp;
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_drv_grps) {
-		return mtk_pinctrl_set_gpio_driving(pctl,
-			pin, driving);
-	}
-
-	if (pctl->devdata->mtk_pctl_set_gpio_drv)
-		return pctl->devdata->mtk_pctl_set_gpio_drv(pctl,
-			pin, driving);
-#endif
 
 	if (pin >= pctl->devdata->npins)
 		return -EINVAL;
@@ -578,24 +294,29 @@ static int mtk_pconf_set_pull_select(struct mtk_pinctrl *pctl,
 		unsigned int pin, bool enable, bool isup, unsigned int arg)
 {
 	unsigned int bit;
-	unsigned int reg_pullen, reg_pullsel;
+	unsigned int reg_pullen, reg_pullsel, r1r0;
 	int ret;
 
 	/* Some pins' pull setting are very different,
 	 * they have separate pull up/down bit, R0 and R1
 	 * resistor bit, so we need this special handle.
 	 */
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->mtk_pctl_set_pull_sel)
-		return pctl->devdata->mtk_pctl_set_pull_sel(pctl, pin,
-			enable, isup, arg);
-#endif
-
 	if (pctl->devdata->spec_pull_set) {
+		/* For special pins, bias-disable is set by R1R0,
+		 * the parameter should be "MTK_PUPD_SET_R1R0_00".
+		 */
+		r1r0 = enable ? arg : MTK_PUPD_SET_R1R0_00;
 		ret = pctl->devdata->spec_pull_set(mtk_get_regmap(pctl, pin),
-			pin, pctl->devdata->port_align, isup, arg);
+			pin, pctl->devdata->port_align, isup, r1r0);
 		if (!ret)
 			return 0;
+	}
+
+	/* For generic pull config, default arg value should be 0 or 1. */
+	if (arg != 0 && arg != 1) {
+		dev_err(pctl->dev, "invalid pull-up argument %d on pin %d .\n",
+			arg, pin);
+		return -EINVAL;
 	}
 
 	bit = BIT(pin & 0xf);
@@ -627,8 +348,7 @@ static int mtk_pconf_parse_conf(struct pinctrl_dev *pctldev,
 
 	switch (param) {
 	case PIN_CONFIG_BIAS_DISABLE:
-		ret = mtk_pconf_set_pull_select(pctl, pin,
-			false, false, arg);
+		ret = mtk_pconf_set_pull_select(pctl, pin, false, false, arg);
 		break;
 	case PIN_CONFIG_BIAS_PULL_UP:
 		ret = mtk_pconf_set_pull_select(pctl, pin, true, true, arg);
@@ -649,10 +369,7 @@ static int mtk_pconf_parse_conf(struct pinctrl_dev *pctldev,
 		ret = mtk_pconf_set_ies_smt(pctl, pin, arg, param);
 		break;
 	case PIN_CONFIG_DRIVE_STRENGTH:
-		mtk_pconf_set_driving(pctl, pin, arg);
-		break;
-	case PIN_CONFIG_SLEW_RATE:
-		mtk_pconf_set_direction(pctl, pin, arg, param);
+		ret = mtk_pconf_set_driving(pctl, pin, arg);
 		break;
 	default:
 		ret = -EINVAL;
@@ -662,7 +379,8 @@ static int mtk_pconf_parse_conf(struct pinctrl_dev *pctldev,
 }
 
 static int mtk_pconf_group_get(struct pinctrl_dev *pctldev,
-		 unsigned int group, unsigned long *config)
+				 unsigned group,
+				 unsigned long *config)
 {
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
@@ -671,8 +389,8 @@ static int mtk_pconf_group_get(struct pinctrl_dev *pctldev,
 	return 0;
 }
 
-static int mtk_pconf_group_set(struct pinctrl_dev *pctldev,
-	unsigned int group, unsigned long *configs, unsigned int  num_configs)
+static int mtk_pconf_group_set(struct pinctrl_dev *pctldev, unsigned group,
+				 unsigned long *configs, unsigned num_configs)
 {
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 	struct mtk_pinctrl_group *g = &pctl->groups[group];
@@ -753,8 +471,8 @@ static bool mtk_pctrl_is_function_valid(struct mtk_pinctrl *pctl,
 
 static int mtk_pctrl_dt_node_to_map_func(struct mtk_pinctrl *pctl,
 		u32 pin, u32 fnum, struct mtk_pinctrl_group *grp,
-		struct pinctrl_map **map, unsigned int *reserved_maps,
-		unsigned int *num_maps)
+		struct pinctrl_map **map, unsigned *reserved_maps,
+		unsigned *num_maps)
 {
 	bool ret;
 
@@ -780,17 +498,17 @@ static int mtk_pctrl_dt_node_to_map_func(struct mtk_pinctrl *pctl,
 static int mtk_pctrl_dt_subnode_to_map(struct pinctrl_dev *pctldev,
 				      struct device_node *node,
 				      struct pinctrl_map **map,
-				      unsigned int *reserved_maps,
-				      unsigned int *num_maps)
+				      unsigned *reserved_maps,
+				      unsigned *num_maps)
 {
 	struct property *pins;
 	u32 pinfunc, pin, func;
 	int num_pins, num_funcs, maps_per_pin;
 	unsigned long *configs;
 	unsigned int num_configs;
-	bool has_config = 0;
+	bool has_config = false;
 	int i, err;
-	unsigned int reserve = 0;
+	unsigned reserve = 0;
 	struct mtk_pinctrl_group *grp;
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
@@ -807,7 +525,7 @@ static int mtk_pctrl_dt_subnode_to_map(struct pinctrl_dev *pctldev,
 		return err;
 
 	if (num_configs)
-		has_config = 1;
+		has_config = true;
 
 	num_pins = pins->length / sizeof(u32);
 	num_funcs = num_pins;
@@ -876,11 +594,11 @@ exit:
 }
 
 static int mtk_pctrl_dt_node_to_map(struct pinctrl_dev *pctldev,
-		struct device_node *np_config, struct pinctrl_map **map,
-		unsigned int *num_maps)
+				 struct device_node *np_config,
+				 struct pinctrl_map **map, unsigned *num_maps)
 {
 	struct device_node *np;
-	unsigned int reserved_maps;
+	unsigned reserved_maps;
 	int ret;
 
 	*map = NULL;
@@ -908,7 +626,7 @@ static int mtk_pctrl_get_groups_count(struct pinctrl_dev *pctldev)
 }
 
 static const char *mtk_pctrl_get_group_name(struct pinctrl_dev *pctldev,
-					      unsigned int group)
+					      unsigned group)
 {
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
@@ -916,13 +634,13 @@ static const char *mtk_pctrl_get_group_name(struct pinctrl_dev *pctldev,
 }
 
 static int mtk_pctrl_get_group_pins(struct pinctrl_dev *pctldev,
-				      unsigned int group,
-				      const unsigned int **pins,
-				      unsigned int *num_pins)
+				      unsigned group,
+				      const unsigned **pins,
+				      unsigned *num_pins)
 {
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
-	*pins = (unsigned int *)&pctl->groups[group].pin;
+	*pins = (unsigned *)&pctl->groups[group].pin;
 	*num_pins = 1;
 
 	return 0;
@@ -942,15 +660,15 @@ static int mtk_pmx_get_funcs_cnt(struct pinctrl_dev *pctldev)
 }
 
 static const char *mtk_pmx_get_func_name(struct pinctrl_dev *pctldev,
-					   unsigned int selector)
+					   unsigned selector)
 {
 	return mtk_gpio_functions[selector];
 }
 
 static int mtk_pmx_get_func_groups(struct pinctrl_dev *pctldev,
-				     unsigned int function,
+				     unsigned function,
 				     const char * const **groups,
-				     unsigned int * const num_groups)
+				     unsigned * const num_groups)
 {
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
 
@@ -968,11 +686,6 @@ static int mtk_pmx_set_mode(struct pinctrl_dev *pctldev,
 	unsigned int val;
 	unsigned int mask = (1L << GPIO_MODE_BITS) - 1;
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_mode_grps)
-		return mtk_pinctrl_set_gpio_mode(pctl, pin, mode);
-#endif
 
 	if (pctl->devdata->spec_pinmux_set)
 		pctl->devdata->spec_pinmux_set(mtk_get_regmap(pctl, pin),
@@ -1005,8 +718,8 @@ mtk_find_pin_by_eint_num(struct mtk_pinctrl *pctl, unsigned int eint_num)
 }
 
 static int mtk_pmx_set_mux(struct pinctrl_dev *pctldev,
-			    unsigned int function,
-			    unsigned int group)
+			    unsigned function,
+			    unsigned group)
 {
 	bool ret;
 	const struct mtk_desc_function *desc;
@@ -1028,7 +741,7 @@ static int mtk_pmx_set_mux(struct pinctrl_dev *pctldev,
 }
 
 static int mtk_pmx_find_gpio_mode(struct mtk_pinctrl *pctl,
-				unsigned int offset)
+				unsigned offset)
 {
 	const struct mtk_desc_pin *pin = pctl->devdata->pins + offset;
 	const struct mtk_desc_function *func = pin->functions;
@@ -1044,7 +757,7 @@ static int mtk_pmx_find_gpio_mode(struct mtk_pinctrl *pctl,
 
 static int mtk_pmx_gpio_request_enable(struct pinctrl_dev *pctldev,
 				    struct pinctrl_gpio_range *range,
-				    unsigned int offset)
+				    unsigned offset)
 {
 	int muxval;
 	struct mtk_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
@@ -1072,19 +785,19 @@ static const struct pinmux_ops mtk_pmx_ops = {
 };
 
 static int mtk_gpio_direction_input(struct gpio_chip *chip,
-					unsigned int offset)
+					unsigned offset)
 {
 	return pinctrl_gpio_direction_input(chip->base + offset);
 }
 
 static int mtk_gpio_direction_output(struct gpio_chip *chip,
-					unsigned int offset, int value)
+					unsigned offset, int value)
 {
 	mtk_gpio_set(chip, offset, value);
 	return pinctrl_gpio_direction_output(chip->base + offset);
 }
 
-static int mtk_gpio_get_direction(struct gpio_chip *chip, unsigned int offset)
+static int mtk_gpio_get_direction(struct gpio_chip *chip, unsigned offset)
 {
 	unsigned int reg_addr;
 	unsigned int bit;
@@ -1092,42 +805,22 @@ static int mtk_gpio_get_direction(struct gpio_chip *chip, unsigned int offset)
 
 	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
 
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	const struct mtk_pin_info *spec_pin_info;
-
-	if (pctl->devdata->pin_dir_grps) {
-		spec_pin_info = mtk_pinctrl_get_gpio_array(offset,
-			pctl->devdata->n_pin_dir, pctl->devdata->pin_dir_grps);
-		if (spec_pin_info == NULL)
-			return 1;/* for virtual GPIO that return 1 */
-		/* need reverse the direction for gpiolib */
-		return !mtk_pinctrl_get_gpio_direction(pctl, offset);
-	} else {
-		pr_info("pinctrl direction array is NULL of phone\n");
-	}
-#endif
-
 	reg_addr =  mtk_get_port(pctl, offset) + pctl->devdata->dir_offset;
 	bit = BIT(offset & 0xf);
 
-	if (pctl->devdata->spec_dir_get)
-		pctl->devdata->spec_dir_get(pctl, &reg_addr, offset, &read_val);
+	if (pctl->devdata->spec_dir_set)
+		pctl->devdata->spec_dir_set(&reg_addr, offset);
 
 	regmap_read(pctl->regmap1, reg_addr, &read_val);
 	return !(read_val & bit);
 }
 
-static int mtk_gpio_get(struct gpio_chip *chip, unsigned int offset)
+static int mtk_gpio_get(struct gpio_chip *chip, unsigned offset)
 {
 	unsigned int reg_addr;
 	unsigned int bit;
 	unsigned int read_val = 0;
 	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->pin_din_grps)
-		return mtk_pinctrl_get_gpio_input(pctl, offset);
-#endif
 
 	reg_addr = mtk_get_port(pctl, offset) +
 		pctl->devdata->din_offset;
@@ -1137,908 +830,43 @@ static int mtk_gpio_get(struct gpio_chip *chip, unsigned int offset)
 	return !!(read_val & bit);
 }
 
-static int mtk_gpio_to_irq(struct gpio_chip *chip, unsigned int offset)
+static int mtk_gpio_to_irq(struct gpio_chip *chip, unsigned offset)
 {
-	const struct mtk_desc_pin *pin;
 	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-	struct mtk_pinctrl_group *g = pctl->groups + offset;
-	int irq;
+	const struct mtk_desc_pin *pin;
+	unsigned long eint_n;
 
 	pin = pctl->devdata->pins + offset;
 	if (pin->eint.eintnum == NO_EINT_SUPPORT)
 		return -EINVAL;
 
-	mtk_pmx_set_mode(pctl->pctl_dev, g->pin, pin->functions->muxval);
-	irq = irq_find_mapping(pctl->domain, pin->eint.eintnum);
-	if (!irq)
-		return -EINVAL;
+	eint_n = pin->eint.eintnum;
 
-	return irq;
+	return mtk_eint_find_irq(pctl->eint, eint_n);
 }
 
-static int mtk_pinctrl_irq_request_resources(struct irq_data *d)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_desc_pin *pin;
-	int ret;
-
-	pin = mtk_find_pin_by_eint_num(pctl, d->hwirq);
-
-	if (!pin) {
-		dev_err(pctl->dev, "Can not find pin\n");
-		return -EINVAL;
-	}
-
-	ret = gpiochip_lock_as_irq(pctl->chip, pin->pin.number);
-	if (ret) {
-		dev_err(pctl->dev, "unable to lock HW IRQ %lu for IRQ\n",
-			irqd_to_hwirq(d));
-		return ret;
-	}
-	pr_debug("%s eint %d, mode%d\n", __func__,
-		pin->eint.eintnum, pin->eint.eintmux);
-
-	/* set mux to INT mode */
-	mtk_pmx_set_mode(pctl->pctl_dev,
-		pin->pin.number, pin->eint.eintmux);
-	/* set gpio direction to input */
-	mtk_pmx_gpio_set_direction(pctl->pctl_dev,
-		NULL, pin->pin.number, true);
-	/* set input-enable */
-	mtk_pconf_set_ies_smt(pctl, pin->pin.number, 1,
-		PIN_CONFIG_INPUT_ENABLE);
-
-	return 0;
-}
-
-static void mtk_pinctrl_irq_release_resources(struct irq_data *d)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_desc_pin *pin;
-
-	pin = mtk_find_pin_by_eint_num(pctl, d->hwirq);
-
-	if (!pin) {
-		dev_err(pctl->dev, "Can not find pin\n");
-		return;
-	}
-
-	gpiochip_unlock_as_irq(pctl->chip, pin->pin.number);
-}
-
-static void __iomem *mtk_eint_get_offset(struct mtk_pinctrl *pctl,
-	unsigned int eint_num, unsigned int offset)
-{
-	unsigned int eint_base = 0;
-	void __iomem *reg;
-
-	if (eint_num >= pctl->devdata->ap_num)
-		eint_base = pctl->devdata->ap_num;
-
-	reg = pctl->eint_reg_base + offset + ((eint_num - eint_base) / 32) * 4;
-
-	return reg;
-}
-
-/*
- * mtk_can_en_debounce: Check the EINT number is able to enable debounce or not
- * @eint_num: the EINT number to setmtk_pinctrl
- */
-static unsigned int mtk_eint_can_en_debounce(struct mtk_pinctrl *pctl,
-	unsigned int eint_num)
-{
-	unsigned int sens;
-	unsigned int bit = BIT(eint_num % 32);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-
-	void __iomem *reg = mtk_eint_get_offset(pctl, eint_num,
-			eint_offsets->sens);
-
-	if (readl(reg) & bit)
-		sens = MT_LEVEL_SENSITIVE;
-	else
-		sens = MT_EDGE_SENSITIVE;
-
-	if ((eint_num < pctl->devdata->db_cnt) && (sens != MT_EDGE_SENSITIVE))
-		return 1;
-	else
-		return 0;
-}
-
-/*
- * mtk_eint_get_mask: To get the eint mask
- * @eint_num: the EINT number to get
- */
-static unsigned int mtk_eint_get_mask(struct mtk_pinctrl *pctl,
-	unsigned int eint_num)
-{
-	unsigned int bit = BIT(eint_num % 32);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-
-	void __iomem *reg = mtk_eint_get_offset(pctl, eint_num,
-			eint_offsets->mask);
-
-	return !!(readl(reg) & bit);
-}
-
-static int mtk_eint_flip_edge(struct mtk_pinctrl *pctl, int hwirq)
-{
-	int start_level, curr_level;
-	unsigned int reg_offset;
-	const struct mtk_eint_offsets *eint_offsets =
-		&(pctl->devdata->eint_offsets);
-	u32 mask = BIT(hwirq & 0x1f);
-	u32 port = (hwirq >> 5) & eint_offsets->port_mask;
-	void __iomem *reg = pctl->eint_reg_base + (port << 2);
-	const struct mtk_desc_pin *pin;
-
-	pin = mtk_find_pin_by_eint_num(pctl, hwirq);
-	curr_level = mtk_gpio_get(pctl->chip, pin->pin.number);
-	do {
-		start_level = curr_level;
-		if (start_level)
-			reg_offset = eint_offsets->pol_clr;
-		else
-			reg_offset = eint_offsets->pol_set;
-		writel(mask, reg + reg_offset);
-
-		curr_level = mtk_gpio_get(pctl->chip, pin->pin.number);
-	} while (start_level != curr_level);
-
-	return start_level;
-}
-
-static void mtk_eint_mask(struct irq_data *d)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_eint_offsets *eint_offsets =
-			&pctl->devdata->eint_offsets;
-	u32 mask = BIT(d->hwirq & 0x1f);
-	void __iomem *reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->mask_set);
-
-	writel(mask, reg);
-}
-
-static void mtk_eint_unmask(struct irq_data *d)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	u32 mask = BIT(d->hwirq & 0x1f);
-	void __iomem *reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->mask_clr);
-
-	writel(mask, reg);
-
-	if (pctl->eint_dual_edges[d->hwirq])
-		mtk_eint_flip_edge(pctl, d->hwirq);
-}
-
-unsigned int mtk_gpio_debounce_select(const unsigned int *dbnc_infos,
-	int dbnc_infos_num, unsigned int debounce)
-{
-	unsigned int i;
-	unsigned int dbnc = dbnc_infos_num;
-
-	for (i = 0; i < dbnc_infos_num; i++) {
-		if (debounce <= dbnc_infos[i]) {
-			dbnc = i;
-			break;
-		}
-	}
-	return dbnc;
-}
-
-static void mtk_eint_set_sw_debounce(struct irq_data *d,
-				     struct mtk_pinctrl *pctl,
-				     unsigned int debounce)
-{
-	unsigned int eint = d->hwirq;
-
-	pctl->eint_sw_debounce_en[eint] = 1;
-	pctl->eint_sw_debounce[eint] = debounce;
-}
-
-static int mtk_gpio_set_debounce(struct gpio_chip *chip, unsigned int offset,
-	unsigned int debounce)
+static int mtk_gpio_set_config(struct gpio_chip *chip, unsigned offset,
+			       unsigned long config)
 {
 	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-	int eint_num, virq, eint_offset;
-	unsigned int set_offset, bit, clr_bit, clr_offset, rst, unmask, dbnc;
-	static const unsigned int debounce_time[] = {500, 1000, 16000,
-		32000, 64000, 128000, 256000};
 	const struct mtk_desc_pin *pin;
-	struct irq_data *d;
+	unsigned long eint_n;
+	u32 debounce;
+
+	if (pinconf_to_config_param(config) != PIN_CONFIG_INPUT_DEBOUNCE)
+		return -ENOTSUPP;
 
 	pin = pctl->devdata->pins + offset;
 	if (pin->eint.eintnum == NO_EINT_SUPPORT)
 		return -EINVAL;
 
-	eint_num = pin->eint.eintnum;
-	virq = irq_find_mapping(pctl->domain, eint_num);
-	eint_offset = (eint_num % 4) * 8;
-	d = irq_get_irq_data(virq);
+	debounce = pinconf_to_config_argument(config);
+	eint_n = pin->eint.eintnum;
 
-	set_offset = (eint_num / 4) * 4 + pctl->devdata->eint_offsets.dbnc_set;
-	clr_offset = (eint_num / 4) * 4 + pctl->devdata->eint_offsets.dbnc_clr;
-	if (!mtk_eint_can_en_debounce(pctl, eint_num))
-		return -EINVAL;
-
-	if (pctl->devdata->spec_debounce_select)
-		dbnc = pctl->devdata->spec_debounce_select(debounce);
-	else
-		dbnc = mtk_gpio_debounce_select(debounce_time,
-			ARRAY_SIZE(debounce_time), debounce);
-
-	if (!mtk_eint_get_mask(pctl, eint_num)) {
-		mtk_eint_mask(d);
-		unmask = 1;
-	} else {
-		unmask = 0;
-	}
-
-	clr_bit = 0xff << eint_offset;
-	writel(clr_bit, pctl->eint_reg_base + clr_offset);
-
-	bit = ((dbnc << EINT_DBNC_SET_DBNC_BITS) | EINT_DBNC_SET_EN) <<
-		eint_offset;
-	rst = EINT_DBNC_RST_BIT << eint_offset;
-	writel(rst | bit, pctl->eint_reg_base + set_offset);
-
-	/* Delay a while (more than 2T) to wait for hw debounce */
-	/* counter reset work correctly */
-	udelay(100);
-	if (unmask == 1)
-		mtk_eint_unmask(d);
-
-	if (d->hwirq >= pctl->devdata->db_cnt)
-		mtk_eint_set_sw_debounce(d, pctl, debounce);
-
-	return 0;
+	return mtk_eint_set_debounce(pctl->eint, eint_n, debounce);
 }
 
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-static int mtk_pinmux_get(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned char bit;
-	unsigned int pinmux = 0;
-	unsigned int mask = (1L << GPIO_MODE_BITS) - 1;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->pin_mode_grps)
-		return mtk_pinctrl_get_gpio_mode(pctl, offset);
-
-	reg_addr = ((offset / MAX_GPIO_MODE_PER_REG) << pctl->devdata->port_shf)
-			+ pctl->devdata->pinmux_offset;
-
-	bit = offset % MAX_GPIO_MODE_PER_REG;
-	mask <<= (GPIO_MODE_BITS * bit);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &pinmux);
-	return ((pinmux & mask) >> (GPIO_MODE_BITS * bit));
-}
-
-static int mtk_gpio_get_in(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned int bit;
-	unsigned int read_val = 0;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->pin_din_grps)
-		return mtk_pinctrl_get_gpio_input(pctl, offset);
-
-	reg_addr = mtk_get_port(pctl, offset) +
-		pctl->devdata->din_offset;
-
-	bit = BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &read_val);
-	return !!(read_val & bit);
-}
-
-static int mtk_gpio_get_out(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned int bit;
-	unsigned int read_val = 0;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->pin_dout_grps)
-		return mtk_pinctrl_get_gpio_output(pctl, offset);
-
-	reg_addr = mtk_get_port(pctl, offset) +
-		pctl->devdata->dout_offset;
-
-	bit = BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &read_val);
-	return !!(read_val & bit);
-}
-
-static int mtk_pullen_get(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned int bit;
-	unsigned int pull_en = 0;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-	int samereg = 0;
-
-	/* For phone, if the pull_en have been implemented */
-	if (pctl->devdata->mtk_pctl_get_pull_en)
-		return pctl->devdata->mtk_pctl_get_pull_en(pctl, offset);
-
-	if (pctl->devdata->spec_pull_get) {
-		samereg = pctl->devdata->spec_pull_get(
-			mtk_get_regmap(pctl, offset), offset);
-		if (samereg != -1) {
-			pull_en = (samereg >> 1) & 0x3;
-			return pull_en;
-		}
-	}
-
-	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->pullen_offset;
-
-	bit =  BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &pull_en);
-	return !!(pull_en & bit);
-}
-
-int mtk_spec_pull_get_samereg(struct regmap *regmap,
-		const struct mtk_pin_spec_pupd_set_samereg *pupd_infos,
-		unsigned int info_num, unsigned int pin)
-{
-	unsigned int i;
-	unsigned int reg_pupd;
-	unsigned int val = 0, bit_pupd, bit_r0, bit_r1;
-	const struct mtk_pin_spec_pupd_set_samereg *spec_pupd_pin;
-	bool find = false;
-
-	for (i = 0; i < info_num; i++) {
-		if (pin == pupd_infos[i].pin) {
-			find = true;
-			break;
-		}
-	}
-
-	if (!find)
-		return -1;
-
-	spec_pupd_pin = pupd_infos + i;
-	reg_pupd = spec_pupd_pin->offset;
-
-	regmap_read(regmap, reg_pupd, &val);
-	bit_pupd = !(val & BIT(spec_pupd_pin->pupd_bit));
-	bit_r0 = !!(val & BIT(spec_pupd_pin->r0_bit));
-	bit_r1 = !!(val & BIT(spec_pupd_pin->r1_bit));
-
-	return (bit_pupd)|(bit_r0<<1)|(bit_r1<<2)|(1<<3);
-}
-
-static int mtk_pullsel_get(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned int bit;
-	unsigned int pull_sel = 0;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->mtk_pctl_get_pull_sel)
-		return pctl->devdata->mtk_pctl_get_pull_sel(pctl, offset);
-
-	if (pctl->devdata->spec_pull_get) {
-		pull_sel = pctl->devdata->spec_pull_get(
-			mtk_get_regmap(pctl, offset), offset);
-		if (pull_sel != -1)
-			return pull_sel;
-	}
-
-	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->pullsel_offset;
-
-	bit =  BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &pull_sel);
-	return !!(pull_sel & bit);
-}
-
-int mtk_spec_get_ies_smt_range(struct regmap *regmap,
-		const struct mtk_pin_ies_smt_set *ies_smt_infos,
-		unsigned int info_num,
-		unsigned int pin)
-{
-	unsigned int i, reg_addr, bit, val = 0;
-
-	for (i = 0; i < info_num; i++) {
-		if (pin >= ies_smt_infos[i].start &&
-				pin <= ies_smt_infos[i].end) {
-			break;
-		}
-	}
-
-	if (i == info_num)
-		return -1;
-
-	reg_addr = ies_smt_infos[i].offset;
-
-	bit = BIT(ies_smt_infos[i].bit);
-	regmap_read(regmap, reg_addr, &val);
-	return !!(val & bit);
-}
-
-static int mtk_ies_get(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned char bit;
-	unsigned int ies;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->pin_ies_grps)
-		return mtk_pinctrl_get_gpio_ies(pctl, offset);
-
-	if (!pctl->devdata->spec_ies_get ||
-		pctl->devdata->ies_offset == MTK_PINCTRL_NOT_SUPPORT)
-		return -1;
-
-	/**
-	 * Due to some soc are not support ies config, add this special
-	 * control to handle it.
-	 */
-	if (pctl->devdata->spec_ies_get) {
-		ies = pctl->devdata->spec_ies_get(
-			mtk_get_regmap(pctl, offset), offset);
-		if (ies != -1)
-			return ies;
-	}
-
-	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->ies_offset;
-
-	bit =  BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &ies);
-	return !!(ies & bit);
-}
-
-static int mtk_smt_get(struct gpio_chip *chip, unsigned int offset)
-{
-	unsigned int reg_addr;
-	unsigned char bit;
-	unsigned int smt;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (pctl->devdata->pin_smt_grps)
-		return mtk_pinctrl_get_gpio_smt(pctl, offset);
-
-	if (!pctl->devdata->spec_smt_get ||
-		pctl->devdata->smt_offset == MTK_PINCTRL_NOT_SUPPORT)
-		return -1;
-
-	/**
-	 * Due to some soc are not support smt config, add this special
-	 * control to handle it.
-	 */
-	if (pctl->devdata->spec_smt_get) {
-		smt = pctl->devdata->spec_smt_get(
-			mtk_get_regmap(pctl, offset), offset);
-		if (smt != -1)
-			return smt;
-	}
-
-	reg_addr = mtk_get_port(pctl, offset) + pctl->devdata->smt_offset;
-
-	bit =  BIT(offset & 0xf);
-	regmap_read(mtk_get_regmap(pctl, offset), reg_addr, &smt);
-	return !!(smt & bit);
-}
-
-static int mtk_driving_get(struct gpio_chip *chip, unsigned int offset)
-{
-	const struct mtk_pin_drv_grp *pin_drv;
-	unsigned int val = 0;
-	unsigned int bits, mask, shift;
-	const struct mtk_drv_group_desc *drv_grp;
-	struct mtk_pinctrl *pctl = gpiochip_get_data(chip);
-
-	if (offset >= pctl->devdata->npins)
-		return -1;
-
-	if (pctl->devdata->pin_drv_grps)
-		return mtk_pinctrl_get_gpio_driving(pctl, offset);
-
-
-	if (pctl->devdata->mtk_pctl_get_gpio_drv)
-		return pctl->devdata->mtk_pctl_get_gpio_drv(pctl, offset);
-
-	pin_drv = mtk_find_pin_drv_grp_by_pin(pctl, offset);
-	if (!pin_drv || pin_drv->grp > pctl->devdata->n_grp_cls)
-		return -1;
-
-	drv_grp = pctl->devdata->grp_desc + pin_drv->grp;
-	bits = drv_grp->high_bit - drv_grp->low_bit + 1;
-	mask = BIT(bits) - 1;
-	shift = pin_drv->bit + drv_grp->low_bit;
-	mask <<= shift;
-	regmap_read(mtk_get_regmap(pctl, offset), pin_drv->offset, &val);
-	return ((val & mask) >> shift);
-}
-
-static ssize_t mtk_gpio_show_pin(struct device *dev,
-	struct device_attribute *attr, char *buf)
-{
-	int len = 0;
-	unsigned int bufLen = PAGE_SIZE;
-	int pull_val = -1;
-	unsigned int i = 0;
-	struct mtk_pinctrl *pctl = dev_get_drvdata(dev);
-	struct gpio_chip *chip;
-
-	if (!pctl || !pctl->chip || !buf) {
-		pr_debug("[pinctrl] Err: NULL pointer!\n");
-		return len;
-	}
-
-	chip = pctl->chip;
-	len += snprintf(buf+len, bufLen-len,
-		"gpio base: 0x%x, pins: %03d\n",
-		chip->base, pctl->chip->ngpio);
-
-	if (pctl->dbg_start >= pctl->chip->ngpio) {
-		len += snprintf(buf+len, bufLen-len,
-		"wrong gpio-range: start should less than %d!\n",
-		pctl->chip->ngpio);
-		return len;
-	}
-
-	len += snprintf(buf+len, bufLen-len,
-		"PIN: (MODE)(DIR)(DOUT)(DIN)(DRIVE)(SMT)(IES)(PULL_EN)(PULL_SEL)(R1 R0)\n");
-
-	for (i = pctl->dbg_start; i < pctl->chip->ngpio; i++) {
-		if (len > (bufLen - 96)) {
-			pr_debug("[pinctrl]err:%d exceed to max size %d\n",
-				len, (bufLen - 96));
-			break;
-		}
-		len += snprintf(buf+len, bufLen-len,
-				"%03d: %1d%1d%1d%1d%2d%1d%1d%1d",
-				i,
-				mtk_pinmux_get(chip, i),
-				!mtk_gpio_get_direction(chip, i),
-				mtk_gpio_get_out(chip, i),
-				mtk_gpio_get_in(chip, i),
-				mtk_driving_get(chip, i),
-				mtk_smt_get(chip, i),
-				mtk_ies_get(chip, i),
-				mtk_pullen_get(chip, i));
-
-		pull_val = mtk_pullsel_get(chip, i);
-		if ((pull_val >= 0)) {
-			len += snprintf(buf+len, bufLen-len, "%1d",
-				(pull_val & 0x01));
-			if (pull_val & 0x08)
-				len += snprintf(buf+len, bufLen-len,
-					"(%1d %1d)", !!(pull_val & 0x04),
-					!!(pull_val & 0x02));
-		} else {
-			len += snprintf(buf+len, bufLen-len, "(-1)");
-		}
-		len += snprintf(buf+len, bufLen-len, "\n");
-	}
-
-	return len;
-}
-
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-#define PULL_DELAY 50 /* in ms */
-int gpio_get_tristate_input(unsigned int pin)
-{
-	struct gpio_chip *chip;
-	int val, val_up, val_down, ret;
-	bool restore_pullsel;
-	u32 arg;
-
-	if (!pctl || !pctl->chip) {
-		pr_notice("gpio_get_value_tristate: NULL pctl or chip\n");
-		return -EINVAL;
-	}
-
-	if (pin < pctl->chip->base) {
-		pr_notice("gpio_get_value_tristate: please use virtual pin number\n");
-		return -EINVAL;
-	}
-
-	pin -= pctl->chip->base;
-	if (pin >= pctl->devdata->type1_start) {
-		pr_notice("gpio_get_value_tristate: invalid pin number: %u\n",
-			pin);
-		return -EINVAL;
-	}
-
-	if (!pctl->devdata || !pctl->devdata->mtk_pctl_set_pull_sel) {
-		pr_notice("gpio_get_value_tristate: NULL devdta or pull_sel\n");
-		return -EINVAL;
-	}
-
-	chip = pctl->chip;
-
-	val = mtk_pinmux_get(chip, pin);
-	if (val != 0) {
-		pr_notice("GPIO%d in mode %d, not GPIO mode\n",
-			pin, val);
-		return -EINVAL;
-	}
-
-	val = mtk_pullen_get(chip, pin);
-	if (val != 1) {
-		pr_notice("GPIO%d pullen not set, skip floating test\n", pin);
-		return mtk_gpio_get_in(chip, pin);
-	}
-
-	/* backup original pullsel */
-	val = mtk_pullsel_get(chip, pin);
-
-	/* set pullsel as pull-up and get input value */
-	pr_notice("gpio_get_tristate_input pull up GPIO%d\n", pin);
-	pctl->devdata->mtk_pctl_set_pull_sel(pctl, pin, true, true,
-		MTK_PUPD_SET_R1R0_01);
-	mdelay(PULL_DELAY);
-	val_up = mtk_gpio_get_in(chip, pin);
-	pr_notice("gpio_get_tristate_input GPIO%d input %d\n", pin, val_up);
-
-	/* set pullsel as pull-down and get input value */
-	pr_notice("gpio_get_tristate_input pull down GPIO%d\n", pin);
-	pctl->devdata->mtk_pctl_set_pull_sel(pctl, pin, true, false,
-		MTK_PUPD_SET_R1R0_01);
-	mdelay(PULL_DELAY);
-	val_down = mtk_gpio_get_in(chip, pin);
-	pr_notice("gpio_get_tristate_input GPIO%d input %d\n", pin, val_down);
-
-	if (val_up && val_down)
-		ret = 1;
-	else if (!val_up && !val_down)
-		ret = 0;
-	else if (val_up && !val_down)
-		ret = 2;
-	else {
-		pr_notice("GPIO%d pull HW is abnormal\n", pin);
-		ret = -EINVAL;
-	}
-
-	/* restore pullsel */
-	if (val & 0x08) {
-		restore_pullsel = (val & 0x1) ? true : false;
-		if (val == (0x1 << 1))
-			arg = MTK_PUPD_SET_R1R0_01;
-		else if (val == (0x2 << 1))
-			arg = MTK_PUPD_SET_R1R0_10;
-		else if (val == (0x3 << 1))
-			arg = MTK_PUPD_SET_R1R0_11;
-		else
-			arg = MTK_PUPD_SET_R1R0_00;
-	} else {
-		arg = 1;
-		if (val == GPIO_PULL_UP)
-			restore_pullsel = true;
-		else if (val == GPIO_PULL_DOWN)
-			restore_pullsel = false;
-		else
-			goto out;
-	}
-	pctl->devdata->mtk_pctl_set_pull_sel(pctl, pin, true,
-			restore_pullsel, arg);
-
-out:
-	return ret;
-}
-#endif
-
-void gpio_dump_regs_range(int start, int end)
-{
-	struct gpio_chip *chip;
-	unsigned int i;
-	int pull_val;
-
-	if (!pctl) {
-		pr_err("[gpio_dump_regs]error: pinctrl does not exist\n");
-		return;
-	}
-
-	chip = pctl->chip;
-
-	pr_info("PIN: [MODE] [DIR] [DOUT] [DIN][PULL_EN] [PULL_SEL] [IES] [SMT] [DRIVE] ( [R1] [R0] )\n");
-
-	if (start < 0) {
-		start = 0;
-		end = chip->ngpio-1;
-	}
-
-	if (end > chip->ngpio - 1)
-		end = chip->ngpio - 1;
-
-	for (i = start; i <= end; i++) {
-		pull_val = mtk_pullsel_get(chip, i);
-		pr_info("%4d: %d%d%d%d%d%d%d%d%d",
-			i, mtk_pinmux_get(chip, i),
-			!mtk_gpio_get_direction(chip, i),
-			mtk_gpio_get_out(chip, i),
-			mtk_gpio_get_in(chip, i),
-			mtk_pullen_get(chip, i),
-			(pull_val >= 0) ? (pull_val&1) : -1,
-			mtk_ies_get(chip, i),
-			mtk_smt_get(chip, i),
-			mtk_driving_get(chip, i));
-		if ((pull_val & MTK_PUPD_R1R0_BIT_SUPPORT) && (pull_val >= 0))
-			pr_info(" %d %d\n", !!(pull_val&4), !!(pull_val&2));
-		else
-			pr_info("\n");
-	}
-}
-
-void gpio_dump_regs(void)
-{
-	gpio_dump_regs_range(-1, -1);
-}
-
-static ssize_t mtk_gpio_store_pin(struct device *dev,
-	struct device_attribute *attr, const char *buf, size_t count)
-{
-	int pin, val, val_set, pull_val;
-	int i;
-	int vals[11];
-	char attrs[11];
-	u32 r1r0_arg;
-	struct mtk_pinctrl *pctl = dev_get_drvdata(dev);
-	struct pinctrl_dev *pctldev = pctl->pctl_dev;
-
-	if (!strncmp(buf, "mode", 4)
-		&& (sscanf(buf+4, "%d %d", &pin, &val) == 2)) {
-		val_set = mtk_pmx_set_mode(pctldev, pin, val);
-	} else if (!strncmp(buf, "dir", 3)
-		&& (sscanf(buf+3, "%d %d", &pin, &val) == 2)) {
-		val_set  = mtk_pmx_gpio_set_direction(pctldev, NULL, pin, !val);
-	} else if (!strncmp(buf, "out", 3)
-		&& (sscanf(buf+3, "%d %d", &pin, &val) == 2)) {
-		mtk_pmx_gpio_set_direction(pctldev, NULL, pin, false);
-		mtk_gpio_set(pctl->chip, pin, val);
-	} else if (!strncmp(buf, "pullen", 6)
-		&& (sscanf(buf+6, "%d %d", &pin, &val) == 2)) {
-		pull_val = mtk_pullsel_get(pctl->chip, pin);
-		if (pull_val >= 0) {
-			if (MTK_PUPD_R1R0_GET_SUPPORT(pull_val)) {
-				if (MTK_PUPD_R1R0_GET_PUPD(pull_val))
-					vals[5] = 1;
-				else
-					vals[5] = 0;
-				val_set = mtk_pconf_set_pull_select(pctl, pin,
-					!!val, vals[5],
-					(MTK_PUPD_SET_R1R0_00 + val));
-			} else {
-				if (pull_val & GPIO_PULL_UP)
-					vals[5] = 1;
-				else
-					vals[5] = 0;
-				val_set = mtk_pconf_set_pull_select(pctl, pin,
-					!!val, vals[5], val);
-			}
-		}
-	} else if ((!strncmp(buf, "pullsel", 7))
-		&& (sscanf(buf+7, "%d %d", &pin, &val) == 2)) {
-		pull_val = mtk_pullsel_get(pctl->chip, pin);
-		if (pull_val >= 0) {
-			if (MTK_PUPD_R1R0_GET_SUPPORT(pull_val)) {
-				vals[4] = MTK_PUPD_R1R0_GET_PULLEN(pull_val);
-				val_set = mtk_pconf_set_pull_select(pctl, pin,
-					true, !!val,
-					(MTK_PUPD_SET_R1R0_00 + vals[4]));
-			} else {
-				val_set = mtk_pconf_set_pull_select(pctl, pin,
-					true, !!val, 0 /* don't care */);
-			}
-		}
-	} else if ((!strncmp(buf, "ies", 3))
-		&& (sscanf(buf+3, "%d %d", &pin, &val) == 2)) {
-		val_set = mtk_pconf_set_ies_smt(pctl, pin, val,
-			PIN_CONFIG_INPUT_ENABLE);
-	} else if ((!strncmp(buf, "smt", 3))
-		&& (sscanf(buf+3, "%d %d", &pin, &val) == 2)) {
-		val_set = mtk_pconf_set_ies_smt(pctl, pin, val,
-			PIN_CONFIG_INPUT_SCHMITT_ENABLE);
-	} else if ((!strncmp(buf, "start", 5))
-		&& (sscanf(buf+5, "%d", &val) == 1)) {
-		pctl->dbg_start = val;
-	} else if ((sscanf(buf+7, "%d %d", &pin, &val) == 2)
-		&& (!strncmp(buf, "driving", 7))) {
-		val_set = mtk_pconf_set_driving(pctl, pin, val);
-	} else if ((!strncmp(buf, "r1r0up", 6))
-		&& (sscanf(buf+6, "%d %d", &pin, &val) == 2)) {
-		val_set = mtk_pconf_set_pull_select(pctl, pin, true, true, val);
-	} else if ((sscanf(buf+8, "%d %d", &pin, &val) == 2)
-		&& (!strncmp(buf, "r1r0down", 8))) {
-		val_set = mtk_pconf_set_pull_select(pctl, pin,
-			true, false, val);
-	} else if (!strncmp(buf, "set", 3)) {
-		val = sscanf(buf+3, "%d %c%c%c%c%c%c%c%c%c %c%c", &pin,
-			&attrs[0], &attrs[1], &attrs[2], &attrs[3],
-			&attrs[4], &attrs[5], &attrs[6], &attrs[7],
-			&attrs[8], &attrs[9], &attrs[10]);
-		for (i = 0; i < val; i++) {
-			if ((attrs[i] >= '0') && (attrs[i] <= '9'))
-				vals[i] = attrs[i] - '0';
-			else
-				vals[i] = 0;
-		}
-		/* MODE */
-		mtk_pmx_set_mode(pctldev, pin, vals[0]);
-		/* DIR */
-		mtk_pinctrl_set_gpio_direction(pctl, pin, !!vals[1]);
-		/* DOUT */
-		if (vals[1])
-			mtk_gpio_set(pctl->chip, pin, !!vals[2]);
-		/* PULLEN and PULLSEL */
-		if (!vals[4]) {
-			mtk_pconf_set_pull_select(pctl, pin, false,
-				false, MTK_PUPD_SET_R1R0_00);
-		} else {
-			pull_val = mtk_pullsel_get(pctl->chip, pin);
-			if ((pull_val & MTK_PUPD_R1R0_BIT_SUPPORT)
-				&& (pull_val >= 0)) {
-				if (val == 12) {
-					if (vals[9] && vals[10])
-						r1r0_arg =
-						MTK_PUPD_SET_R1R0_11;
-					else if (vals[9])
-						r1r0_arg =
-						MTK_PUPD_SET_R1R0_10;
-					else if (vals[10])
-						r1r0_arg =
-						MTK_PUPD_SET_R1R0_01;
-					else
-						r1r0_arg =
-						MTK_PUPD_SET_R1R0_00;
-				} else {
-					r1r0_arg = MTK_PUPD_SET_R1R0_00;
-				}
-				mtk_pconf_set_pull_select(pctl, pin,
-					true, !!vals[5], r1r0_arg);
-			} else {
-				mtk_pconf_set_pull_select(pctl, pin,
-					true, !!vals[5], 0 /* dont cared */);
-			}
-		}
-		/* IES */
-		mtk_pconf_set_ies_smt(pctl, pin, vals[6],
-			PIN_CONFIG_INPUT_ENABLE);
-		/* SMT */
-		mtk_pconf_set_ies_smt(pctl, pin, vals[7],
-			PIN_CONFIG_INPUT_SCHMITT_ENABLE);
-		/* DRIVING */
-		mtk_pconf_set_driving(pctl, pin, vals[8]);
-	}
-
-	return count;
-}
-
-static DEVICE_ATTR(mt_gpio, 0664, mtk_gpio_show_pin, mtk_gpio_store_pin);
-
-static struct device_attribute *gpio_attr_list[] = {
-	&dev_attr_mt_gpio,
-};
-
-static int mtk_gpio_create_attr(struct device *dev)
-{
-	int idx, err = 0;
-	int num = ARRAY_SIZE(gpio_attr_list);
-
-	if (!dev)
-		return -EINVAL;
-
-	for (idx = 0; idx < num; idx++) {
-		err = device_create_file(dev, gpio_attr_list[idx]);
-		if (err)
-			break;
-	}
-
-	return err;
-}
-#endif
-
-static struct gpio_chip mtk_gpio_chip = {
+static const struct gpio_chip mtk_gpio_chip = {
 	.owner			= THIS_MODULE,
 	.request		= gpiochip_generic_request,
 	.free			= gpiochip_generic_free,
@@ -2048,443 +876,28 @@ static struct gpio_chip mtk_gpio_chip = {
 	.get			= mtk_gpio_get,
 	.set			= mtk_gpio_set,
 	.to_irq			= mtk_gpio_to_irq,
-	.set_debounce		= mtk_gpio_set_debounce,
+	.set_config		= mtk_gpio_set_config,
 	.of_gpio_n_cells	= 2,
 };
 
-static int mtk_eint_set_type(struct irq_data *d, unsigned int type)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	u32 mask = BIT(d->hwirq & 0x1f);
-	void __iomem *reg;
-
-	if (((type & IRQ_TYPE_EDGE_BOTH) && (type & IRQ_TYPE_LEVEL_MASK)) ||
-		((type & IRQ_TYPE_LEVEL_MASK) == IRQ_TYPE_LEVEL_MASK)) {
-		pr_info("[GPIO]Can't config IRQ%d (EINT%lu) for type 0x%X\n",
-			d->irq, d->hwirq, type);
-		return -EINVAL;
-	}
-
-	if ((type & IRQ_TYPE_EDGE_BOTH) == IRQ_TYPE_EDGE_BOTH)
-		pctl->eint_dual_edges[d->hwirq] = 1;
-	else
-		pctl->eint_dual_edges[d->hwirq] = 0;
-
-	if (type & (IRQ_TYPE_LEVEL_LOW | IRQ_TYPE_EDGE_FALLING)) {
-		reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->pol_clr);
-		writel(mask, reg);
-	} else {
-		reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->pol_set);
-		writel(mask, reg);
-	}
-
-	if (type & (IRQ_TYPE_EDGE_RISING | IRQ_TYPE_EDGE_FALLING)) {
-		reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->sens_clr);
-		writel(mask, reg);
-	} else {
-		reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->sens_set);
-		writel(mask, reg);
-	}
-
-	if (pctl->eint_dual_edges[d->hwirq])
-		mtk_eint_flip_edge(pctl, d->hwirq);
-
-	return 0;
-}
-
-static int mtk_eint_irq_set_wake(struct irq_data *d, unsigned int on)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	int shift = d->hwirq & 0x1f;
-	int reg = d->hwirq >> 5;
-
-	if (on)
-		pctl->wake_mask[reg] |= BIT(shift);
-	else
-		pctl->wake_mask[reg] &= ~BIT(shift);
-
-	return 0;
-}
-
-static void mtk_eint_chip_write_mask(const struct mtk_eint_offsets *chip,
-		void __iomem *eint_reg_base, u32 *buf)
-{
-	int port;
-	void __iomem *reg;
-
-	for (port = 0; port < chip->ports; port++) {
-		reg = eint_reg_base + (port << 2);
-		writel_relaxed(~buf[port], reg + chip->mask_set);
-		writel_relaxed(buf[port], reg + chip->mask_clr);
-	}
-}
-
-static void mtk_eint_chip_read_mask(const struct mtk_eint_offsets *chip,
-		void __iomem *eint_reg_base, u32 *buf)
-{
-	int port;
-	void __iomem *reg;
-
-	for (port = 0; port < chip->ports; port++) {
-		reg = eint_reg_base + chip->mask + (port << 2);
-		buf[port] = ~readl_relaxed(reg);
-		/* Mask is 0 when irq is enabled, and 1 when disabled. */
-	}
-}
-
 static int mtk_eint_suspend(struct device *device)
 {
-	void __iomem *reg;
 	struct mtk_pinctrl *pctl = dev_get_drvdata(device);
-	const struct mtk_eint_offsets *eint_offsets =
-			&pctl->devdata->eint_offsets;
 
-	reg = pctl->eint_reg_base;
-	mtk_eint_chip_read_mask(eint_offsets, reg, pctl->cur_mask);
-	mtk_eint_chip_write_mask(eint_offsets, reg, pctl->wake_mask);
-
-	return 0;
+	return mtk_eint_do_suspend(pctl->eint);
 }
 
 static int mtk_eint_resume(struct device *device)
 {
 	struct mtk_pinctrl *pctl = dev_get_drvdata(device);
-	const struct mtk_eint_offsets *eint_offsets =
-			&pctl->devdata->eint_offsets;
 
-	mtk_eint_chip_write_mask(eint_offsets,
-			pctl->eint_reg_base, pctl->cur_mask);
-
-	return 0;
+	return mtk_eint_do_resume(pctl->eint);
 }
 
 const struct dev_pm_ops mtk_eint_pm_ops = {
 	.suspend_noirq = mtk_eint_suspend,
 	.resume_noirq = mtk_eint_resume,
 };
-
-static void mtk_eint_ack(struct irq_data *d)
-{
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	u32 mask = BIT(d->hwirq & 0x1f);
-	void __iomem *reg = mtk_eint_get_offset(pctl, d->hwirq,
-			eint_offsets->ack);
-
-	writel(mask, reg);
-}
-
-static struct irq_chip mtk_pinctrl_irq_chip = {
-	.name = "mt-eint",
-	.irq_disable = mtk_eint_mask,
-	.irq_mask = mtk_eint_mask,
-	.irq_unmask = mtk_eint_unmask,
-	.irq_ack = mtk_eint_ack,
-	.irq_set_type = mtk_eint_set_type,
-	.irq_set_wake = mtk_eint_irq_set_wake,
-	.irq_request_resources = mtk_pinctrl_irq_request_resources,
-	.irq_release_resources = mtk_pinctrl_irq_release_resources,
-};
-
-static ssize_t mtk_eint_show(struct device *dev,
-	struct device_attribute *attr, char *buf)
-{
-	int i, j, irq, len, bufLen;
-	u32 mask, msk, sen, pol, val;
-	void __iomem *reg;
-	struct irq_desc *desc;
-	struct irqaction	*action;
-	const struct mtk_desc_pin *pin;
-	char * const irq_type[] = {"NONE", "R", "F", "RF", "H", "RH", "FH",
-		"RFH", "L", "RL", "FL", "RFL", "HL", "RHL", "FHL", "RFHL"};
-	struct mtk_pinctrl *pctl = dev_get_drvdata(dev);
-	const struct mtk_eint_offsets *eint_offsets =
-			&pctl->devdata->eint_offsets;
-
-	len = 0;
-	bufLen = PAGE_SIZE;
-
-	len += snprintf(buf+len, bufLen-len,
-		"eint\tpin\tirq\tdis\tdep\ttrig\twake\tmask\tsen\tpol\tisr\n");
-	for (i = 0; i < pctl->devdata->ap_num; i++) {
-		int shift = i & 0x1f;
-		int offset = i >> 5;
-
-		irq = irq_find_mapping(pctl->domain, i);
-		if (!irq)
-			continue;
-
-		desc = irq_to_desc(irq);
-		if (!desc || !irqd_get_trigger_type(&desc->irq_data))
-			continue;
-		action = desc->action;
-
-		mask = BIT(i & 0x1f);
-		reg = mtk_eint_get_offset(pctl, i, eint_offsets->mask);
-		val = readl(reg);
-		msk = val & mask;
-
-		reg = mtk_eint_get_offset(pctl, i, eint_offsets->sens);
-		val = readl(reg);
-		sen = val & mask;
-
-		reg = mtk_eint_get_offset(pctl, i, eint_offsets->pol);
-		val = readl(reg);
-		pol = val & mask;
-
-		for (j = 0; j < pctl->devdata->npins; j++) {
-			pin = pctl->devdata->pins + j;
-			if (pin->eint.eintnum == i)
-				break;
-		}
-		len += snprintf(buf+len, bufLen-len,
-		"%3d\t%3d\t%3d\t%3d\t%3d\t%4s\t%4d\t%4d\t%3d\t%3d\t%s\n",
-			i, j, irq,
-			irqd_irq_disabled(&desc->irq_data) ? 1 : 0,
-			desc->depth,
-			irq_type[irqd_get_trigger_type(&desc->irq_data)],
-			(pctl->wake_mask[offset] & BIT(shift)) ? 1 : 0,
-			msk ? 1 : 0,
-			sen ? 1 : 0,
-			pol ? 1 : 0,
-		action ? (action->name ? action->name : "NONE") : "NONE");
-	}
-
-	return len;
-}
-
-static ssize_t mtk_eint_store(struct device *dev, struct device_attribute *attr,
-	const char *buf, size_t count)
-{
-	int eint, irq;
-	struct irq_desc *desc;
-	struct mtk_pinctrl *pctl = dev_get_drvdata(dev);
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	u32 mask;
-	void __iomem *reg;
-
-	if (!strncmp(buf, "mask", 4) && (sscanf(buf+4, "%d", &eint) == 1)) {
-		irq = irq_find_mapping(pctl->domain, eint);
-		desc = irq_to_desc(irq);
-		if (!desc)
-			return count;
-		mtk_eint_mask(&desc->irq_data);
-	} else if (!strncmp(buf, "unmask", 6)
-		&& (sscanf(buf + 6, "%d", &eint) == 1)) {
-		irq = irq_find_mapping(pctl->domain, eint);
-		desc = irq_to_desc(irq);
-		if (!desc)
-			return count;
-		mtk_eint_unmask(&desc->irq_data);
-	} else if (!strncmp(buf, "trigger", 7)
-		&& (sscanf(buf + 7, "%d", &eint) == 1)) {
-		if (eint >= pctl->devdata->ap_num)
-			return count;
-
-		mask = BIT(eint & 0x1f);
-		reg = mtk_eint_get_offset(pctl, eint, eint_offsets->soft_set);
-		writel(mask, reg);
-	}
-	return count;
-}
-
-static DEVICE_ATTR(mtk_eint, 0664, mtk_eint_show, mtk_eint_store);
-
-static struct device_attribute *eint_attr_list[] = {
-	&dev_attr_mtk_eint,
-};
-
-static int mtk_eint_create_attr(struct device *dev)
-{
-	int idx, err = 0;
-	int num = ARRAY_SIZE(eint_attr_list);
-
-	if (!dev)
-		return -EINVAL;
-
-	for (idx = 0; idx < num; idx++) {
-		err = device_create_file(dev, eint_attr_list[idx]);
-		if (err)
-			break;
-	}
-
-	return err;
-}
-
-static unsigned int mtk_eint_init(struct mtk_pinctrl *pctl)
-{
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	void __iomem *reg = pctl->eint_reg_base + eint_offsets->dom_en;
-	unsigned int i;
-
-	for (i = 0; i < pctl->devdata->ap_num; i += 32) {
-		writel(0xffffffff, reg);
-		reg += 4;
-	}
-	return 0;
-}
-
-static inline void
-mtk_eint_debounce_process(struct mtk_pinctrl *pctl, int index)
-{
-	unsigned int rst, ctrl_offset;
-	unsigned int bit, dbnc;
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-
-	ctrl_offset = (index / 4) * 4 + eint_offsets->dbnc_ctrl;
-	dbnc = readl(pctl->eint_reg_base + ctrl_offset);
-	bit = EINT_DBNC_SET_EN << ((index % 4) * 8);
-	if ((bit & dbnc) > 0) {
-		ctrl_offset = (index / 4) * 4 + eint_offsets->dbnc_set;
-		rst = EINT_DBNC_RST_BIT << ((index % 4) * 8);
-		writel(rst, pctl->eint_reg_base + ctrl_offset);
-	}
-}
-
-/*
- * mt_eint_print_status: Print the EINT status register.
- */
-void mt_eint_print_status(void)
-{
-	unsigned int status, eint_num;
-	unsigned int offset;
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	void __iomem *reg_base =
-		 mtk_eint_get_offset(pctl, 0, eint_offsets->stat);
-	unsigned int triggered_eint;
-
-	pr_notice("EINT_STA:");
-	for (eint_num = 0; eint_num < pctl->devdata->ap_num;
-		reg_base += 4, eint_num += 32) {
-		/* read status register every 32 interrupts */
-		status = readl(reg_base);
-		if (status)
-			pr_notice("EINT Module - addr:%p,EINT_STA = 0x%x\n",
-				reg_base, status);
-		else
-			continue;
-
-		while (status) {
-			offset = __ffs(status);
-			triggered_eint = eint_num + offset;
-			pr_notice("EINT %d is pending\n", triggered_eint);
-			status &= ~BIT(offset);
-		}
-	}
-	pr_notice("\n");
-}
-EXPORT_SYMBOL(mt_eint_print_status);
-
-static void mtk_eint_sw_debounce_end(unsigned long data)
-{
-	unsigned long flags;
-	struct irq_data *d = (struct irq_data *)data;
-	struct mtk_pinctrl *pctl = irq_data_get_irq_chip_data(d);
-	const struct mtk_eint_offsets *eint_offsets =
-					&pctl->devdata->eint_offsets;
-	void __iomem *reg = mtk_eint_get_offset(pctl, d->hwirq,
-						eint_offsets->stat);
-	unsigned int status;
-
-	local_irq_save(flags);
-
-	mtk_eint_unmask(d);
-	status = readl(reg) & (1 << (d->hwirq%32));
-	if (status)
-		generic_handle_irq(d->irq);
-
-	local_irq_restore(flags);
-}
-
-static void mtk_eint_sw_debounce_start(struct mtk_pinctrl *pctl,
-				       struct irq_data *d,
-				       int index)
-{
-	struct timer_list *t = &pctl->eint_timers[index];
-	u32 debounce = pctl->eint_sw_debounce[index];
-
-	t->expires = jiffies + usecs_to_jiffies(debounce);
-	t->data = (unsigned long)d;
-	t->function = mtk_eint_sw_debounce_end;
-
-	if (!timer_pending(t)) {
-		init_timer(t);
-		add_timer(t);
-	}
-}
-
-static void mtk_eint_irq_handler(struct irq_desc *desc)
-{
-	struct irq_chip *chip = irq_desc_get_chip(desc);
-	struct mtk_pinctrl *pctl = irq_desc_get_handler_data(desc);
-	unsigned int status, eint_num;
-	int offset, index, virq;
-	const struct mtk_eint_offsets *eint_offsets =
-		&pctl->devdata->eint_offsets;
-	void __iomem *reg =  mtk_eint_get_offset(pctl, 0, eint_offsets->stat);
-	int dual_edges, start_level, curr_level;
-	const struct mtk_desc_pin *pin;
-
-	chained_irq_enter(chip, desc);
-	for (eint_num = 0;
-	     eint_num < pctl->devdata->ap_num;
-	     eint_num += 32, reg += 4) {
-		status = readl(reg);
-		while (status) {
-			offset = __ffs(status);
-			index = eint_num + offset;
-			virq = irq_find_mapping(pctl->domain, index);
-			status &= ~BIT(offset);
-
-			dual_edges = pctl->eint_dual_edges[index];
-			if (dual_edges) {
-				/* Clear soft-irq in case we raised it
-				 * last time
-				 */
-				writel(BIT(offset), reg - eint_offsets->stat +
-					eint_offsets->soft_clr);
-
-				pin = mtk_find_pin_by_eint_num(pctl, index);
-				start_level = mtk_gpio_get(pctl->chip,
-							   pin->pin.number);
-			}
-			if (pctl->eint_sw_debounce_en[index]) {
-				mtk_eint_mask(irq_get_irq_data(virq));
-				mtk_eint_sw_debounce_start(pctl,
-						irq_get_irq_data(virq),
-						index);
-			} else
-				generic_handle_irq(virq);
-
-			if (dual_edges) {
-				curr_level = mtk_eint_flip_edge(pctl, index);
-
-				/* If level changed, we might lost one edge
-				 * interrupt, raised it through soft-irq
-				 */
-				if (start_level != curr_level)
-					writel(BIT(offset), reg -
-						eint_offsets->stat +
-						eint_offsets->soft_set);
-			}
-
-			if (index < pctl->devdata->db_cnt)
-				mtk_eint_debounce_process(pctl, index);
-		}
-	}
-	chained_irq_exit(chip, desc);
-}
 
 static int mtk_pctrl_build_state(struct platform_device *pdev)
 {
@@ -2518,34 +931,105 @@ static int mtk_pctrl_build_state(struct platform_device *pdev)
 	return 0;
 }
 
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-int mtk_pctrl_get_gpio_chip_base(void)
+static int
+mtk_xt_get_gpio_n(void *data, unsigned long eint_n, unsigned int *gpio_n,
+		  struct gpio_chip **gpio_chip)
 {
-	if (pctl)
-		return pctl->chip->base;
-	pr_info("mtk_pinctrl is not initialized\n");
+	struct mtk_pinctrl *pctl = (struct mtk_pinctrl *)data;
+	const struct mtk_desc_pin *pin;
+
+	pin = mtk_find_pin_by_eint_num(pctl, eint_n);
+	if (!pin)
+		return -EINVAL;
+
+	*gpio_chip = pctl->chip;
+	*gpio_n = pin->pin.number;
+
 	return 0;
 }
-#ifdef CONFIG_PINCTRL_TEST
-static void mtk_pinctrl_test(struct mtk_pinctrl *pctl)
+
+static int mtk_xt_get_gpio_state(void *data, unsigned long eint_n)
 {
-	/* TODO something */
+	struct mtk_pinctrl *pctl = (struct mtk_pinctrl *)data;
+	const struct mtk_desc_pin *pin;
+
+	pin = mtk_find_pin_by_eint_num(pctl, eint_n);
+	if (!pin)
+		return -EINVAL;
+
+	return mtk_gpio_get(pctl->chip, pin->pin.number);
 }
-#endif
-#endif
+
+static int mtk_xt_set_gpio_as_eint(void *data, unsigned long eint_n)
+{
+	struct mtk_pinctrl *pctl = (struct mtk_pinctrl *)data;
+	const struct mtk_desc_pin *pin;
+
+	pin = mtk_find_pin_by_eint_num(pctl, eint_n);
+	if (!pin)
+		return -EINVAL;
+
+	/* set mux to INT mode */
+	mtk_pmx_set_mode(pctl->pctl_dev, pin->pin.number, pin->eint.eintmux);
+	/* set gpio direction to input */
+	mtk_pmx_gpio_set_direction(pctl->pctl_dev, NULL, pin->pin.number,
+				   true);
+	/* set input-enable */
+	mtk_pconf_set_ies_smt(pctl, pin->pin.number, 1,
+			      PIN_CONFIG_INPUT_ENABLE);
+
+	return 0;
+}
+
+static const struct mtk_eint_xt mtk_eint_xt = {
+	.get_gpio_n = mtk_xt_get_gpio_n,
+	.get_gpio_state = mtk_xt_get_gpio_state,
+	.set_gpio_as_eint = mtk_xt_set_gpio_as_eint,
+};
+
+static int mtk_eint_init(struct mtk_pinctrl *pctl, struct platform_device *pdev)
+{
+	struct device_node *np = pdev->dev.of_node;
+	struct resource *res;
+
+	if (!of_property_read_bool(np, "interrupt-controller"))
+		return -ENODEV;
+
+	pctl->eint = devm_kzalloc(pctl->dev, sizeof(*pctl->eint), GFP_KERNEL);
+	if (!pctl->eint)
+		return -ENOMEM;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	pctl->eint->base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(pctl->eint->base))
+		return PTR_ERR(pctl->eint->base);
+
+	pctl->eint->irq = irq_of_parse_and_map(np, 0);
+	if (!pctl->eint->irq)
+		return -EINVAL;
+
+	pctl->eint->dev = &pdev->dev;
+	/*
+	 * If pctl->eint->regs == NULL, it would fall back into using a generic
+	 * register map in mtk_eint_do_init calls.
+	 */
+	pctl->eint->regs = pctl->devdata->eint_regs;
+	pctl->eint->hw = &pctl->devdata->eint_hw;
+	pctl->eint->pctl = pctl;
+	pctl->eint->gpio_xlate = &mtk_eint_xt;
+
+	return mtk_eint_do_init(pctl->eint);
+}
 
 int mtk_pctrl_init(struct platform_device *pdev,
 		const struct mtk_pinctrl_devdata *data,
 		struct regmap *regmap)
 {
 	struct pinctrl_pin_desc *pins;
-#ifndef CONFIG_PINCTRL_MTK_NO_UPSTREAM
 	struct mtk_pinctrl *pctl;
-#endif
 	struct device_node *np = pdev->dev.of_node, *node;
 	struct property *prop;
-	struct resource *res;
-	int i, ret, irq, ports_buf;
+	int ret, i;
 
 	pctl = devm_kzalloc(&pdev->dev, sizeof(*pctl), GFP_KERNEL);
 	if (!pctl)
@@ -2558,40 +1042,27 @@ int mtk_pctrl_init(struct platform_device *pdev,
 		dev_err(&pdev->dev, "only support pins-are-numbered format\n");
 		return -EINVAL;
 	}
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (data->regmap_num == 0) {
-#endif
-		node = of_parse_phandle(np, "mediatek,pctl-regmap", 0);
-		if (node) {
-			pctl->regmap1 = syscon_node_to_regmap(node);
-			if (IS_ERR(pctl->regmap1))
-				return PTR_ERR(pctl->regmap1);
-		} else if (regmap) {
-			pctl->regmap1  = regmap;
-		} else {
-			pr_warn("Pinctrl node hasn't register regmap\n");
-			return -EINVAL;
-		}
 
-		/* Only 8135 has two base addr, other SoCs have only one. */
-		node = of_parse_phandle(np, "mediatek,pctl-regmap", 1);
-		if (node) {
-			pctl->regmap2 = syscon_node_to_regmap(node);
-			if (IS_ERR(pctl->regmap2))
-				return PTR_ERR(pctl->regmap2);
-		}
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
+	node = of_parse_phandle(np, "mediatek,pctl-regmap", 0);
+	if (node) {
+		pctl->regmap1 = syscon_node_to_regmap(node);
+		if (IS_ERR(pctl->regmap1))
+			return PTR_ERR(pctl->regmap1);
+	} else if (regmap) {
+		pctl->regmap1  = regmap;
 	} else {
-		for (i = 0; i < data->regmap_num; i++) {
-			node = of_parse_phandle(np, "mediatek,pctl-regmap", i);
-			if (node) {
-				pctl->regmap[i] = syscon_node_to_regmap(node);
-				if (IS_ERR(pctl->regmap[i]))
-					return PTR_ERR(pctl->regmap[i]);
-			}
-		}
+		dev_err(&pdev->dev, "Pinctrl node has not register regmap.\n");
+		return -EINVAL;
 	}
-#endif
+
+	/* Only 8135 has two base addr, other SoCs have only one. */
+	node = of_parse_phandle(np, "mediatek,pctl-regmap", 1);
+	if (node) {
+		pctl->regmap2 = syscon_node_to_regmap(node);
+		if (IS_ERR(pctl->regmap2))
+			return PTR_ERR(pctl->regmap2);
+	}
+
 	pctl->devdata = data;
 	ret = mtk_pctrl_build_state(pdev);
 	if (ret) {
@@ -2616,17 +1087,16 @@ int mtk_pctrl_init(struct platform_device *pdev,
 	pctl->pctl_desc.pmxops = &mtk_pmx_ops;
 	pctl->dev = &pdev->dev;
 
-	pctl->pctl_dev = pinctrl_register(&pctl->pctl_desc, &pdev->dev, pctl);
+	pctl->pctl_dev = devm_pinctrl_register(&pdev->dev, &pctl->pctl_desc,
+					       pctl);
 	if (IS_ERR(pctl->pctl_dev)) {
 		dev_err(&pdev->dev, "couldn't register pinctrl driver\n");
 		return PTR_ERR(pctl->pctl_dev);
 	}
 
 	pctl->chip = devm_kzalloc(&pdev->dev, sizeof(*pctl->chip), GFP_KERNEL);
-	if (!pctl->chip) {
-		ret = -ENOMEM;
-		goto pctrl_error;
-	}
+	if (!pctl->chip)
+		return -ENOMEM;
 
 	*pctl->chip = mtk_gpio_chip;
 	pctl->chip->ngpio = pctl->devdata->npins;
@@ -2635,10 +1105,8 @@ int mtk_pctrl_init(struct platform_device *pdev,
 	pctl->chip->base = -1;
 
 	ret = gpiochip_add_data(pctl->chip, pctl);
-	if (ret) {
-		ret = -EINVAL;
-		goto pctrl_error;
-	}
+	if (ret)
+		return -EINVAL;
 
 	/* Register the GPIO to pin mappings. */
 	ret = gpiochip_add_pin_range(pctl->chip, dev_name(&pdev->dev),
@@ -2648,122 +1116,13 @@ int mtk_pctrl_init(struct platform_device *pdev,
 		goto chip_error;
 	}
 
-#ifdef CONFIG_PINCTRL_TEST
-	mtk_pinctrl_test(pctl);
-#endif
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (mtk_gpio_create_attr(&pdev->dev))
-		pr_warn("[pinctrl]mtk_gpio create attribute error\n");
-#endif
-
-	if (!of_property_read_bool(np, "interrupt-controller")) {
-		pr_warn("[pinctrl]init:interrupt-controller node no found\n");
-		return 0;
-	}
-
-	/* Get EINT register base from dts. */
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res) {
-		dev_err(&pdev->dev, "Unable to get Pinctrl resource\n");
-		ret = -EINVAL;
+	ret = mtk_eint_init(pctl, pdev);
+	if (ret)
 		goto chip_error;
-	}
 
-	pctl->eint_reg_base = devm_ioremap_resource(&pdev->dev, res);
-	pr_debug("EINT resource %pR\n", res);
-	if (IS_ERR(pctl->eint_reg_base)) {
-		ret = -EINVAL;
-		goto chip_error;
-	}
-
-	ports_buf = pctl->devdata->eint_offsets.ports;
-	pctl->wake_mask = devm_kcalloc(&pdev->dev, ports_buf,
-					sizeof(*pctl->wake_mask), GFP_KERNEL);
-	if (!pctl->wake_mask) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	pctl->cur_mask = devm_kcalloc(&pdev->dev, ports_buf,
-					sizeof(*pctl->cur_mask), GFP_KERNEL);
-	if (!pctl->cur_mask) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	pctl->eint_dual_edges = devm_kcalloc(&pdev->dev, pctl->devdata->ap_num,
-					     sizeof(int), GFP_KERNEL);
-	if (!pctl->eint_dual_edges) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	pctl->eint_timers = devm_kcalloc(&pdev->dev, pctl->devdata->ap_num,
-					 sizeof(struct timer_list), GFP_KERNEL);
-	if (!pctl->eint_timers) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	pctl->eint_sw_debounce_en = devm_kcalloc(&pdev->dev,
-						 pctl->devdata->ap_num,
-						 sizeof(int), GFP_KERNEL);
-	if (!pctl->eint_sw_debounce_en) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	pctl->eint_sw_debounce = devm_kcalloc(&pdev->dev, pctl->devdata->ap_num,
-					      sizeof(u32), GFP_KERNEL);
-	if (!pctl->eint_sw_debounce) {
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	irq = irq_of_parse_and_map(np, 0);
-	if (!irq) {
-		dev_err(&pdev->dev, "couldn't parse and map irq\n");
-		ret = -EINVAL;
-		goto chip_error;
-	}
-
-	pctl->domain = irq_domain_add_linear(np,
-		pctl->devdata->ap_num,
-			&irq_domain_simple_ops, NULL);
-#if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
-	if (pctl->devdata->mtk_irq_domain_ops) {
-		pctl->domain = irq_domain_add_linear(np,
-			pctl->devdata->ap_num,
-				pctl->devdata->mtk_irq_domain_ops, NULL);
-	}
-#endif
-	if (!pctl->domain) {
-		dev_err(&pdev->dev, "Couldn't register IRQ domain\n");
-		ret = -ENOMEM;
-		goto chip_error;
-	}
-
-	mtk_eint_init(pctl);
-	for (i = 0; i < pctl->devdata->ap_num; i++) {
-		int virq = irq_create_mapping(pctl->domain, i);
-
-		irq_set_chip_and_handler(virq, &mtk_pinctrl_irq_chip,
-			handle_level_irq);
-		irq_set_chip_data(virq, pctl);
-	}
-
-	irq_set_chained_handler_and_data(irq, mtk_eint_irq_handler, pctl);
-	if (mtk_eint_create_attr(&pdev->dev))
-		pr_warn("mtk_eint create attribute error\n");
-
-	pr_info("mtk_pctrl_init--->OK\n");
 	return 0;
 
 chip_error:
 	gpiochip_remove(pctl->chip);
-pctrl_error:
-	pinctrl_unregister(pctl->pctl_dev);
-	pr_err("mtk_pctrl_init--->Failed\n");
 	return ret;
 }
-

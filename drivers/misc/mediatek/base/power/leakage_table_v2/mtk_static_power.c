@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -19,7 +11,9 @@
 #include <linux/math64.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
-
+#include <linux/of_platform.h>
+#include <linux/nvmem-consumer.h>
+#include <linux/proc_fs.h>
 #include "mtk_spower_data.h"
 #include "mtk_common_static_power.h"
 
@@ -229,7 +223,10 @@ int mtk_spower_make_table(struct sptab_s *spt, int voltage, int degree,
 		/** occupy the free container**/
 		tspt = tab[spower_raw->table_size-3];
 #else /* #if defined(EXTER_POLATION) */
-		tspt = tab1 = tab2 = tab[spower_raw->table_size-1];
+		if (spower_raw->table_size - 1 >= 0)
+			tspt = tab1 = tab2 = tab[spower_raw->table_size-1];
+		else
+			tspt = tab1 = tab2 = tab[1];
 #endif /* #if defined(EXTER_POLATION) */
 
 		SPOWER_DEBUG("sptab max tab:%d/%d\n",  wat, c[i]);
@@ -387,6 +384,8 @@ void mtk_spower_ut(void)
 }
 #endif
 
+
+#ifdef CONFIG_DEBUG_FS
 static int static_power_show(struct seq_file *s, void *unused)
 {
 	seq_printf(s, "%s", static_power_buf);
@@ -405,6 +404,61 @@ static const struct file_operations static_power_operations = {
 	.release = single_release,
 };
 
+#endif
+#define PROC_FOPS_RO(name)					\
+	static int name ## _proc_open(struct inode *inode,	\
+		struct file *file)				\
+	{							\
+		return single_open(file, name ## _proc_show,	\
+			PDE_DATA(inode));			\
+	}							\
+	static const struct file_operations name ## _proc_fops = {	\
+		.owner		  = THIS_MODULE,			\
+		.open		   = name ## _proc_open,		\
+		.read		   = seq_read,				\
+		.llseek		 = seq_lseek,				\
+		.release		= single_release,		\
+	}
+
+#define PROC_ENTRY(name)	{__stringify(name), &name ## _proc_fops}
+
+static int spower_test_proc_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "%s", static_power_buf);
+	return 0;
+}
+PROC_FOPS_RO(spower_test);
+
+int spower_procfs_init(void)
+{
+	struct proc_dir_entry *dir = NULL;
+	int i;
+
+	struct pentry {
+		const char *name;
+		const struct file_operations *fops;
+	};
+
+	const struct pentry entries[] = {
+		PROC_ENTRY(spower_test),
+	};
+
+	dir = proc_mkdir("leakage", NULL);
+
+	if (!dir) {
+		pr_notice("fail to create /proc/leakage @ %s()\n",
+								__func__);
+		return -ENOMEM;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+		if (!proc_create
+		    (entries[i].name, 0664, dir, entries[i].fops))
+			pr_notice("%s(), create /proc/leakage/%s failed\n",
+				__func__, entries[i].name);
+	}
+	return 0;
+}
 static unsigned int mtSpowerInited;
 int mt_spower_init(void)
 {
@@ -420,6 +474,10 @@ int mt_spower_init(void)
 
 	/* Group FF,TT,SS tables of all the banks together */
 	struct sptab_list *tab[MTK_SPOWER_MAX];
+	struct platform_device *pdev;
+	struct nvmem_device *nvmem_dev;
+	struct device_node *node;
+	unsigned int err_flag = 0;
 
 #ifdef SPOWER_NOT_READY
 	/* FIX ME */
@@ -429,20 +487,44 @@ int mt_spower_init(void)
 	if (mtSpowerInited == 1)
 		return 0;
 
+	node = of_find_node_by_name(NULL, "eem_fsm");
+	if (node == NULL) {
+		pr_notice("%s fail to get device node\n", __func__);
+		err_flag = 1;
+		goto efuse_end;
+	}
+	pdev = of_platform_device_create(node, NULL, NULL);
+	if (pdev == NULL) {
+		pr_notice("%s fail to create pdev\n", __func__);
+		err_flag = 2;
+		goto efuse_end;
+	}
+	nvmem_dev = nvmem_device_get(&pdev->dev, "mtk_efuse");
+	if (IS_ERR(nvmem_dev)) {
+		pr_notice("%s failed to get mtk_efuse device\n",
+			__func__);
+		err_flag = 3;
+		goto efuse_end;
+	}
+
+efuse_end:
 	for (i = 0; i < MTK_SPOWER_MAX; i++)
 		tab[i] = kmalloc(sizeof(struct sptab_list), GFP_KERNEL);
 
 	/* avoid side effect from multiple invocation */
 	if (tab_validate(&sptab[0]))
-		return 0;
+		goto init_end;
 
 #ifndef WITHOUT_LKG_EFUSE
 	for (i = 0; i < MTK_LEAKAGE_MAX; i++) {
-		devinfo = (int)get_devinfo_with_index(
-				spower_lkg_info[i].devinfo_idx);
+		if (!err_flag)
+			nvmem_device_read(nvmem_dev,
+				spower_lkg_info[i].devinfo_idx,
+				sizeof(__u32),
+				&devinfo);
 		temp_lkg =
 			(devinfo >> spower_lkg_info[i].devinfo_offset) & 0xff;
-		SPOWER_DEBUG("[Efuse] %s => 0x%x\n", spower_lkg_info[i].name,
+		pr_notice("[Efuse] %s => 0x%x\n", spower_lkg_info[i].name,
 				temp_lkg);
 		/*
 		 * if has leakage info in efuse, get the final leakage
@@ -491,14 +573,22 @@ int mt_spower_init(void)
 	/* print static_power_buf and generate debugfs node */
 	/* kernel49 migrate: change S_IFREG | S_IRUSR to 0400 */
 	SPOWER_INFO("%s", static_power_buf);
+#ifdef CONFIG_DEBUG_FS
 	debugfs_create_file("static_power", 0400,
 				NULL, NULL,
 				&static_power_operations);
-
+#endif
+	spower_procfs_init();
 	for (i = 0; i < MTK_SPOWER_MAX; i++)
 		kfree(tab[i]);
 
 	mtSpowerInited = 1;
+
+init_end:
+	if (err_flag != 1 && pdev != NULL) {
+		of_platform_device_destroy(&pdev->dev, NULL);
+		of_dev_put(pdev);
+	}
 	return 0;
 }
 
@@ -509,6 +599,9 @@ module_init(mt_spower_init);
 int mt_spower_get_leakage(int dev, unsigned int vol, int deg)
 {
 	int ret;
+
+	if (dev < 0)
+		return 0;
 
 	if (!tab_validate(&sptab[dev]))
 		return 0;
@@ -535,21 +628,16 @@ int mt_spower_get_efuse_lkg(int dev)
 {
 	int id = 0;
 
-	if (dev >= MTK_SPOWER_MAX)
+	if (dev >= MTK_SPOWER_MAX || dev < 0)
 		return 0;
 
 	id = spower_raw[dev].leakage_id;
-#if 0
-	int devinfo = 0, efuse_lkg = 0, efuse_lkg_mw = 0;
-	int leakage_id = spower_raw[dev].leakage_id;
 
-	devinfo = (int) get_devinfo_with_index(devinfo_idx[dev]);
-	efuse_lkg = (devinfo >> devinfo_offset[dev]) & 0xff;
-	efuse_lkg_mw = (efuse_lkg == 0) ? default_leakage[leakage_id] :
-			(int) (devinfo_table[efuse_lkg] * V_OF_FUSE / 1000);
+	if (id < 0) {
+		pr_notice("%s get error lkg id\n", __func__);
+		return 0;
+	}
 
-	return efuse_lkg_mw;
-#endif
 	return spower_lkg_info[id].value;
 }
 EXPORT_SYMBOL(mt_spower_get_efuse_lkg);

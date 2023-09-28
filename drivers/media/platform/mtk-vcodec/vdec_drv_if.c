@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2016 MediaTek Inc.
- * Author: PC Chen <pc.chen@mediatek.com>
- *         Tiffany Lin <tiffany.lin@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/interrupt.h>
@@ -37,6 +27,7 @@ const struct vdec_common_if *get_vp9_dec_comm_if(void);
 int vdec_if_init(struct mtk_vcodec_ctx *ctx, unsigned int fourcc)
 {
 	int ret = 0;
+	mtk_dec_init_ctx_pm(ctx);
 
 #ifdef CONFIG_VIDEO_MEDIATEK_VCU
 	switch (fourcc) {
@@ -49,11 +40,6 @@ int vdec_if_init(struct mtk_vcodec_ctx *ctx, unsigned int fourcc)
 	case V4L2_PIX_FMT_H263:
 	case V4L2_PIX_FMT_S263:
 	case V4L2_PIX_FMT_XVID:
-	case V4L2_PIX_FMT_DIVX:
-	case V4L2_PIX_FMT_DIVX3:
-	case V4L2_PIX_FMT_DIVX4:
-	case V4L2_PIX_FMT_DIVX5:
-	case V4L2_PIX_FMT_DIVX6:
 	case V4L2_PIX_FMT_VP8:
 	case V4L2_PIX_FMT_VP9:
 	case V4L2_PIX_FMT_WMV1:
@@ -63,6 +49,7 @@ int vdec_if_init(struct mtk_vcodec_ctx *ctx, unsigned int fourcc)
 	case V4L2_PIX_FMT_WMVA:
 	case V4L2_PIX_FMT_RV30:
 	case V4L2_PIX_FMT_RV40:
+	case V4L2_PIX_FMT_AV1:
 		ctx->dec_if = get_dec_common_if();
 		break;
 	default:
@@ -84,12 +71,15 @@ int vdec_if_init(struct mtk_vcodec_ctx *ctx, unsigned int fourcc)
 		return -EINVAL;
 	}
 #endif
-
-	mtk_vdec_lock(ctx);
-	mtk_vcodec_dec_clock_on(&ctx->dev->pm);
+	if (!ctx->user_lock_hw) {
+		mtk_vdec_lock(ctx, MTK_VDEC_CORE);
+		mtk_vcodec_dec_clock_on(&ctx->dev->pm, MTK_VDEC_CORE);
+	}
 	ret = ctx->dec_if->init(ctx, &ctx->drv_handle);
-	mtk_vcodec_dec_clock_off(&ctx->dev->pm);
-	mtk_vdec_unlock(ctx);
+	if (!ctx->user_lock_hw) {
+		mtk_vcodec_dec_clock_off(&ctx->dev->pm, MTK_VDEC_CORE);
+		mtk_vdec_unlock(ctx, MTK_VDEC_CORE);
+	}
 
 	return ret;
 }
@@ -100,14 +90,14 @@ int vdec_if_decode(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_mem *bs,
 	int ret = 0;
 	unsigned int i = 0;
 
-	if (bs) {
+	if (bs && !ctx->dec_params.svp_mode) {
 		if ((bs->dma_addr & 63UL) != 0UL) {
 			mtk_v4l2_err("bs dma_addr should 64 byte align");
 			return -EINVAL;
 		}
 	}
 
-	if (fb) {
+	if (fb && !ctx->dec_params.svp_mode) {
 		for (i = 0; i < fb->num_planes; i++) {
 			if ((fb->fb_base[i].dma_addr & 511UL) != 0UL) {
 				mtk_v4l2_err("fb addr should 512 byte align");
@@ -118,21 +108,13 @@ int vdec_if_decode(struct mtk_vcodec_ctx *ctx, struct mtk_vcodec_mem *bs,
 
 	if (ctx->drv_handle == 0)
 		return -EIO;
+	if (!ctx->user_lock_hw)
+		vdec_decode_prepare(ctx, MTK_VDEC_CORE);
 
-	mtk_vdec_pmqos_prelock(ctx);
-	mtk_vdec_lock(ctx);
-	mtk_vdec_pmqos_begin_frame(ctx);
-
-	mtk_vcodec_set_curr_ctx(ctx->dev, ctx);
-	mtk_vcodec_dec_clock_on(&ctx->dev->pm);
-	enable_irq(ctx->dev->dec_irq);
 	ret = ctx->dec_if->decode(ctx->drv_handle, bs, fb, src_chg);
-	disable_irq(ctx->dev->dec_irq);
-	mtk_vcodec_dec_clock_off(&ctx->dev->pm);
-	mtk_vcodec_set_curr_ctx(ctx->dev, NULL);
 
-	mtk_vdec_pmqos_end_frame(ctx);
-	mtk_vdec_unlock(ctx);
+	if (!ctx->user_lock_hw)
+		vdec_decode_unprepare(ctx, MTK_VDEC_CORE);
 
 	return ret;
 }
@@ -146,15 +128,15 @@ int vdec_if_get_param(struct mtk_vcodec_ctx *ctx, enum vdec_get_param_type type,
 
 	if (!ctx->drv_handle) {
 		inst = kzalloc(sizeof(struct vdec_inst), GFP_KERNEL);
+		if (inst == NULL)
+			return -ENOMEM;
 		inst->ctx = ctx;
 		ctx->drv_handle = (unsigned long)(inst);
 		ctx->dec_if = get_dec_common_if();
 		drv_handle_exist = 0;
 	}
 
-	mtk_vdec_lock(ctx);
 	ret = ctx->dec_if->get_param(ctx->drv_handle, type, out);
-	mtk_vdec_unlock(ctx);
 
 	if (!drv_handle_exist) {
 		kfree(inst);
@@ -173,9 +155,7 @@ int vdec_if_set_param(struct mtk_vcodec_ctx *ctx, enum vdec_set_param_type type,
 	if (ctx->drv_handle == 0)
 		return -EIO;
 
-	mtk_vdec_lock(ctx);
 	ret = ctx->dec_if->set_param(ctx->drv_handle, type, in);
-	mtk_vdec_unlock(ctx);
 
 	return ret;
 }
@@ -184,12 +164,58 @@ void vdec_if_deinit(struct mtk_vcodec_ctx *ctx)
 {
 	if (ctx->drv_handle == 0)
 		return;
+	if (!ctx->user_lock_hw)
+		vdec_decode_prepare(ctx, MTK_VDEC_CORE);
 
-	mtk_vdec_lock(ctx);
-	mtk_vcodec_dec_clock_on(&ctx->dev->pm);
 	ctx->dec_if->deinit(ctx->drv_handle);
-	mtk_vcodec_dec_clock_off(&ctx->dev->pm);
-	mtk_vdec_unlock(ctx);
+
+	if (!ctx->user_lock_hw)
+		vdec_decode_unprepare(ctx, MTK_VDEC_CORE);
 
 	ctx->drv_handle = 0;
 }
+
+void vdec_decode_prepare(void *ctx_prepare,
+	unsigned int hw_id)
+{
+	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_prepare;
+	int ret;
+
+	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM)
+		return;
+
+	mtk_vdec_pmqos_prelock(ctx, hw_id);
+	ret = mtk_vdec_lock(ctx, hw_id);
+
+	mtk_vcodec_set_curr_ctx(ctx->dev, ctx, hw_id);
+	mtk_vcodec_dec_clock_on(&ctx->dev->pm, hw_id);
+	if (ret == 0)
+		enable_irq(ctx->dev->dec_irq[hw_id]);
+
+	mtk_vdec_pmqos_begin_frame(ctx, hw_id);
+}
+EXPORT_SYMBOL_GPL(vdec_decode_prepare);
+
+void vdec_decode_unprepare(void *ctx_unprepare,
+	unsigned int hw_id)
+{
+	struct mtk_vcodec_ctx *ctx = (struct mtk_vcodec_ctx *)ctx_unprepare;
+
+	if (ctx == NULL || hw_id >= MTK_VDEC_HW_NUM)
+		return;
+
+	if (ctx->dev->dec_sem[hw_id].count != 0) {
+		mtk_v4l2_err("HW not prepared, dec_sem[%d].count = %d",
+			hw_id, ctx->dev->dec_sem[hw_id].count);
+		return;
+	}
+	mtk_vdec_pmqos_end_frame(ctx, hw_id);
+
+	disable_irq(ctx->dev->dec_irq[hw_id]);
+	mtk_vcodec_dec_clock_off(&ctx->dev->pm, hw_id);
+	mtk_vcodec_set_curr_ctx(ctx->dev, NULL, hw_id);
+
+	mtk_vdec_unlock(ctx, hw_id);
+}
+EXPORT_SYMBOL_GPL(vdec_decode_unprepare);
+

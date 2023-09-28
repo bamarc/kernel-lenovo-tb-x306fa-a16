@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define VENDOR_CHIP_DRIVER
@@ -49,7 +41,9 @@
 #include <mach/mt_clkmgr.h>
 #endif
 
+#if defined(CONFIG_MTK_M4U)
 #include "m4u.h"
+#endif
 #include "ddp_log.h"
 #include "ddp_dump.h"
 #include "ddp_info.h"
@@ -114,10 +108,10 @@ int is_timer_inited;
 
 static int checksum[10];
 /*TEST_CASE_TYPE test_type;*/
-unsigned long int ldvt_data_va[4];
+unsigned long ldvt_data_va[4];
 unsigned int ldvt_data_mva[4];
-unsigned long int data_va;
-unsigned long int out_va;
+unsigned long data_va;
+unsigned long out_va;
 unsigned int data_mva;
 unsigned int out_mva;
 unsigned int bypass = 1;
@@ -304,7 +298,7 @@ int dvt_init_OVL_param(unsigned int mode)
 	return 0;
 }
 
-#if 0
+#if defined(DISP_DPI_DVT_TEST)
 
 int dsi_init_OVL_param(unsigned int mode)
 {
@@ -459,103 +453,79 @@ int dvt_init_DSC_param(unsigned char arg)
 	switch (arg) {
 	case HDMI_VIDEO_2160p_DSC_24Hz:
 	case HDMI_VIDEO_2160p_DSC_30Hz:
-		{
-			memset(&(extd_dpi_params.dispif_config.dpi.dsc_params),
-			       0, sizeof(LCM_DSC_CONFIG_PARAMS));
-			extd_dpi_params.dispif_config.dpi.dsc_enable = 1;
-			/* width/(slice_mode's slice) */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_width = 1920;
-			/* 32  8 */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_hight = 8;
-			/* 128: 1/3 compress; 192: 1/2 compress */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    bit_per_pixel = 128;
-			/* 0: 1 slice; 1: 2 slice; 2: 3 slice */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_mode = 1;
-			extd_dpi_params.dispif_config.dpi.dsc_params.rgb_swap =
-			    0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    xmit_delay = 0x200;
-			extd_dpi_params.dispif_config.dpi.dsc_params.dec_delay =
-			    0x4c0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    scale_value = 0x20;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    increment_interval = 0x11e;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    decrement_interval = 0x1a;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-				nfl_bpg_offset = 0xdb7;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-				slice_bpg_offset = 0x394;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    final_offset = 0x10f0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    line_bpg_offset = 0xc;
-			extd_dpi_params.dispif_config.dpi.dsc_params.bp_enable =
-			    0x0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.rct_on =
-			    0x0;
+	{
+		struct LCM_DSC_CONFIG_PARAMS *params;
+		struct LCM_DPI_PARAMS *dpi_params;
 
-			extd_dpi_params.dst_w = extd_dpi_params.
-				dispif_config.dpi.width * 3;
-			extd_dpi_params.dst_h = extd_dpi_params.
-				dispif_config.dpi.height;
+		params = &extd_dpi_params.dispif_config.dpi.dsc_params;
+		dpi_params = &extd_dpi_params.dispif_config.dpi;
 
-			break;
-		}
+		memset(&(extd_dpi_params.dispif_config.dpi.dsc_params),
+		       0, sizeof(LCM_DSC_CONFIG_PARAMS));
+		dpi_params->dsc_enable = 1;
+		/* width/(slice_mode's slice) */
+		params->slice_width = 1920;
+		/* 32  8 */
+		params->slice_hight = 8;
+		/* 128: 1/3 compress; 192: 1/2 compress */
+		params->bit_per_pixel = 128;
+		/* 0: 1 slice; 1: 2 slice; 2: 3 slice */
+		params->slice_mode = 1;
+		params->rgb_swap = 0;
+		params->xmit_delay = 0x200;
+		params->dec_delay = 0x4c0;
+		params->scale_value = 0x20;
+		params->increment_interval = 0x11e;
+		params->decrement_interval = 0x1a;
+		params->nfl_bpg_offset = 0xdb7;
+		params->slice_bpg_offset = 0x394;
+		params->final_offset = 0x10f0;
+		params->line_bpg_offset = 0xc;
+		params->bp_enable = 0x0;
+		params->rct_on = 0x0;
+
+		extd_dpi_params.dst_w = dpi_params->width * 3;
+		extd_dpi_params.dst_h = dpi_params->height;
+
+		break;
+	}
 	case HDMI_VIDEO_1080p_DSC_60Hz:
-		{
-			memset(&(extd_dpi_params.dispif_config.dpi.dsc_params),
-			       0, sizeof(LCM_DSC_CONFIG_PARAMS));
-			extd_dpi_params.dispif_config.dpi.dsc_enable = 1;
-			/* width/(slice_mode's slice) */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_width = 960;
-			/* 32  8 */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_hight = 8;
-			/* 128: 1/3 compress; 192: 1/2 compress */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    bit_per_pixel = 128;
-			/* 0: 1 slice; 1: 2 slice; 2: 3 slice */
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    slice_mode = 1;
-			extd_dpi_params.dispif_config.dpi.dsc_params.rgb_swap =
-			    0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    xmit_delay = 0x200;
-			extd_dpi_params.dispif_config.dpi.dsc_params.dec_delay =
-			    0x2e0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    scale_value = 0x20;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    increment_interval = 0xed;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    decrement_interval = 0xd;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-				nfl_bpg_offset = 0xdb7;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-				slice_bpg_offset = 0x727;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    final_offset = 0x10f0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.
-			    line_bpg_offset = 0xc;
-			extd_dpi_params.dispif_config.dpi.dsc_params.bp_enable =
-			    0x0;
-			extd_dpi_params.dispif_config.dpi.dsc_params.rct_on =
-			    0x0;
+	{
+		struct LCM_DSC_CONFIG_PARAMS *params;
+		struct LCM_DPI_PARAMS *dpi_params;
 
-			extd_dpi_params.dst_w = extd_dpi_params.
-				dispif_config.dpi.width * 3;
-			extd_dpi_params.dst_h = extd_dpi_params.
-				dispif_config.dpi.height;
+		params = &extd_dpi_params.dispif_config.dpi.dsc_params;
+		dpi_params = &extd_dpi_params.dispif_config.dpi;
 
-			break;
-		}
+		memset(&(extd_dpi_params.dispif_config.dpi.dsc_params),
+		       0, sizeof(LCM_DSC_CONFIG_PARAMS));
+		dpi_params->dsc_enable = 1;
+		/* width/(slice_mode's slice) */
+		params->slice_width = 960;
+		/* 32  8 */
+		params->slice_hight = 8;
+		/* 128: 1/3 compress; 192: 1/2 compress */
+		params->bit_per_pixel = 128;
+		/* 0: 1 slice; 1: 2 slice; 2: 3 slice */
+		params->slice_mode = 1;
+		params->rgb_swap = 0;
+		params->xmit_delay = 0x200;
+		params->dec_delay = 0x2e0;
+		params->scale_value = 0x20;
+		params->increment_interval = 0xed;
+		params->decrement_interval = 0xd;
+		params->nfl_bpg_offset = 0xdb7;
+		params->slice_bpg_offset = 0x727;
+		params->final_offset = 0x10f0;
+		params->line_bpg_offset = 0xc;
+		params->bp_enable = 0x0;
+		params->rct_on = 0x0;
+
+		extd_dpi_params.dst_w = dpi_params->width * 3;
+		extd_dpi_params.dst_h = dpi_params->height;
+
+		break;
+	}
 	default:
 		break;
 	}
@@ -720,310 +690,8 @@ int dpi_dvt_show_pattern(unsigned int pattern, unsigned int timeS)
 
 	return 0;
 }
+#endif				/* #ifdef DPI_DVT_TEST_SUPPORT */
 
-#if 0
-int dvt_start_4K_rdma_to_dpi(unsigned int resolution, unsigned int timeS,
-			     unsigned int caseNum)
-{
-	int i;
-	static int loop = 15;
-	int ret = 0;
-
-	bypass = 0;
-
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-	/* set rdma shadow register bypass mode */
-	DISP_REG_SET(NULL,
-		     1 * (DDP_REG_BASE_DISP_RDMA1 - DDP_REG_BASE_DISP_RDMA0)
-		     + DDP_REG_BASE_DISP_RDMA0 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL, DDP_REG_BASE_DISP_DSC + DISP_REG_DSC_SHADOW,
-		     (0x1 << 1) | (0x1 << 2));
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dvt_connect_path(NULL);
-	dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-	DPI_DVT_LOG_W("module init\n");
-	dvt_module_action(SHORT_PATH1, INIT);
-
-	DPI_DVT_LOG_W("module power on\n");
-	dvt_module_action(SHORT_PATH1, POWER_ON);
-
-	if (caseNum == 0xA) {
-		loop++;
-		DPI_DVT_LOG_W
-		    ("checksum loop %d sample checksum every %d frame\n",
-		     loop % 2, (loop % 2) + 2);
-		ret = dvt_allocate_buffer(resolution, M4U_FOR_RDMA1);
-		dvt_init_RDMA_param(RDMA_MODE_MEMORY, resolution);
-
-		for (i = 0; i < loop; i++)
-			cmdqRecWait(checksum_cmdq,
-				    CMDQ_EVENT_MUTEX1_STREAM_EOF);
-
-		cmdqRecWait(checksum_cmdq, CMDQ_EVENT_MUTEX1_STREAM_EOF);
-		cmdqRecWrite(checksum_cmdq, DPI_PHY_ADDR + 0x048, 0x80000000,
-			     0x80000000);
-		cmdqRecWait(checksum_cmdq, CMDQ_EVENT_MUTEX1_STREAM_EOF);
-		cmdqRecPoll(checksum_cmdq, DPI_PHY_ADDR + 0x048, 0x40000000,
-			    0x40000000);
-		cmdqRecBackupRegisterToSlot(checksum_cmdq, checksum_record, 0,
-					    DPI_PHY_ADDR + 0x048);
-
-		for (i = 1; i < 3; i++) {
-			if (loop % 2 == 1) {
-/* cmdqRecWait(checksum_cmdq, CMDQ_EVENT_MUTEX1_STREAM_EOF); */
-/* cmdqRecWait(checksum_cmdq, CMDQ_EVENT_MUTEX1_STREAM_EOF); */
-			} else {
-/* cmdqRecWait(checksum_cmdq, CMDQ_EVENT_MUTEX1_STREAM_EOF); */
-			}
-			cmdqRecWrite(checksum_cmdq, DPI_PHY_ADDR + 0x048,
-				     0x80000000, 0x80000000);
-			cmdqRecWait(checksum_cmdq,
-				    CMDQ_EVENT_MUTEX1_STREAM_EOF);
-			cmdqRecPoll(checksum_cmdq, DPI_PHY_ADDR + 0x048,
-				    0x40000000, 0x40000000);
-			cmdqRecBackupRegisterToSlot(checksum_cmdq,
-						    checksum_record, i,
-						    DPI_PHY_ADDR + 0x048);
-		}
-	}
-
-	DPI_DVT_LOG_W("module config\n");
-	ddp_driver_dpi.config(DISP_MODULE_DPI, &extd_dpi_params, NULL);
-
-	if (caseNum != 0xA) {
-		ret = dvt_allocate_buffer(resolution, M4U_FOR_RDMA1);
-		if (ret < 0) {
-			DDPERR("dvt_allocate_buffer error: ret: %d\n", ret);
-			return ret;
-		}
-		dvt_init_RDMA_param(RDMA_MODE_MEMORY, resolution);
-	}
-	ddp_driver_rdma.config(DISP_MODULE_RDMA_SHORT, &extd_rdma_params, NULL);
-
-	dvt_init_DSC_param(resolution);
-	ddp_driver_dsc.config(DISP_MODULE_DSC, &extd_dpi_params, NULL);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, dvt_acquire_mutex());
-	dvt_module_action(SHORT_PATH1, RESET);
-
-	DPI_DVT_LOG_W("module start\n");
-	dvt_module_action(SHORT_PATH1, START);
-
-	DPI_DVT_LOG_W("module trigger\n");
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-	ddp_driver_dpi.trigger(DISP_MODULE_DPI, NULL);
-	/* after trigger, we should get&release mutex */
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-	mdelay(30);
-	if (caseNum == 0xA)
-		cmdqRecFlushAsync(checksum_cmdq);
-
-#ifdef VENDOR_CHIP_DRIVER
-	hdmi_drv->video_config(resolution, 0, 0);
-#endif
-
-	DPI_DVT_LOG_W("module dump_info\n");
-/*
- *
-	ddp_driver_dpi.dump_info(DISP_MODULE_DPI, 1);
-	ddp_driver_rdma.dump_info(DISP_MODULE_RDMA_SHORT, 1);
-	ddp_dump_analysis(DISP_MODULE_CONFIG);
-	ddp_dump_reg(DISP_MODULE_CONFIG);
-	ddp_dump_analysis(DISP_MODULE_MUTEX);
-	ddp_dump_reg(DISP_MODULE_MUTEX);
-	ddp_dump_reg(DISP_MODULE_DSC);
- */
-	msleep(timeS * 1000);
-
-	DPI_DVT_LOG_W("module stop\n");
-	dvt_mutex_disenable(NULL, dvt_acquire_mutex());
-	dvt_module_action(SHORT_PATH1, STOP);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, dvt_acquire_mutex());
-	dvt_module_action(SHORT_PATH1, RESET);
-
-	DPI_DVT_LOG_W("module power off\n");
-	dvt_module_action(SHORT_PATH1, POWER_OFF);
-
-	DPI_DVT_LOG_W("set Mutex and disconnect path\n");
-	dvt_disconnect_path(NULL);
-	dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-	DPI_DVT_LOG_W("top clock off\n");
-	dvt_ddp_path_top_clock_off();
-
-	if (data_va)
-		vfree((void *)data_va);
-	bypass = 1;
-	return 0;
-}
-
-/* int init_bw_monitor_timer(void); */
-
-int ldvt_start_4K_ovl_to_dpi(unsigned int resolution, unsigned int timeS)
-{
-/* int i = 0; */
-	int ret = 0;
-	struct ddp_io_golden_setting_arg gset_arg;
-	M4U_PORT_STRUCT m4uport;
-
-	bypass = 0;
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-	DISP_REG_SET(NULL,
-		     1 * (DDP_REG_BASE_DISP_RDMA1 - DDP_REG_BASE_DISP_RDMA0)
-		     + DDP_REG_BASE_DISP_RDMA0 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL, DDP_REG_BASE_DISP_DSC + DISP_REG_DSC_SHADOW,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_GAMMA1 - DDP_REG_BASE_DISP_GAMMA0 +
-		     DISP_REG_GAMMA_DEBUG, (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_COLOR1 - DDP_REG_BASE_DISP_COLOR0 +
-		     DISP_COLOR_SHADOW_CTRL, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_CCORR1 - DDP_REG_BASE_DISP_CCORR0 +
-		     DISP_REG_CCORR_SHADOW, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_AAL1 - DDP_REG_BASE_DISP_AAL0 +
-		     DISP_AAL_SHADOW_CTL, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_DITHER1 - DDP_REG_BASE_DISP_DITHER0 +
-		     DISP_REG_DITHER_0, (0x1 << 0) | (0x1 << 2));
-
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW,
-			   DDP_REG_BASE_DISP_OVL1 + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG,
-			   DDP_REG_BASE_DISP_OVL1 + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW,
-			   DDP_REG_BASE_DISP_OVL1_2L + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG,
-			   DDP_REG_BASE_DISP_OVL1_2L + DISP_REG_OVL_EN, 0x1);
-
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dvt_connect_ovl1_dpi(NULL);
-	dvt_mutex_set_ovl1_dpi(dvt_acquire_mutex(), NULL);
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1, DISP_MODULE_UNKNOWN,
-			       DISP_MODULE_OVL1_2L, 1, NULL);
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1_2L, DISP_MODULE_OVL1,
-			       DISP_MODULE_UNKNOWN, 1, NULL);
-
-	DPI_DVT_LOG_W("module init\n");
-	dvt_module_action(LONG_PATH1, INIT);
-	DPI_DVT_LOG_W("module init done\n");
-
-	DPI_DVT_LOG_W("module power on\n");
-	dvt_module_action(LONG_PATH1, POWER_ON);
-
-	memset((void *)&m4uport, 0, sizeof(M4U_PORT_STRUCT));
-	m4uport.ePortID = M4U_PORT_DISP_OVL1;
-	m4uport.Virtuality = 1;
-	m4uport.domain = 0;
-	m4uport.Security = 0;
-	m4uport.Distance = 1;
-	m4uport.Direction = 0;
-	m4u_config_port(&m4uport);
-
-	DPI_DVT_LOG_W("module config\n");
-	ddp_driver_dpi.config(DISP_MODULE_DPI, &extd_dpi_params, NULL);
-	ret = ldvt_allocate_buffer(resolution, M4U_FOR_OVL1);
-	if (ret < 0) {
-		DDPERR("dvt_allocate_buffer error: ret: %d\n", ret);
-		return ret;
-	}
-
-	dvt_init_GAMMA_param(RDMA_MODE_DIRECT_LINK);
-	ddp_driver_gamma.config(DISP_MODULE_GAMMA1, &extd_gamma_params, NULL);
-	ddp_driver_aal.config(DISP_MODULE_AAL1, &extd_gamma_params, NULL);
-	ddp_driver_color.config(DISP_MODULE_COLOR1, &extd_gamma_params, NULL);
-	ddp_driver_ccorr.config(DISP_MODULE_CCORR1, &extd_gamma_params, NULL);
-	ddp_driver_dither.config(DISP_MODULE_DITHER1, &extd_gamma_params, NULL);
-	DISP_REG_SET(NULL,
-		     DISPSYS_COLOR1_BASE - DISPSYS_COLOR0_BASE +
-		     DISP_COLOR_CK_ON, 0x1);
-
-	dvt_init_DSC_param(resolution);
-	ddp_driver_dsc.config(DISP_MODULE_DSC, &extd_dpi_params, NULL);
-
-	dvt_init_RDMA_param(RDMA_MODE_DIRECT_LINK, resolution);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA_LONG1, &extd_rdma_params, NULL);
-
-	ldvt_init_OVL_param(RDMA_MODE_DIRECT_LINK);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1, &extd_ovl_params, NULL);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1_2L, &extd_ovl_params, NULL);
-
-	memset(&gset_arg, 0, sizeof(gset_arg));
-	gset_arg.dst_mod_type = DST_MOD_REAL_TIME;
-	gset_arg.is_decouple_mode = 0;
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL1, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL1_2L, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-
-	if (bypass)
-		dvt_module_action(LONG_PATH1, BYPASS);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, dvt_acquire_mutex());
-	dvt_module_action(LONG_PATH1, RESET);
-
-	DPI_DVT_LOG_W("module start\n");
-	dvt_module_action(LONG_PATH1, START);
-	DPI_DVT_LOG_W("module trigger\n");
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-	ddp_driver_dpi.trigger(DISP_MODULE_DPI, NULL);
-
-	/* after trigger, we should get&release mutex */
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-	mdelay(50);
-#if 0
-	hdmi_drv->video_config(resolution, 0, 0);
-
-	msleep(timeS * 1000 * 1000);
-
-
-	DPI_DVT_LOG_W("module stop\n");
-	dvt_mutex_disenable(NULL, dvt_acquire_mutex());
-	dvt_module_action(LONG_PATH1, STOP);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, dvt_acquire_mutex());
-	dvt_module_action(LONG_PATH1, RESET);
-
-	DPI_DVT_LOG_W("module power off\n");
-	dvt_module_action(LONG_PATH1, POWER_OFF);
-
-	DPI_DVT_LOG_W("set Mutex and disconnect path\n");
-	dvt_disconnect_ovl1_dpi(NULL);
-	dvt_mutex_set_ovl1_dpi(dvt_acquire_mutex(), NULL);
-
-	DPI_DVT_LOG_W("top clock off\n");
-	dvt_ddp_path_top_clock_off();
-	memcpy(extd_rdma_params.p_golden_setting_context, &temp_golden,
-	       sizeof(temp_golden));
-
-	for (i = 0; i < 4; i++) {
-		if (ldvt_data_va[i])
-			vfree((void *)ldvt_data_va[i]);
-	}
-	bypass = 1;
-#endif
-	return 0;
-}
-#endif
-#endif				/*#ifdef DPI_DVT_TEST_SUPPORT */
 int dvt_init_WDMA_param(unsigned int resolution)
 {
 	memset(&extd_rdma_params, 0, sizeof(extd_rdma_params));
@@ -1149,304 +817,302 @@ void dpi_dvt_parameters(unsigned char arg)
 
 	switch (arg) {
 	case HDMI_VIDEO_720x480p_60Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
+		clk_pol = HDMI_POLARITY_RISING;
 #endif
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_RISING;
-			vsync_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_RISING;
+		vsync_pol = HDMI_POLARITY_RISING;
 
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 62;
-			hsync_back_porch = 60;
-			hsync_front_porch = 16;
+		hsync_pulse_width = 62;
+		hsync_back_porch = 60;
+		hsync_front_porch = 16;
 
-			vsync_pulse_width = 6;
-			vsync_back_porch = 30;
-			vsync_front_porch = 9;
+		vsync_pulse_width = 6;
+		vsync_back_porch = 30;
+		vsync_front_porch = 9;
 
-			DPI_DVT_Context.bg_height =
-			    ((480 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((720 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    720 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    480 - DPI_DVT_Context.bg_height;
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_720x480p_60Hz;
-			dpi_clock = HDMI_VIDEO_720x480p_60Hz;
-			break;
-		}
+		DPI_DVT_Context.bg_height =
+		    ((480 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((720 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    720 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    480 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_720x480p_60Hz;
+		dpi_clock = HDMI_VIDEO_720x480p_60Hz;
+		break;
+	}
 	case HDMI_VIDEO_720x480i_60Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
+		clk_pol = HDMI_POLARITY_RISING;
 #endif
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_RISING;
-			vsync_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_RISING;
+		vsync_pol = HDMI_POLARITY_RISING;
 
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 124 / 2;
-			hsync_back_porch = 114 / 2;
-			hsync_front_porch = 38 / 2;
+		hsync_pulse_width = 124 / 2;
+		hsync_back_porch = 114 / 2;
+		hsync_front_porch = 38 / 2;
 
-			vsync_pulse_width = 6;
-			vsync_back_porch = 30;
-			vsync_front_porch = 9;
+		vsync_pulse_width = 6;
+		vsync_back_porch = 30;
+		vsync_front_porch = 9;
 
-			DPI_DVT_Context.bg_height =
-			    ((480 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((1440 / 2 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    1440 / 2 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    480 - DPI_DVT_Context.bg_height;
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_720x480i_60Hz;
-			dpi_clock = 27027;
-			break;
-		}
+		DPI_DVT_Context.bg_height =
+		    ((480 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((1440 / 2 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    1440 / 2 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    480 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_720x480i_60Hz;
+		dpi_clock = 27027;
+		break;
+	}
 	case HDMI_VIDEO_1280x720p_60Hz:
-		{
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
+	{
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
 #if defined(HDMI_TDA19989)
-			hsync_pol = HDMI_POLARITY_FALLING;
+		hsync_pol = HDMI_POLARITY_FALLING;
 #else
-			hsync_pol = HDMI_POLARITY_FALLING;
+		hsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			vsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 40;
-			hsync_back_porch = 220;
-			hsync_front_porch = 110;
+		hsync_pulse_width = 40;
+		hsync_back_porch = 220;
+		hsync_front_porch = 110;
 
-			vsync_pulse_width = 5;
-			vsync_back_porch = 20;
-			vsync_front_porch = 5;
-			dpi_clock = HDMI_VIDEO_1280x720p_60Hz;
+		vsync_pulse_width = 5;
+		vsync_back_porch = 20;
+		vsync_front_porch = 5;
+		dpi_clock = HDMI_VIDEO_1280x720p_60Hz;
 
-			DPI_DVT_Context.bg_height =
-			    ((720 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((1280 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    1280 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    720 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.bg_height =
+		    ((720 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((1280 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    1280 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    720 - DPI_DVT_Context.bg_height;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_1280x720p_60Hz;
-			break;
-		}
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_1280x720p_60Hz;
+		break;
+	}
 	case HDMI_VIDEO_1920x1080p_30Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 44;
-			hsync_back_porch = 148;
-			hsync_front_porch = 88;
+		hsync_pulse_width = 44;
+		hsync_back_porch = 148;
+		hsync_front_porch = 88;
 
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
+		vsync_pulse_width = 5;
+		vsync_back_porch = 36;
+		vsync_front_porch = 4;
 
-			DPI_DVT_Context.bg_height =
-			    ((1080 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((1920 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    1920 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    1080 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.bg_height =
+		    ((1080 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((1920 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    1920 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    1080 - DPI_DVT_Context.bg_height;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_1920x1080p_30Hz;
-			dpi_clock = HDMI_VIDEO_1920x1080p_30Hz;
-			break;
-		}
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_1920x1080p_30Hz;
+		dpi_clock = HDMI_VIDEO_1920x1080p_30Hz;
+		break;
+	}
 	case HDMI_VIDEO_1920x1080p_60Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 44;
-			hsync_back_porch = 148;
-			hsync_front_porch = 88;
+		hsync_pulse_width = 44;
+		hsync_back_porch = 148;
+		hsync_front_porch = 88;
 
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
+		vsync_pulse_width = 5;
+		vsync_back_porch = 36;
+		vsync_front_porch = 4;
 
-			DPI_DVT_Context.bg_height =
-			    ((1080 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((1920 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    1920 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    1080 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.bg_height =
+		    ((1080 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((1920 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    1920 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    1080 - DPI_DVT_Context.bg_height;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_1920x1080p_60Hz;
-			dpi_clock = HDMI_VIDEO_1920x1080p_60Hz;
-			break;
-		}
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_1920x1080p_60Hz;
+		dpi_clock = HDMI_VIDEO_1920x1080p_60Hz;
+		break;
+	}
 	case HDMI_VIDEO_1920x1080i_60Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			dpi_clk_div = 2;
+		dpi_clk_div = 2;
 
-			hsync_pulse_width = 44;
-			hsync_back_porch = 148;
-			hsync_front_porch = 88;
+		hsync_pulse_width = 44;
+		hsync_back_porch = 148;
+		hsync_front_porch = 88;
 
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
+		vsync_pulse_width = 5;
+		vsync_back_porch = 36;
+		vsync_front_porch = 4;
 
-			DPI_DVT_Context.bg_height =
-			    ((1080 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.bg_width =
-			    ((1920 * DPI_DVT_Context.scaling_factor) /
-			     100 >> 2) << 2;
-			DPI_DVT_Context.hdmi_width =
-			    1920 - DPI_DVT_Context.bg_width;
-			DPI_DVT_Context.hdmi_height =
-			    1080 - DPI_DVT_Context.bg_height;
+		DPI_DVT_Context.bg_height =
+		    ((1080 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.bg_width =
+		    ((1920 * DPI_DVT_Context.scaling_factor) /
+		     100 >> 2) << 2;
+		DPI_DVT_Context.hdmi_width =
+		    1920 - DPI_DVT_Context.bg_width;
+		DPI_DVT_Context.hdmi_height =
+		    1080 - DPI_DVT_Context.bg_height;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_1920x1080i_60Hz;
-			dpi_clock = 74250;
-			break;
-		}
-
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_1920x1080i_60Hz;
+		dpi_clock = 74250;
+		break;
+	}
 	case HDMI_VIDEO_2160p_DSC_24Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348)
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			hsync_pulse_width = 30;
-			hsync_back_porch = 98;
-			hsync_front_porch = 242;
+		hsync_pulse_width = 30;
+		hsync_back_porch = 98;
+		hsync_front_porch = 242;
 
-			vsync_pulse_width = 10;
-			vsync_back_porch = 72;
-			vsync_front_porch = 8;
+		vsync_pulse_width = 10;
+		vsync_back_porch = 72;
+		vsync_front_porch = 8;
 
-			DPI_DVT_Context.bg_height = 0;
-			DPI_DVT_Context.bg_width = 0;
-			DPI_DVT_Context.hdmi_width = 1280;
-			DPI_DVT_Context.hdmi_height = 2160;
+		DPI_DVT_Context.bg_height = 0;
+		DPI_DVT_Context.bg_width = 0;
+		DPI_DVT_Context.hdmi_width = 1280;
+		DPI_DVT_Context.hdmi_height = 2160;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_2160p_DSC_24Hz;
-			dpi_clock = 89100;
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_2160p_DSC_24Hz;
+		dpi_clock = 89100;
 
-			break;
-		}
+		break;
+	}
 	case HDMI_VIDEO_2160p_DSC_30Hz:
-		{
+	{
 #if defined(MHL_SII8338) || defined(MHL_SII8348_)
 /* #if defined(MHL_SII8338) || defined(MHL_SII8348) */
-			clk_pol = HDMI_POLARITY_FALLING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_FALLING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #else
-			clk_pol = HDMI_POLARITY_RISING;
-			de_pol = HDMI_POLARITY_RISING;
-			hsync_pol = HDMI_POLARITY_FALLING;
-			vsync_pol = HDMI_POLARITY_FALLING;
+		clk_pol = HDMI_POLARITY_RISING;
+		de_pol = HDMI_POLARITY_RISING;
+		hsync_pol = HDMI_POLARITY_FALLING;
+		vsync_pol = HDMI_POLARITY_FALLING;
 #endif
-			hsync_pulse_width = 30;
-			hsync_back_porch = 98;
-			hsync_front_porch = 66;
+		hsync_pulse_width = 30;
+		hsync_back_porch = 98;
+		hsync_front_porch = 66;
 
-			vsync_pulse_width = 10;
-			vsync_back_porch = 72;
-			vsync_front_porch = 8;
+		vsync_pulse_width = 10;
+		vsync_back_porch = 72;
+		vsync_front_porch = 8;
 
-			DPI_DVT_Context.bg_height = 0;
-			DPI_DVT_Context.bg_width = 0;
-			DPI_DVT_Context.hdmi_width = 1280;
-			DPI_DVT_Context.hdmi_height = 2160;
+		DPI_DVT_Context.bg_height = 0;
+		DPI_DVT_Context.bg_width = 0;
+		DPI_DVT_Context.hdmi_width = 1280;
+		DPI_DVT_Context.hdmi_height = 2160;
 
-			DPI_DVT_Context.output_video_resolution =
-			    HDMI_VIDEO_2160p_DSC_30Hz;
-			dpi_clock = 99500;
+		DPI_DVT_Context.output_video_resolution =
+		    HDMI_VIDEO_2160p_DSC_30Hz;
+		dpi_clock = 99500;
 
-			break;
-		}
-
+		break;
+	}
 	default:
 		break;
 	}
@@ -1475,7 +1141,7 @@ void dpi_dvt_parameters(unsigned char arg)
 	extd_dpi_params.dispif_config.dpi.embsync = false;
 	extd_dpi_params.dispif_config.dpi.dpi_clock = dpi_clock;
 
-	DPI_DVT_LOG_W("dpi_dvt_parameters:%d\n", arg);
+	DPI_DVT_LOG_W("%s:%d\n", __func__, arg);
 }
 
 /***********Basic Function End*********************/
@@ -1552,10 +1218,8 @@ int dvt_copy_file_data(void *ptr, unsigned int resolution)
 	struct file *fd = NULL;
 	mm_segment_t fs;
 	loff_t pos = 54;
-/* int i; */
-/* char *fill = NULL; */
 
-	DPI_DVT_LOG_W("dvt_copy_file_data, resolution: %d\n", resolution);
+	DPI_DVT_LOG_W("%s, resolution: %d\n", __func__, resolution);
 
 	if (resolution == HDMI_VIDEO_1280x720p_60Hz) {
 		fs = get_fs();
@@ -1587,8 +1251,8 @@ int dvt_copy_file_data(void *ptr, unsigned int resolution)
 		filp_close(fd, NULL);
 		fd = NULL;
 		set_fs(fs);
-	} else if (resolution == HDMI_VIDEO_1920x1080p_30Hz
-		   || resolution == HDMI_VIDEO_1920x1080p_60Hz) {
+	} else if (resolution == HDMI_VIDEO_1920x1080p_30Hz ||
+		   resolution == HDMI_VIDEO_1920x1080p_60Hz) {
 		fs = get_fs();
 		set_fs(KERNEL_DS);
 		fd = filp_open("/data/Venice_1920x1080.bmp", O_RDONLY, 0);
@@ -1603,124 +1267,34 @@ int dvt_copy_file_data(void *ptr, unsigned int resolution)
 		filp_close(fd, NULL);
 		fd = NULL;
 		set_fs(fs);
-	} else if (resolution == HDMI_VIDEO_2160p_DSC_24Hz
-		   || resolution == HDMI_VIDEO_2160p_DSC_30Hz) {
-#if 0
-		if (buffer_round == 3) {
-			fs = get_fs();
-			set_fs(KERNEL_DS);
-			fd = filp_open("/data/picture_4k.yuv", O_RDONLY, 0);
-			if (IS_ERR(fd)) {
-				pr_info
-				    ("EXTD: open picture_4k.yuv fail ! %ld\n",
-				     PTR_ERR(fd));
-				set_fs(fs);
-				return -1;
-			}
-			pos = 0;
-			vfs_read(fd, ptr, 16588800, &pos);
-			filp_close(fd, NULL);
-			fd = NULL;
+	} else if (resolution == HDMI_VIDEO_2160p_DSC_24Hz ||
+		   resolution == HDMI_VIDEO_2160p_DSC_30Hz) {
+		fs = get_fs();
+		set_fs(KERNEL_DS);
+		fd = filp_open("/data/picture_4k.bmp", O_RDONLY, 0);
+		if (IS_ERR(fd)) {
+			pr_info
+			    ("EXTD: open picture_4k.bmp fail ! %ld\n",
+			     PTR_ERR(fd));
 			set_fs(fs);
-		} else {
-#endif
-			fs = get_fs();
-			set_fs(KERNEL_DS);
-			fd = filp_open("/data/picture_4k.bmp", O_RDONLY, 0);
-			if (IS_ERR(fd)) {
-				pr_info
-				    ("EXTD: open picture_4k.bmp fail ! %ld\n",
-				     PTR_ERR(fd));
-				set_fs(fs);
-				return -1;
-			}
-			vfs_read(fd, ptr, 24883200, &pos);
-			filp_close(fd, NULL);
-			fd = NULL;
-			set_fs(fs);
-#if 0
+			return -1;
 		}
-		buffer_round++;
-#endif
+		vfs_read(fd, ptr, 24883200, &pos);
+		filp_close(fd, NULL);
+		fd = NULL;
+		set_fs(fs);
 	}
 	return 0;
 }
 
-#if 0
-int dvt_allocate_outbuffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
-{
-	int ret = 0;
-	M4U_PORT_STRUCT m4uport;
-	m4u_client_t *client = NULL;
-	int M4U_PORT = M4U_PORT_UNKNOWN;
-
-	unsigned int hdmiPixelSize = 0;
-	unsigned int hdmiDataSize = 0;
-	unsigned int hdmiBufferSize = 0;
-
-	hdmiPixelSize = 1920 * 1080;
-	hdmiDataSize = hdmiPixelSize * 3;
-	hdmiBufferSize = hdmiDataSize;
-
-	DPI_DVT_LOG_W("dvt_allocate_outbuffer, width: %d, height: %d\n", 1920,
-		      1080);
-
-	out_va = (unsigned long int)vmalloc(hdmiBufferSize);
-	if (((void *)out_va) == NULL) {
-		DDPERR("vmalloc %d bytes fail\n", hdmiBufferSize);
-		return -1;
-	}
-	memset((void *)out_va, 0, hdmiBufferSize);
-	DPI_DVT_LOG_W("resolution %d\n", resolution);
-
-	client = m4u_create_client();
-	if (IS_ERR_OR_NULL(client)) {
-		DDPERR("create client fail!\n");
-		return -1;
-	}
-
-	if (hw_type == M4U_FOR_RDMA1)
-		M4U_PORT = M4U_PORT_DISP_RDMA1;
-#ifdef DPI_DVT_TEST_SUPPORT
-	else if (hw_type == M4U_FOR_RDMA0)
-		M4U_PORT = M4U_PORT_DISP_RDMA0;
-	else if (hw_type == M4U_FOR_OVL0)
-		M4U_PORT = M4U_PORT_DISP_OVL0;
-	else if (hw_type == M4U_FOR_OVL1)
-		M4U_PORT = M4U_PORT_DISP_OVL1;
-	else if (hw_type == M4U_FOR_OVL1_2L)
-		M4U_PORT = M4U_PORT_DISP_2L_OVL1;
-	else if (hw_type == M4U_FOR_OVL0_2L)
-		M4U_PORT = M4U_PORT_DISP_2L_OVL0_LARB1;
-	else if (hw_type == M4U_FOR_WDMA1)
-		M4U_PORT = M4U_PORT_DISP_WDMA1;
-#endif
-
-	DPI_DVT_LOG_W("data_va %lx , client %p\n", out_va, client);
-
-	memset((void *)&m4uport, 0, sizeof(M4U_PORT_STRUCT));
-	m4uport.ePortID = M4U_PORT;
-	m4uport.Virtuality = 1;
-	m4uport.domain = 0;
-	m4uport.Security = 0;
-	m4uport.Distance = 1;
-	m4uport.Direction = 0;
-	m4u_config_port(&m4uport);
-
-	m4u_alloc_mva(client, M4U_PORT, (unsigned long int)out_va, NULL,
-		      hdmiBufferSize, M4U_PROT_READ | M4U_PROT_WRITE, 0,
-		      &out_mva);
-
-	return ret;
-}
-#endif
 int dvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
 {
 	int ret = 0;
 	M4U_PORT_STRUCT m4uport;
 	m4u_client_t *client = NULL;
+#if defined(CONFIG_MTK_MT4U)
 	int M4U_PORT = M4U_PORT_UNKNOWN;
-
+#endif
 	unsigned int hdmiPixelSize = 0;
 	unsigned int hdmiDataSize = 0;
 	unsigned int hdmiBufferSize = 0;
@@ -1734,7 +1308,7 @@ int dvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
 		hdmiDataSize = hdmiPixelSize * 3;
 		hdmiBufferSize = hdmiDataSize;
 
-		DPI_DVT_LOG_W("dvt_allocate_buffer, width: %d, height: %d\n",
+		DPI_DVT_LOG_W("%s, width: %d, height: %d\n", __func__,
 			      extd_dpi_params.dispif_config.dpi.width * 3,
 			      extd_dpi_params.dispif_config.dpi.height);
 	} else {
@@ -1744,12 +1318,12 @@ int dvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
 		hdmiDataSize = hdmiPixelSize * 3;
 		hdmiBufferSize = hdmiDataSize;
 
-		DPI_DVT_LOG_W("dvt_allocate_buffer, width: %d, height: %d\n",
+		DPI_DVT_LOG_W("%s, width: %d, height: %d\n", __func__,
 			      extd_dpi_params.dispif_config.dpi.width,
 			      extd_dpi_params.dispif_config.dpi.height);
 	}
 
-	data_va = (unsigned long int)vmalloc(hdmiBufferSize);
+	data_va = (unsigned long)vmalloc(hdmiBufferSize);
 	if (((void *)data_va) == NULL) {
 		DDPERR("vmalloc %d bytes fail\n", hdmiBufferSize);
 		return -1;
@@ -1764,16 +1338,19 @@ int dvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
 		return -1;
 	}
 
+#if defined(CONFIG_MTK_MT4U)
 	if (hw_type == M4U_FOR_RDMA1)
 		M4U_PORT = M4U_PORT_DISP_RDMA1;
 #ifdef DPI_DVT_TEST_SUPPORT
 	else if (hw_type == M4U_FOR_OVL1_2L)
 		M4U_PORT = M4U_PORT_DISP_2L_OVL1_LARB0;
 #endif
+#endif
 
 	DPI_DVT_LOG_W("data_va %lx , client %p\n", data_va, client);
 
 	memset((void *)&m4uport, 0, sizeof(M4U_PORT_STRUCT));
+#if defined(CONFIG_MTK_MT4U)
 	m4uport.ePortID = M4U_PORT;
 	m4uport.Virtuality = 1;
 	m4uport.domain = 0;
@@ -1782,93 +1359,14 @@ int dvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
 	m4uport.Direction = 0;
 	m4u_config_port(&m4uport);
 
-	m4u_alloc_mva(client, M4U_PORT, (unsigned long int)data_va, NULL,
+	m4u_alloc_mva(client, M4U_PORT, (unsigned long)data_va, NULL,
 		      hdmiBufferSize, M4U_PROT_READ | M4U_PROT_WRITE, 0,
 		      &data_mva);
-	DPI_DVT_LOG_W("data_mva %x\n", data_mva);
-/*
- *
-	memset((void *)&m4uport, 0, sizeof(M4U_PORT_STRUCT));
-	m4uport.ePortID = M4U_PORT_DISP_2L_OVL1_LARB0;
-	m4uport.Virtuality = 1;
-	m4uport.domain = 0;
-	m4uport.Security = 0;
-	m4uport.Distance = 1;
-	m4uport.Direction = 0;
-	m4u_config_port(&m4uport);
- */
-	return ret;
-}
-
-#if 0
-int ldvt_allocate_buffer(unsigned int resolution, enum HW_MODULE_Type hw_type)
-{
-	int i = 0;
-	int ret = 0;
-	int M4U_PORT = M4U_PORT_UNKNOWN;
-
-	unsigned int hdmiPixelSize = 0;
-	unsigned int hdmiDataSize = 0;
-	unsigned int hdmiBufferSize = 0;
-
-	if (resolution == HDMI_VIDEO_2160p_DSC_24Hz
-	    || resolution == HDMI_VIDEO_2160p_DSC_30Hz) {
-		hdmiPixelSize =
-		    extd_dpi_params.dispif_config.dpi.width * 3 *
-		    extd_dpi_params.dispif_config.dpi.height;
-		hdmiDataSize = hdmiPixelSize * 3;
-		hdmiBufferSize = hdmiDataSize;
-
-		DPI_DVT_LOG_W("dvt_allocate_buffer, width: %d, height: %d\n",
-			      extd_dpi_params.dispif_config.dpi.width * 3,
-			      extd_dpi_params.dispif_config.dpi.height);
-	} else {
-		hdmiPixelSize =
-		    extd_dpi_params.dispif_config.dpi.width *
-		    extd_dpi_params.dispif_config.dpi.height;
-		hdmiDataSize = hdmiPixelSize * 3;
-		hdmiBufferSize = hdmiDataSize;
-
-		DPI_DVT_LOG_W("dvt_allocate_buffer, width: %d, height: %d\n",
-			      extd_dpi_params.dispif_config.dpi.width,
-			      extd_dpi_params.dispif_config.dpi.height);
-	}
-
-	for (i = 0; i < 4; i++) {
-		if (i == 3) {
-			hdmiBufferSize =
-			    2 * extd_dpi_params.dispif_config.dpi.width
-			    * 3 * extd_dpi_params.dispif_config.dpi.height;
-		}
-		ldvt_data_va[i] = (unsigned long int)vmalloc(hdmiBufferSize);
-		if (((void *)ldvt_data_va[i]) == NULL) {
-			DDPERR("vmalloc %d bytes fail\n", hdmiBufferSize);
-			return -1;
-		}
-		memset((void *)ldvt_data_va[i], 0, hdmiBufferSize);
-		DPI_DVT_LOG_W("resolution %d\n", resolution);
-		ret = dvt_copy_file_data((void *)ldvt_data_va[i], resolution);
-
-		if (IS_ERR_OR_NULL(client_ldvt))
-			client_ldvt = m4u_create_client();
-		if (IS_ERR_OR_NULL(client_ldvt))
-			DDPERR("create client fail!\n");
-		return -1;
-
-		DPI_DVT_LOG_W("data_va %lx , client %p\n", ldvt_data_va[i],
-			      client_ldvt);
-
-		m4u_alloc_mva(client_ldvt, M4U_PORT,
-			      (unsigned long int)ldvt_data_va[i], NULL,
-			      hdmiBufferSize, M4U_PROT_READ | M4U_PROT_WRITE, 0,
-			      &ldvt_data_mva[i]);
-
-		buffer_round = buffer_round % 4;
-	}
-
-	return ret;
-}
 #endif
+	DPI_DVT_LOG_W("data_mva %x\n", data_mva);
+
+	return ret;
+}
 
 int dvt_start_rdma_to_dpi(unsigned int resolution, unsigned int timeS,
 			  unsigned int caseNum)
@@ -1900,9 +1398,8 @@ int dvt_start_rdma_to_dpi(unsigned int resolution, unsigned int timeS,
 				   DISPSYS_DPI_BASE + 0x010, 1);
 		break;
 	case 2:
-		ret =
-		    dvt_allocate_buffer(HDMI_VIDEO_1280x720p_60Hz,
-					M4U_FOR_RDMA1);
+		ret = dvt_allocate_buffer(HDMI_VIDEO_1280x720p_60Hz,
+					  M4U_FOR_RDMA1);
 		dvt_init_RDMA_param(RDMA_MODE_MEMORY,
 				    HDMI_VIDEO_1280x720p_60Hz);
 		DISP_REG_SET_FIELD(NULL, REG_FLD(1, 0),
@@ -2026,7 +1523,6 @@ int dvt_start_rdma_to_dpi(unsigned int resolution, unsigned int timeS,
 	return 0;
 }
 
-
 int dvt_start_rdma_to_dpi_for_RGB2YUV(unsigned int resolution,
 				      unsigned int timeS,
 				      enum AviColorSpace_e format)
@@ -2114,14 +1610,12 @@ int dvt_start_rdma_to_dpi_for_RGB2YUV(unsigned int resolution,
 	return 0;
 }
 
-
 /**************Test Case Start*****************/
 #include "ddp_hal.h"
 
 static int dpi_dvt_testcase_4_timing(unsigned int resolution)
 {
-	DPI_DVT_LOG_W("dpi_dvt_testcase_4_timing, resolution: %d\n",
-		      resolution);
+	DPI_DVT_LOG_W("%s, resolution: %d\n", __func__, resolution);
 	/* get HDMI Driver from vendor floder */
 	hdmi_drv = (struct HDMI_DRIVER *)HDMI_GetDriver();
 	if (hdmi_drv == NULL) {
@@ -2167,7 +1661,7 @@ static int dpi_dvt_testcase_2_BG(unsigned int resolution)
 static int dpi_dvt_testcase_3_pattern(enum PATTERN pattern)
 {
 	/* 0x01 -> 0x71 */
-	DPI_DVT_LOG_W("dpi_dvt_testcase_3_pattern, pattern: %d\n", pattern);
+	DPI_DVT_LOG_W("%s, pattern: %d\n", __func__, pattern);
 
 	DPI_DVT_Context.output_video_resolution = HDMI_VIDEO_1280x720p_60Hz;
 	dpi_dvt_parameters(DPI_DVT_Context.output_video_resolution);
@@ -2198,8 +1692,7 @@ static int dpi_dvt_testcase_10_checkSum(unsigned int resolution)
 {
 	int i;
 
-	DPI_DVT_LOG_W("dpi_dvt_testcase_10_checkSum, resolution: %d\n",
-		      resolution);
+	DPI_DVT_LOG_W("%s, resolution: %d\n", __func__, resolution);
 	cmdqRecCreate(CMDQ_SCENARIO_MHL_DISP, &checksum_cmdq);
 	cmdqRecReset(checksum_cmdq);
 	init_cmdq_slots(&checksum_record, 3, 0);
@@ -2230,8 +1723,7 @@ static int dpi_dvt_testcase_10_checkSum(unsigned int resolution)
 
 static int dpi_dvt_testcase_11_ovl1_to_dpi(unsigned int resolution)
 {
-	DPI_DVT_LOG_W("dpi_dvt_testcase_11_ovl1_to_dpi, resolution: %d\n",
-		      resolution);
+	DPI_DVT_LOG_W("%s, resolution: %d\n", __func__, resolution);
 
 	dpi_dvt_parameters(resolution);
 	dvt_dump_ext_dpi_parameters();
@@ -2242,161 +1734,8 @@ static int dpi_dvt_testcase_11_ovl1_to_dpi(unsigned int resolution)
 	return 0;
 }
 
-#if 0
-static int dpi_dvt_testcase_18_4K_rdma_to_dpi(unsigned int resolution)
-{
-	DPI_DVT_LOG_W("dpi_dvt_testcase_18_timing, resolution: %d\n",
-		      resolution);
-
-	dpi_dvt_parameters(resolution);
-	dvt_dump_ext_dpi_parameters();
-	dvt_start_4K_rdma_to_dpi(resolution, 20, 0);
-
-	return 0;
-}
-
-static int ovl2mem_case19(unsigned int resolution)
-{
-	int ret = 0;
-	char *out = NULL;
-	char *data = NULL;
-	unsigned int i, j = 0;
-	int non_equal = 0;
-	struct ddp_io_golden_setting_arg gset_arg;
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_RDMA1 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW,
-			   DDP_REG_BASE_DISP_OVL1 + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG,
-			   DDP_REG_BASE_DISP_OVL1 + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW,
-			   DDP_REG_BASE_DISP_OVL1_2L + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG,
-			   DDP_REG_BASE_DISP_OVL1_2L + DISP_REG_OVL_EN, 0x1);
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dvt_connect_ovl1_wdma(NULL);
-	dvt_mutex_set_ovl1_wdma(HW_MUTEX, NULL);
-
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1, DISP_MODULE_UNKNOWN,
-			       DISP_MODULE_OVL1_2L, 1, NULL);
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1_2L, DISP_MODULE_OVL1,
-			       DISP_MODULE_UNKNOWN, 1, NULL);
-	DISP_REG_SET_FIELD(NULL, DATAPATH_CON_FLD_BGCLR_IN_SEL,
-			   DDP_REG_BASE_DISP_OVL1_2L +
-			   DISP_REG_OVL_DATAPATH_CON, 1);
-
-	DPI_DVT_LOG_W("module init\n");
-	dvt_module_action(WDMA1_PATH, INIT);
-
-	DPI_DVT_LOG_W("module power on\n");
-	dvt_module_action(WDMA1_PATH, POWER_ON);
-
-	DPI_DVT_LOG_W("module config\n");
-	ret = dvt_allocate_buffer(resolution, M4U_FOR_OVL1);
-	if (ret < 0) {
-		DDPERR("dvt_allocate_buffer error: ret: %d\n", ret);
-		return ret;
-	}
-	ret = dvt_allocate_outbuffer(resolution, M4U_FOR_WDMA1);
-
-	dvt_init_WDMA_param(resolution);
-	ddp_driver_wdma.config(DISP_MODULE_WDMA1, &extd_rdma_params, NULL);
-
-	memset(&gset_arg, 0, sizeof(gset_arg));
-	gset_arg.dst_mod_type = DST_MOD_WDMA;
-	gset_arg.is_decouple_mode = 0;
-
-	dvt_init_OVL_param(RDMA_MODE_DIRECT_LINK);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1, &extd_ovl_params, NULL);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1_2L, &extd_ovl_params, NULL);
-	/*configOVL0Layer0Swap(DISP_MODULE_OVL0, 0);    BGR:0,  RGB:1 */
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL0, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL0_2L, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, HW_MUTEX);
-	dvt_module_action(WDMA1_PATH, RESET);
-
-	DPI_DVT_LOG_W("module start\n");
-	dvt_module_action(WDMA1_PATH, START);
-
-	DPI_DVT_LOG_W("module trigger\n");
-	dvt_mutex_enable(NULL, HW_MUTEX);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-	msleep(3 * 1000);
-
-	DPI_DVT_LOG_W("module dump_info\n");
-	ddp_driver_ovl.dump_info(DISP_MODULE_OVL1_2L, 1);
-	ddp_driver_wdma.dump_info(DISP_MODULE_WDMA1, 1);
-	ddp_driver_ovl.dump_info(DISP_MODULE_OVL1, 0);
-	ddp_dump_reg(DISP_MODULE_CONFIG);
-	ddp_dump_analysis(DISP_MODULE_CONFIG);
-	dvt_mutex_dump_reg();
-
-	msleep(1 * 1000);
-
-	DPI_DVT_LOG_W("module stop\n");
-	dvt_mutex_disenable(NULL, HW_MUTEX);
-	dvt_module_action(WDMA1_PATH, STOP);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_module_action(WDMA1_PATH, RESET);
-
-	DPI_DVT_LOG_W("module power off\n");
-	dvt_module_action(WDMA1_PATH, POWER_OFF);
-
-	DPI_DVT_LOG_W("set Mutex and disconnect path\n");
-	dvt_disconnect_ovl1_wdma(NULL);
-
-	DPI_DVT_LOG_W("top clock off\n");
-	dvt_ddp_path_top_clock_off();
-	memcpy(extd_rdma_params.p_golden_setting_context, &temp_golden,
-	       sizeof(temp_golden));
-	out = (char *)out_va;
-	data = (char *)data_va;
-	for (i = 0; i < (1080 * 1920); i++) {
-		for (j = 0; j < 3; j++) {
-			if (out[3 * i + j] != data[3 * i + 2 - j]) {
-				DPI_DVT_LOG_W("OVL1-WDMA1 TEST FAIL!\n");
-				non_equal = 1;
-				break;
-			}
-		}
-		if (non_equal)
-			break;
-	}
-	DPI_DVT_LOG_W("out_va has data %d, %d, %d\n", out[0], out[1], out[2]);
-	DPI_DVT_LOG_W("data_va has data %d, %d, %d\n", data[0], data[1],
-		      data[2]);
-
-	if (data_va)
-		vfree((void *)data_va);
-	if (out_va)
-		vfree((void *)out_va);
-	return 0;
-}
-
-static int dpi_ldvt_testcase_20(unsigned int resolution)
-{
-	DPI_DVT_LOG_W("dpi_ldvt_testcase_20, resolution: %d\n", resolution);
-
-	dpi_dvt_parameters(resolution);
-	dvt_dump_ext_dpi_parameters();
-	ldvt_start_4K_ovl_to_dpi(resolution, 20);
-
-	return 0;
-}
 #endif
-#endif
+
 /* static int dpi_dsc_testcase(unsigned int resolution); */
 
 /**********Test Case End****************/
@@ -2404,112 +1743,106 @@ int dpi_dvt_run_cases(unsigned int caseNum)
 {
 	switch (caseNum) {
 	case 4:
-		{
-
-/*
- *
-			dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_60Hz);
-			msleep(500);
- */
-			dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_30Hz);
-			msleep(500);
-			dpi_dvt_testcase_4_timing(HDMI_VIDEO_1280x720p_60Hz);
-			msleep(500);
-			dpi_dvt_testcase_4_timing(HDMI_VIDEO_720x480p_60Hz);
-			msleep(500);
-			break;
-		}
+	{
+		dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_30Hz);
+		msleep(500);
+		dpi_dvt_testcase_4_timing(HDMI_VIDEO_1280x720p_60Hz);
+		msleep(500);
+		dpi_dvt_testcase_4_timing(HDMI_VIDEO_720x480p_60Hz);
+		msleep(500);
+		break;
+	}
 #ifdef DPI_DVT_TEST_SUPPORT
 	case 1:
-		{
-			dpi_dvt_parameters(HDMI_VIDEO_1920x1080p_30Hz);
-			dvt_dump_ext_dpi_parameters();
-			dvt_start_rdma_to_dpi(HDMI_VIDEO_1920x1080p_30Hz, 20,
-					      0x1);
-			break;
-		}
+	{
+		dpi_dvt_parameters(HDMI_VIDEO_1920x1080p_30Hz);
+		dvt_dump_ext_dpi_parameters();
+		dvt_start_rdma_to_dpi(HDMI_VIDEO_1920x1080p_30Hz, 20,
+				      0x1);
+		break;
+	}
 	case 2:
-		{
-			dpi_dvt_testcase_2_BG(HDMI_VIDEO_1920x1080p_30Hz);
-			msleep(500);
-			break;
-		}
+	{
+		dpi_dvt_testcase_2_BG(HDMI_VIDEO_1920x1080p_30Hz);
+		msleep(500);
+		break;
+	}
 	case 3:
-		{
-			dpi_dvt_testcase_3_pattern(0);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(1);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(2);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(3);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(4);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(5);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(6);
-			msleep(500);
-			dpi_dvt_testcase_3_pattern(7);
-			msleep(500);
-			break;
-		}
+	{
+		dpi_dvt_testcase_3_pattern(0);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(1);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(2);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(3);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(4);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(5);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(6);
+		msleep(500);
+		dpi_dvt_testcase_3_pattern(7);
+		msleep(500);
+		break;
+	}
 	case 6:
-		{
-			dpi_dvt_testcase_6_yuv(HDMI_VIDEO_1920x1080p_30Hz,
-					       acsYCbCr444);
-			msleep(500);
-			break;
-		}
+	{
+		dpi_dvt_testcase_6_yuv(HDMI_VIDEO_1920x1080p_30Hz,
+				       acsYCbCr444);
+		msleep(500);
+		break;
+	}
 	case 10:
-		{
-/* dpi_dvt_testcase_10_checkSum(HDMI_VIDEO_2160p_DSC_30Hz); */
-			dpi_dvt_testcase_10_checkSum
-			    (HDMI_VIDEO_1920x1080p_30Hz);
+	{
+		/* dpi_dvt_testcase_10_checkSum(HDMI_VIDEO_2160p_DSC_30Hz); */
+		dpi_dvt_testcase_10_checkSum
+		    (HDMI_VIDEO_1920x1080p_30Hz);
 
-			msleep(500);
-			break;
-		}
+		msleep(500);
+		break;
+	}
 	case 11:
-		{
-			dpi_dvt_testcase_11_ovl1_to_dpi
-			    (HDMI_VIDEO_1920x1080p_30Hz);
-			msleep(500);
-			dpi_dvt_testcase_11_ovl1_to_dpi
-			    (HDMI_VIDEO_1280x720p_60Hz);
-			msleep(500);
-			dpi_dvt_testcase_11_ovl1_to_dpi
-			    (HDMI_VIDEO_720x480p_60Hz);
-			msleep(500);
-			break;
-		}
+	{
+		dpi_dvt_testcase_11_ovl1_to_dpi
+		    (HDMI_VIDEO_1920x1080p_30Hz);
+		msleep(500);
+		dpi_dvt_testcase_11_ovl1_to_dpi
+		    (HDMI_VIDEO_1280x720p_60Hz);
+		msleep(500);
+		dpi_dvt_testcase_11_ovl1_to_dpi
+		    (HDMI_VIDEO_720x480p_60Hz);
+		msleep(500);
+		break;
+	}
 	case 18:
-		{
-/* dpi_dvt_testcase_18_4K_rdma_to_dpi(HDMI_VIDEO_2160p_DSC_30Hz); */
-			msleep(500);
-			break;
-		}
+	{
+	/* dpi_dvt_testcase_18_4K_rdma_to_dpi(HDMI_VIDEO_2160p_DSC_30Hz); */
+		msleep(500);
+		break;
+	}
 	case 19:
-		{
-/* dpi_dvt_parameters(HDMI_VIDEO_1920x1080p_30Hz); */
-/* ovl2mem_case19(HDMI_VIDEO_1920x1080p_30Hz); */
-			msleep(500);
-			break;
-		}
+	{
+		/* dpi_dvt_parameters(HDMI_VIDEO_1920x1080p_30Hz); */
+		/* ovl2mem_case19(HDMI_VIDEO_1920x1080p_30Hz); */
+		msleep(500);
+		break;
+	}
 	case 20:
-		{
-/* dpi_ldvt_testcase_20(HDMI_VIDEO_2160p_DSC_30Hz); */
-			msleep(500);
-			break;
-		}
+	{
+		/* dpi_ldvt_testcase_20(HDMI_VIDEO_2160p_DSC_30Hz); */
+		msleep(500);
+		break;
+	}
 	case 21:
-		{
-/* dpi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
-/* dpi_dsc_testcase(HDMI_VIDEO_2160p_DSC_30Hz); */
-/* dpi_dsc_testcase(HDMI_VIDEO_2160p_DSC_24Hz); */
-			msleep(500);
-			break;
-		}
+	{
+		/* dpi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
+		/* dpi_dsc_testcase(HDMI_VIDEO_2160p_DSC_30Hz); */
+		/* dpi_dsc_testcase(HDMI_VIDEO_2160p_DSC_24Hz); */
+		msleep(500);
+		break;
+	}
 #endif
 	default:
 		DDPERR("case number is invailed, case: %d\n", caseNum);
@@ -2517,665 +1850,6 @@ int dpi_dvt_run_cases(unsigned int caseNum)
 
 	return 0;
 }
-
-#if 0
-
-static void BW_Worker_handler(struct work_struct *worker)
-{
-	int bandwidth = 0;
-
-	/* bandwidth = bw_mon_in_ms(R, 10); */
-	DDPERR("Display bandwidth for ldvt: bandwidth in last 10ms is %d\n",
-	       bandwidth);
-}
-
-static void BW_Timer_handler(unsigned long timer)
-{
-	schedule_work(&bw_work);
-
-	del_timer(&bw_timer);
-	bw_timer.function = BW_Timer_handler;
-	bw_timer.data = 0;
-	bw_timer.expires = jiffies + 10;
-	add_timer(&bw_timer);
-}
-
-int init_bw_monitor_timer(void)
-{
-	if (is_timer_inited)
-		return 0;
-
-	is_timer_inited = 1;
-	INIT_WORK(&bw_work, BW_Worker_handler);
-
-	init_timer(&bw_timer);
-	bw_timer.function = BW_Timer_handler;
-	bw_timer.data = 0;
-	bw_timer.expires = jiffies + HZ;
-	add_timer(&bw_timer);
-
-	return 0;
-}
-
-int del_bw_monitor_timer(void)
-{
-	if (!is_timer_inited)
-		return 0;
-
-	del_timer(&bw_timer);
-	is_timer_inited = 0;
-
-	return 0;
-}
-
-unsigned int dpi_ldvt_testcase(void)
-{
-	int ret = 0;
-
-	hdmi_factory_mode_test(STEP1_CHIP_INIT, NULL);
-	init_bw_monitor_timer();
-	dpi_dvt_ioctl(20);
-	del_bw_monitor_timer();
-	return ret;
-}
-#endif
-#if 0
-int dvt_dsi1_param(unsigned int mode, unsigned int resolution)
-{
-	unsigned int dpi_clock = 0;
-	unsigned int hsync_pulse_width = 0, hsync_back_porch =
-	    0, hsync_front_porch = 0, vsync_pulse_width = 0, vsync_back_porch =
-	    0, vsync_front_porch = 0;
-	unsigned int height = 0, width = 0;
-
-	memset(&extd_dsi1_params, 0, sizeof(extd_dsi1_params));
-
-	if (mode == DSI_VDO_MODE_BURST || mode == DSI_VDO_MODE_SYNC_EVENT
-	    || mode == DSI_VDO_MODE_SYNC_PLUSE) {
-		extd_dsi1_params.dispif_config.dsi.mode = mode;
-		extd_dsi1_params.dispif_config.dsi.switch_mode = 0;
-		extd_dsi1_params.dispif_config.dsi.switch_mode_enable = 0;
-		extd_dsi1_params.dispif_config.dsi.LANE_NUM = 4;
-		extd_dsi1_params.dispif_config.dsi.data_format.color_order =
-		    LCM_COLOR_ORDER_RGB;
-		extd_dsi1_params.dispif_config.dsi.data_format.trans_seq =
-		    LCM_DSI_TRANS_SEQ_MSB_FIRST;
-		extd_dsi1_params.dispif_config.dsi.data_format.padding =
-		    LCM_DSI_PADDING_ON_LSB;
-		extd_dsi1_params.dispif_config.dsi.data_format.format =
-		    LCM_DSI_FORMAT_RGB888;
-
-		extd_dsi1_params.dispif_config.dsi.packet_size = 256;
-		extd_dsi1_params.dispif_config.dsi.PS = PACKED_PS_24BIT_RGB888;
-
-	}
-
-	switch (resolution) {
-	case HDMI_VIDEO_720x480p_60Hz:
-		{
-			hsync_pulse_width = 62;
-			hsync_back_porch = 60;
-			hsync_front_porch = 16;
-
-			vsync_pulse_width = 6;
-			vsync_back_porch = 30;
-			vsync_front_porch = 9;
-
-			dpi_clock = 83;
-
-
-			height = 480;
-			width = 720;
-			break;
-		}
-	case HDMI_VIDEO_720x480i_60Hz:
-		{
-			break;
-		}
-	case HDMI_VIDEO_1280x720p_60Hz:
-		{
-			hsync_pulse_width = 40;
-			hsync_back_porch = 220;
-			hsync_front_porch = 110;
-
-			vsync_pulse_width = 5;
-			vsync_back_porch = 20;
-			vsync_front_porch = 5;
-/* dpi_clock = 244; */
-			dpi_clock = 228;
-
-
-			height = 720;
-			width = 1280;
-
-			break;
-		}
-	case HDMI_VIDEO_1920x1080p_30Hz:
-		{
-
-			hsync_pulse_width = 44;
-			hsync_back_porch = 148;
-			hsync_front_porch = 88;
-
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
-
-			dpi_clock = 228;
-			/* dpi_clock = 228 << 8; */
-
-			height = 1080;
-			width = 1920;
-			break;
-		}
-	case HDMI_VIDEO_1920x1080p_60Hz:
-		{
-			hsync_pulse_width = 44;
-			hsync_back_porch = 148;
-			hsync_front_porch = 88;
-
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
-
-			/* dpi_clock = 490; */
-			dpi_clock = (459);
-
-			height = 1080;
-			width = 1920;
-			break;
-		}
-	case HDMI_VIDEO_1080p_DSC_60Hz:
-		{
-			hsync_pulse_width = 15;
-			hsync_back_porch = 49;
-			hsync_front_porch = 29;
-
-			vsync_pulse_width = 5;
-			vsync_back_porch = 36;
-			vsync_front_porch = 4;
-
-			dpi_clock = 165;
-			/* dpi_clock = 153 << 8; */
-
-			height = 1080;
-			width = 640;
-			break;
-		}
-	case HDMI_VIDEO_1920x1080i_60Hz:
-		{
-			break;
-		}
-
-	case HDMI_VIDEO_2160p_DSC_24Hz:
-		{
-			hsync_pulse_width = 30;
-			hsync_back_porch = 98;
-			hsync_front_porch = 242;
-
-			vsync_pulse_width = 10;
-			vsync_back_porch = 72;
-			vsync_front_porch = 8;
-
-			dpi_clock = 275;
-
-			height = 2160;
-			width = 1280;
-			break;
-		}
-	case HDMI_VIDEO_2160p_DSC_30Hz:
-		{
-			hsync_pulse_width = 30;
-			hsync_back_porch = 98;
-			hsync_front_porch = 66;
-
-			vsync_pulse_width = 10;
-			vsync_back_porch = 72;
-			vsync_front_porch = 8;
-
-/* dpi_clock = 308 << 8; */
-			dpi_clock = 308;
-
-			height = 2160;
-			width = 1280;
-			break;
-		}
-
-	default:
-		break;
-	}
-
-	extd_dsi1_params.dispif_config.dsi.horizontal_sync_active =
-	    hsync_pulse_width;
-	extd_dsi1_params.dispif_config.dsi.horizontal_backporch =
-	    hsync_back_porch;
-	extd_dsi1_params.dispif_config.dsi.horizontal_frontporch =
-	    hsync_front_porch;
-	extd_dsi1_params.dispif_config.dsi.horizontal_active_pixel = width;
-
-	extd_dsi1_params.dispif_config.dsi.vertical_sync_active =
-	    vsync_pulse_width;
-	extd_dsi1_params.dispif_config.dsi.vertical_backporch =
-	    vsync_back_porch;
-	extd_dsi1_params.dispif_config.dsi.vertical_frontporch =
-	    vsync_front_porch;
-	extd_dsi1_params.dispif_config.dsi.vertical_active_line = height;
-
-	extd_dsi1_params.dispif_config.dsi.PLL_CLOCK = dpi_clock;
-	extd_dsi1_params.dispif_config.dsi.PLL_CK_VDO = dpi_clock;
-	extd_dsi1_params.dispif_config.dsi.cont_clock = TRUE;
-	extd_dsi1_params.dispif_config.dsi.dsc_enable = 1;
-	extd_dsi1_params.dispif_config.dsi.word_count = width * 3;
-
-	extd_dsi1_params.dst_dirty = 1;
-	extd_dsi1_params.dst_h = height;
-	extd_dsi1_params.dst_w = width;
-
-
-	return 0;
-}
-
-static int dpi_dsc_testcase(unsigned int resolution)
-{
-	int ret = 0;
-
-	DPI_DVT_LOG_W("dpi_ldvt_testcase_20, resolution: %d\n", resolution);
-	dpi_dvt_parameters(resolution);
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-	/* set rdma shadow register bypass mode */
-	DISP_REG_SET(NULL,
-		     1 * (DDP_REG_BASE_DISP_RDMA1 - DDP_REG_BASE_DISP_RDMA0)
-		     + DDP_REG_BASE_DISP_RDMA0 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL, DDP_REG_BASE_DISP_DSC + DISP_REG_DSC_SHADOW,
-		     (0x1 << 1) | (0x1 << 2));
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dvt_connect_path(NULL);
-	dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-	ddp_driver_dpi.init(DISP_MODULE_DPI, NULL);
-	ddp_driver_dsc.init(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.init(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dpi.power_on(DISP_MODULE_DPI, NULL);
-	ddp_driver_dsc.power_on(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.power_on(DISP_MODULE_RDMA1, NULL);
-
-	ret = dvt_allocate_buffer(resolution, M4U_FOR_RDMA1);
-	dvt_init_RDMA_param(RDMA_MODE_MEMORY, resolution);
-	dvt_init_DSC_param(resolution);
-/* dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, resolution); */
-
-	ddp_driver_dsc.config(DISP_MODULE_DSC, &extd_dpi_params, NULL);
-	ddp_driver_dpi.config(DISP_MODULE_DPI, &extd_dpi_params, NULL);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA1, &extd_rdma_params, NULL);
-	ddp_driver_dpi.reset(DISP_MODULE_DPI, NULL);
-	ddp_driver_dsc.reset(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.reset(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dpi.start(DISP_MODULE_DPI, NULL);
-	ddp_driver_dsc.start(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.start(DISP_MODULE_RDMA1, NULL);
-
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-
-	ddp_driver_dpi.trigger(DISP_MODULE_DPI, NULL);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-	return 0;
-}
-#endif
-#if 0
-static int dsi_dsc_testcase(unsigned int resolution)
-{
-	int ret = 0;
-
-	DPI_DVT_LOG_W("dpi_ldvt_testcase_20, resolution: %d\n", resolution);
-	dpi_dvt_parameters(resolution);
-
-	DPI_DVT_LOG_W("top clock on\n");
-	/* dvt_ddp_path_top_clock_on(); */
-	dvt_ddp_path_top_clock_on();
-	/* set rdma shadow register bypass mode */
-	DISP_REG_SET(NULL,
-		     1 * (DDP_REG_BASE_DISP_RDMA1 - DDP_REG_BASE_DISP_RDMA0)
-		     + DDP_REG_BASE_DISP_RDMA0 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL, DDP_REG_BASE_DISP_DSC + DISP_REG_DSC_SHADOW,
-		     (0x1 << 1) | (0x1 << 2));
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dsi_dsc_dvt_connect_path(NULL);
-	dsi_dsc_dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-	ddp_driver_dsi1.init(DISP_MODULE_DSI1, NULL);
-	ddp_driver_dsc.init(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.init(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.power_on(DISP_MODULE_DSI1, NULL);
-	ddp_driver_dsc.power_on(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.power_on(DISP_MODULE_RDMA1, NULL);
-
-	ret = dvt_allocate_buffer(resolution, M4U_FOR_RDMA1);
-	dvt_init_RDMA_param(RDMA_MODE_MEMORY, resolution);
-	dvt_init_DSC_param(resolution);
-	dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, resolution);
-
-	ddp_driver_dsc.config(DISP_MODULE_DSC, &extd_dpi_params, NULL);
-	ddp_driver_dsi1.config(DISP_MODULE_DSI1, &extd_dsi1_params, NULL);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA1, &extd_rdma_params, NULL);
-	ddp_driver_dsi1.reset(DISP_MODULE_DSI1, NULL);
-	ddp_driver_dsc.reset(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.reset(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.start(DISP_MODULE_DSI1, NULL);
-	ddp_driver_dsc.start(DISP_MODULE_DSC, NULL);
-	ddp_driver_rdma.start(DISP_MODULE_RDMA1, NULL);
-
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-	ddp_driver_dsi1.trigger(DISP_MODULE_DSI1, NULL);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-	msleep(20);
-	ddp_driver_dsi1.dump_info(DISP_MODULE_DSI1, 1);
-	ddp_driver_dsc.dump_info(DISP_MODULE_DSC, 1);
-
-	return 0;
-}
-#endif
-#if 0
-static int ovl_dsi_dsc_testcase(unsigned int resolution)
-{
-	int ret = 0;
-	struct ddp_io_golden_setting_arg gset_arg;
-
-	DPI_DVT_LOG_W("dpi_ldvt_testcase_20, resolution: %d\n", resolution);
-	dpi_dvt_parameters(resolution);
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-	/* set rdma shadow register bypass mode */
-	DISP_REG_SET(NULL,
-		     1 * (DDP_REG_BASE_DISP_RDMA1 - DDP_REG_BASE_DISP_RDMA0)
-		     + DDP_REG_BASE_DISP_RDMA0 + DISP_REG_RDMA_SHADOW_UPDATE,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL, DDP_REG_BASE_DISP_DSC + DISP_REG_DSC_SHADOW,
-		     (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_GAMMA1 - DDP_REG_BASE_DISP_GAMMA0 +
-		     DISP_REG_GAMMA_DEBUG, (0x1 << 1) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_COLOR1 - DDP_REG_BASE_DISP_COLOR0 +
-		     DISP_COLOR_SHADOW_CTRL, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_CCORR1 - DDP_REG_BASE_DISP_CCORR0 +
-		     DISP_REG_CCORR_SHADOW, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_AAL1 - DDP_REG_BASE_DISP_AAL0 +
-		     DISP_AAL_SHADOW_CTL, (0x1 << 0) | (0x1 << 2));
-	DISP_REG_SET(NULL,
-		     DDP_REG_BASE_DISP_DITHER1 - DDP_REG_BASE_DISP_DITHER0 +
-		     DISP_REG_DITHER_0, (0x1 << 0) | (0x1 << 2));
-
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW, DDP_REG_BASE_DISP_OVL1
-			   + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG, DDP_REG_BASE_DISP_OVL1
-			   + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_BYPASS_SHADOW, DDP_REG_BASE_DISP_OVL1_2L
-			   + DISP_REG_OVL_EN, 0x1);
-	DISP_REG_SET_FIELD(NULL, EN_FLD_RD_WRK_REG, DDP_REG_BASE_DISP_OVL1_2L
-			   + DISP_REG_OVL_EN, 0x1);
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	ovl_dsi_dsc_dvt_connect_path(NULL);
-	ovl_dsi_dsc_dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1, DISP_MODULE_UNKNOWN,
-			       DISP_MODULE_OVL1_2L, 1, NULL);
-	ddp_driver_ovl.connect(DISP_MODULE_OVL1_2L, DISP_MODULE_OVL1,
-			       DISP_MODULE_UNKNOWN, 1, NULL);
-
-	DPI_DVT_LOG_W("module init\n");
-	dvt_module_action(LONG_PATH1_DSI1, INIT);
-	DPI_DVT_LOG_W("module init done\n");
-
-	DPI_DVT_LOG_W("module power on\n");
-	dvt_module_action(LONG_PATH1_DSI1, POWER_ON);
-
-	ret = dvt_allocate_buffer(resolution, M4U_FOR_OVL1);
-	dvt_init_RDMA_param(RDMA_MODE_DIRECT_LINK, resolution);
-	dvt_init_DSC_param(resolution);
-	dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, resolution);
-	dvt_init_GAMMA_param(RDMA_MODE_DIRECT_LINK);
-	ddp_driver_gamma.config(DISP_MODULE_GAMMA1, &extd_gamma_params, NULL);
-	ddp_driver_aal.config(DISP_MODULE_AAL1, &extd_gamma_params, NULL);
-	ddp_driver_color.config(DISP_MODULE_COLOR1, &extd_gamma_params, NULL);
-	ddp_driver_ccorr.config(DISP_MODULE_CCORR1, &extd_gamma_params, NULL);
-	ddp_driver_dither.config(DISP_MODULE_DITHER1, &extd_gamma_params, NULL);
-	DISP_REG_SET(NULL,
-		     DISPSYS_COLOR1_BASE - DISPSYS_COLOR0_BASE +
-		     DISP_COLOR_CK_ON, 0x1);
-
-	ddp_driver_dsc.config(DISP_MODULE_DSC, &extd_dpi_params, NULL);
-	ddp_driver_dsi1.config(DISP_MODULE_DSI1, &extd_dsi1_params, NULL);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA1, &extd_rdma_params, NULL);
-
-	dsi_init_OVL_param(RDMA_MODE_DIRECT_LINK);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1, &extd_ovl_params, NULL);
-	ddp_driver_ovl.config(DISP_MODULE_OVL1_2L, &extd_ovl_params, NULL);
-
-	memset(&gset_arg, 0, sizeof(gset_arg));
-	gset_arg.dst_mod_type = DST_MOD_REAL_TIME;
-	gset_arg.is_decouple_mode = 0;
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL1, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-	ddp_driver_ovl.ioctl(DISP_MODULE_OVL1_2L, NULL, DDP_OVL_GOLDEN_SETTING,
-			     &gset_arg);
-
-	DPI_DVT_LOG_W("module reset\n");
-	dvt_mutex_reset(NULL, dvt_acquire_mutex());
-	dvt_module_action(LONG_PATH1_DSI1, RESET);
-
-	DPI_DVT_LOG_W("module start\n");
-	dvt_module_action(LONG_PATH1_DSI1, START);
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-
-	ddp_driver_dsi1.trigger(DISP_MODULE_DSI1, NULL);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-	return 0;
-}
-#endif
-/* 1280 */
-#if 0
-unsigned int dpi_ldvt_testcase(void)
-{
-	int ret = 0;
-/* #if 0 */
-	int i = 0;
-	unsigned int reg = 0;
-	unsigned char *para;
-
-	para = kmalloc(8, GFP_KERNEL);
-	if (!para)
-		return 0;
-	for (i = 0; i < 8; i++)
-		para[i] = 0x5a;
-
-/* pmic_set_register_value(PMIC_RG_VGP3_VOSEL, 0x0); */
-/* pmic_set_register_value(PMIC_RG_VGP3_SW_EN, 1); */
-
-	dpi_dvt_parameters(HDMI_VIDEO_2160p_DSC_30Hz);
-/* dpi_dvt_parameters(HDMI_VIDEO_1280x720p_60Hz); */
-
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dsi_dvt_connect_path(NULL);
-
-	dsi_dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-
-	ddp_driver_dsi1.init(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.init(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.power_on(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.power_on(DISP_MODULE_RDMA1, NULL);
-
-	ret = dvt_allocate_buffer(HDMI_VIDEO_2160p_DSC_30Hz, M4U_FOR_RDMA1);
-	dvt_init_RDMA_param(RDMA_MODE_MEMORY, HDMI_VIDEO_2160p_DSC_30Hz);
-/* ret = dvt_allocate_buffer(HDMI_VIDEO_1280x720p_60Hz, M4U_FOR_RDMA1); */
-/* dvt_init_RDMA_param(RDMA_MODE_MEMORY, HDMI_VIDEO_1280x720p_60Hz); */
-
-
-/* dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, HDMI_VIDEO_1280x720p_60Hz); */
-	dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, HDMI_VIDEO_2160p_DSC_30Hz);
-
-	ddp_driver_dsi1.config(DISP_MODULE_DSI1, &extd_dsi1_params, NULL);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA1, &extd_rdma_params, NULL);
-	ddp_driver_dsi1.reset(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.reset(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.start(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.start(DISP_MODULE_RDMA1, NULL);
-
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-
-/* DSI_BIST_Pattern_Test(DISP_MODULE_DSI1, NULL, true, 0x0000ff00); */
-
-	ddp_driver_dsi1.trigger(DISP_MODULE_DSI1, NULL);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-	reg = DISP_REG_GET(&DSI_REG[1]->DSI_TXRX_CTRL);
-	DPI_DVT_LOG_W("DSI_TXRX_CON reg = 0x%x\n", reg);
-
-
-
-	DSI_set_cmdq_V2(DISP_MODULE_DSI1, NULL, 0xb1, 7, para, 1);
-/* DSI_BIST_Pattern_Test(DISP_MODULE_DSI1, NULL, true, 0x0000ff00); */
-	kfree(para);
-/* #endif */
-/* dpi_dvt_ioctl(10); */
-/* dsi_dsc_testcase(HDMI_VIDEO_2160p_DSC_30Hz); */
-/* dsi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
-/* ovl_dsi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
-	/* pmic_set_register_value(PMIC_RG_VGP3_VOSEL, 0x0); */
-	/* pmic_set_register_value(PMIC_RG_VGP3_SW_EN, 1); */
-
-	hdmi_factory_mode_test(STEP1_CHIP_INIT, NULL);
-
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_60Hz); */
-/* dpi_dvt_ioctl(20); */
-/* dpi_dvt_ioctl(21); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_30Hz); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1280x720p_60Hz); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_720x480p_60Hz); */
-
-	return ret;
-
-}
-#endif
-#if 0
-unsigned int dpi_ldvt_testcase(void)
-{
-	int ret = 0;
-#if 0
-	int i = 0;
-/* unsigned int reg = 0; */
-	unsigned char *para;
-
-	para = kmalloc(8, GFP_KERNEL);
-	if (!para)
-		return 0;
-	for (i = 0; i < 8; i++)
-		para[i] = 0x5a;
-
-/* pmic_set_register_value(PMIC_RG_VGP3_VOSEL, 0x0); */
-/* pmic_set_register_value(PMIC_RG_VGP3_SW_EN, 1); */
-
-	dpi_dvt_parameters(HDMI_VIDEO_1920x1080p_30Hz);
-/* dpi_dvt_parameters(HDMI_VIDEO_1280x720p_60Hz); */
-
-
-	DPI_DVT_LOG_W("top clock on\n");
-	dvt_ddp_path_top_clock_on();
-
-	DPI_DVT_LOG_W("set Mutex and connect path\n");
-	dsi_dvt_connect_path(NULL);
-
-	dsi_dvt_mutex_set(dvt_acquire_mutex(), NULL);
-
-
-	ddp_driver_dsi1.init(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.init(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.power_on(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.power_on(DISP_MODULE_RDMA1, NULL);
-
-	ret = dvt_allocate_buffer(HDMI_VIDEO_1920x1080p_30Hz, M4U_FOR_RDMA1);
-	dvt_init_RDMA_param(RDMA_MODE_MEMORY, HDMI_VIDEO_1920x1080p_30Hz);
-/* ret = dvt_allocate_buffer(HDMI_VIDEO_1280x720p_60Hz, M4U_FOR_RDMA1); */
-/* dvt_init_RDMA_param(RDMA_MODE_MEMORY, HDMI_VIDEO_1280x720p_60Hz); */
-
-
-/* dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, HDMI_VIDEO_1280x720p_60Hz); */
-	dvt_dsi1_param(DSI_VDO_MODE_SYNC_PLUSE, HDMI_VIDEO_1920x1080p_30Hz);
-
-	ddp_driver_dsi1.config(DISP_MODULE_DSI1, &extd_dsi1_params, NULL);
-	ddp_driver_rdma.config(DISP_MODULE_RDMA1, &extd_rdma_params, NULL);
-	ddp_driver_dsi1.reset(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.reset(DISP_MODULE_RDMA1, NULL);
-	ddp_driver_dsi1.start(DISP_MODULE_DSI1, NULL);
-	ddp_driver_rdma.start(DISP_MODULE_RDMA1, NULL);
-
-	dvt_mutex_enable(NULL, dvt_acquire_mutex());
-
-/* DSI_BIST_Pattern_Test(DISP_MODULE_DSI1, NULL, true, 0x0000ff00); */
-
-	ddp_driver_dsi1.trigger(DISP_MODULE_DSI1, NULL);
-
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 1);
-	DISP_REG_SET(NULL, DISP_REG_CONFIG_MUTEX_GET(1), 0);
-
-/* reg = DISP_REG_GET(&DSI_REG[1]->DSI_TXRX_CTRL); */
-/* DPI_DVT_LOG_W("DSI_TXRX_CON reg = 0x%x\n", reg); */
-
-
-
-/* DSI_set_cmdq_V2(DISP_MODULE_DSI1, NULL, 0xb1, 7, para,1); */
-/* DSI_BIST_Pattern_Test(DISP_MODULE_DSI1, NULL, true, 0x0000ff00); */
-	kfree(para);
-#endif
-/* dpi_dvt_ioctl(10); */
-	dsi_dsc_testcase(HDMI_VIDEO_2160p_DSC_30Hz);
-/* dsi_dsc_testcase(HDMI_VIDEO_2160p_DSC_24Hz); */
-/* dsi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
-/* ovl_dsi_dsc_testcase(HDMI_VIDEO_1080p_DSC_60Hz); */
-	/* pmic_set_register_value(PMIC_RG_VGP3_VOSEL, 0x0); */
-	/* pmic_set_register_value(PMIC_RG_VGP3_SW_EN, 1); */
-
-	hdmi_factory_mode_test(STEP1_CHIP_INIT, NULL);
-
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_60Hz); */
-/* dpi_dvt_ioctl(20); */
-/* dpi_dvt_ioctl(21); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1920x1080p_30Hz); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_1280x720p_60Hz); */
-/* dpi_dvt_testcase_4_timing(HDMI_VIDEO_720x480p_60Hz); */
-
-	return ret;
-
-}
-#endif
 
 unsigned int dpi_dvt_ioctl(unsigned int arg)
 {

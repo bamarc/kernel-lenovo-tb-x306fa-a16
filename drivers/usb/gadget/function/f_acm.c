@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
  * f_acm.c -- USB CDC serial (ACM) function driver
  *
@@ -6,10 +7,6 @@
  * Copyright (C) 2008 by Nokia Corporation
  * Copyright (C) 2009 by Samsung Electronics
  * Author: Michal Nazarewicz (mina86@mina86.com)
- *
- * This software is distributed under the terms of the GNU General
- * Public License ("GPL") as published by the Free Software Foundation,
- * either version 2 of that License or (at your option) any later version.
  */
 
 /* #define VERBOSE_DEBUG */
@@ -22,6 +19,7 @@
 
 #include "u_serial.h"
 
+#define ACM_LOG "USB_ACM"
 
 /*
  * This CDC ACM function support just wraps control functions and
@@ -333,13 +331,11 @@ static void acm_complete_set_line_coding(struct usb_ep *ep,
 		 * nothing unless we control a real RS232 line.
 		 */
 		acm->port_line_coding = *value;
-
-		pr_notice("[USB_ACM] %s:rate=%d, stop=%d, parity=%d, data=%d\n",
-			__func__,
-			acm->port_line_coding.dwDTERate,
-			acm->port_line_coding.bCharFormat,
-			acm->port_line_coding.bParityType,
-			acm->port_line_coding.bDataBits);
+		pr_notice("[XLOG_INFO][USB_ACM] %s: rate=%d, stop=%d, parity=%d, data=%d\n",
+				__func__, acm->port_line_coding.dwDTERate,
+				acm->port_line_coding.bCharFormat,
+				acm->port_line_coding.bParityType,
+				acm->port_line_coding.bDataBits);
 	}
 }
 
@@ -352,10 +348,6 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 	u16			w_index = le16_to_cpu(ctrl->wIndex);
 	u16			w_value = le16_to_cpu(ctrl->wValue);
 	u16			w_length = le16_to_cpu(ctrl->wLength);
-	static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 10);
-	static int skip_cnt;
-	static DEFINE_RATELIMIT_STATE(ratelimit1, 1 * HZ, 10);
-	static int skip_cnt1;
 
 	/* composite driver infrastructure handles everything except
 	 * CDC class messages; interface activation uses set_alt().
@@ -365,19 +357,20 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 	 * to them by stalling.  Options include get/set/clear comm features
 	 * (not that useful) and SEND_BREAK.
 	 */
+	{
+		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 10);
+		static int skip_cnt;
 
-
-	if (__ratelimit(&ratelimit)) {
-		pr_notice("[ACM]%s: ttyGS%d req%02x.%02x v%04x i%04x len=%d, skip_cnt:%d\n",
-			__func__,
-			acm->port_num, ctrl->bRequestType,
-			ctrl->bRequest,
-			w_value, w_index, w_length, skip_cnt);
-		skip_cnt = 0;
-	} else
-		skip_cnt++;
-
-
+		if (__ratelimit(&ratelimit)) {
+			pr_notice("[USB_ACM]%s:ttyGS%d req%x.%x v%x i%x len=%d,skip:%d\n",
+					__func__,
+					acm->port_num,
+					ctrl->bRequestType, ctrl->bRequest,
+					w_value, w_index, w_length, skip_cnt);
+			skip_cnt = 0;
+		} else
+			skip_cnt++;
+	}
 	switch ((ctrl->bRequestType << 8) | ctrl->bRequest) {
 
 	/* SET_LINE_CODING ... just read and save what the host sends */
@@ -401,18 +394,28 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 		value = min_t(unsigned, w_length,
 				sizeof(struct usb_cdc_line_coding));
 		memcpy(req->buf, &acm->port_line_coding, value);
+		{
+			static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 10);
+			static int skip_cnt;
+			int rate, stop, parity, data;
 
+			rate = acm->port_line_coding.dwDTERate;
+			stop = acm->port_line_coding.bCharFormat;
+			parity = acm->port_line_coding.bParityType;
+			data = acm->port_line_coding.bDataBits;
 
-		if (__ratelimit(&ratelimit1)) {
-			pr_notice("[USB_ACM]%s: rate=%d,stop=%d,parity=%d,data=%d, skip_cnt:%d\n",
-				__func__,
-				acm->port_line_coding.dwDTERate, acm->port_line_coding.bCharFormat,
-				acm->port_line_coding.bParityType, acm->port_line_coding.bDataBits,
-				skip_cnt1);
-			skip_cnt1 = 0;
-		} else
-			skip_cnt1++;
-
+			if (__ratelimit(&ratelimit)) {
+				pr_notice("[USB_ACM]%s:rate=%d,stop=%d,parity=%d,data=%d,skip:%d\n",
+						__func__,
+						rate,
+						stop,
+						parity,
+						data,
+						skip_cnt);
+				skip_cnt = 0;
+			} else
+				skip_cnt++;
+		}
 		break;
 
 	/* SET_CONTROL_LINE_STATE ... save what the host sent */
@@ -732,9 +735,9 @@ acm_bind(struct usb_configuration *c, struct usb_function *f)
 			__func__, acm->port_num,
 			gadget_is_superspeed(c->cdev->gadget) ? "super" :
 			gadget_is_dualspeed(c->cdev->gadget) ? "dual" : "full",
-			acm->port.in->name, acm->port.out->name,
+			acm->port.in->name,
+			acm->port.out->name,
 			acm->notify->name);
-
 	dev_dbg(&cdev->gadget->dev,
 		"acm ttyGS%d: %s speed IN/%s OUT/%s NOTIFY/%s\n",
 		acm->port_num,
@@ -830,7 +833,7 @@ static struct configfs_attribute *acm_attrs[] = {
 	NULL,
 };
 
-static struct config_item_type acm_func_type = {
+static const struct config_item_type acm_func_type = {
 	.ct_item_ops    = &acm_item_ops,
 	.ct_attrs	= acm_attrs,
 	.ct_owner       = THIS_MODULE,

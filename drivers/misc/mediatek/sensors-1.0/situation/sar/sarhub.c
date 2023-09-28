@@ -1,15 +1,6 @@
-/* sarhub motion sensor driver
- *
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "[sarhub] " fmt
@@ -19,8 +10,7 @@
 #include <situation.h>
 #include <SCP_sensorHub.h>
 #include <linux/notifier.h>
-#include "scp_helper.h"
-#include "scp_helper.h"
+#include "include/scp.h"
 #include "sar_factory.h"
 
 static struct situation_init_info sarhub_init_info;
@@ -175,7 +165,7 @@ static int sar_recv_data(struct data_unit_t *event, void *reserved)
 		value[0] = event->sar_event.data[0];
 		value[1] = event->sar_event.data[1];
 		value[2] = event->sar_event.data[2];
-		err = sar_data_report(value);
+		err = sar_data_report_t(value, (int64_t)event->time_stamp);
 	} else if (event->flush_action == CALI_ACTION) {
 		spin_lock(&calibration_lock);
 		obj->cali_data[0] =
@@ -211,7 +201,6 @@ static int sarhub_local_init(void)
 	memset(obj, 0, sizeof(*obj));
 	obj_ipi_data = obj;
 	WRITE_ONCE(obj->factory_enable, false);
-
 	init_completion(&obj->calibration_done);
 
 	ctl.open_report_data = sar_open_report_data;

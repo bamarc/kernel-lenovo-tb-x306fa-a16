@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -26,10 +18,12 @@
 #include "mt-plat/mtk_thermal_monitor.h"
 #include "mach/mtk_thermal.h"
 #include "mtk_thermal_timer.h"
-#include <mt-plat/upmu_common.h>
+//#include <mt-plat/upmu_common.h>
 #include <tspmic_settings.h>
 #include <linux/uidgid.h>
 #include <linux/slab.h>
+#include <linux/mfd/mt6397/core.h>/* PMIC MFD core header */
+#include <linux/regmap.h>
 
 /*=============================================================
  *Local variable definition
@@ -102,44 +96,44 @@ struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtktspmic_dprintk("[mtktspmic_bind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else {
 		return 0;
 	}
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
-		mtktspmic_info("[mtktspmic_bind] error binding cooling dev\n");
+		mtktspmic_info("[%s] error binding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtktspmic_dprintk("[mtktspmic_bind] binding OK, %d\n", table_val);
+	mtktspmic_dprintk("[%s] binding OK, %d\n", __func__, table_val);
 	return 0;
 }
 
@@ -150,45 +144,45 @@ static int mtktspmic_unbind(struct thermal_zone_device *thermal,
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtktspmic_dprintk("[mtktspmic_unbind] %s\n", cdev->type);
+		mtktspmic_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else
 		return 0;
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtktspmic_info(
-			"[mtktspmic_unbind] error unbinding cooling dev\n");
+			"[%s] error unbinding cooling dev\n", __func__);
 
 		return -EINVAL;
 	}
 
-	mtktspmic_dprintk("[mtktspmic_unbind] unbinding OK\n");
+	mtktspmic_dprintk("[%s] unbinding OK\n", __func__);
 	return 0;
 }
 
@@ -282,7 +276,8 @@ static int mtktspmic_read(struct seq_file *m, void *v)
 {
 
 	seq_printf(m,
-		"[ mtktspmic_read] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,\n",
+		"[ %s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,\n",
+		__func__,
 		trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
 
 	seq_printf(m,
@@ -376,7 +371,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		down(&sem_mutex);
 		mtktspmic_dprintk(
-			"[mtktspmic_write] mtktspmic_unregister_thermal\n");
+			"[%s] mtktspmic_unregister_thermal\n", __func__);
 
 		mtktspmic_unregister_thermal();
 
@@ -386,7 +381,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 					DB_OPT_DEFAULT, "mtktspmic_write",
 					"Bad argument");
 			#endif
-			mtktspmic_dprintk("[mtktspmic_write] bad argument\n");
+			mtktspmic_dprintk("[%s] bad argument\n", __func__);
 			kfree(ptr_mtktspmic_data);
 			up(&sem_mutex);
 			return -EINVAL;
@@ -413,7 +408,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		mtktspmic_dprintk(
-			"[mtktspmic_write] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			"[%s] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,g_THERMAL_TRIP_2=%d,",
+			__func__,
 			g_THERMAL_TRIP[0], g_THERMAL_TRIP[1],
 			g_THERMAL_TRIP[2]);
 
@@ -428,7 +424,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			g_THERMAL_TRIP[9]);
 
 		mtktspmic_dprintk(
-			"[mtktspmic_write] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			"[%s] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,cooldev4=%s,",
+			__func__,
 			g_bind0, g_bind1, g_bind2, g_bind3, g_bind4);
 
 		mtktspmic_dprintk(
@@ -441,7 +438,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		interval = ptr_mtktspmic_data->time_msec / 1000;
 
 		mtktspmic_dprintk(
-			"[mtktspmic_write] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,",
+			__func__,
 			trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
 
 		mtktspmic_dprintk(
@@ -453,7 +451,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 						trip_temp[9], interval * 1000);
 
 		mtktspmic_dprintk(
-			"[mtktspmic_write] mtktspmic_register_thermal\n");
+			"[%s] mtktspmic_register_thermal\n", __func__);
 
 		mtktspmic_register_thermal();
 		up(&sem_mutex);
@@ -461,7 +459,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		return count;
 	}
 
-	mtktspmic_dprintk("[mtktspmic_write] bad argument\n");
+	mtktspmic_dprintk("[%s] bad argument\n", __func__);
     #ifdef CONFIG_MTK_AEE_FEATURE
 	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
 							"mtktspmic_write",
@@ -522,7 +520,7 @@ static int mtktspmic_register_cooler(void)
 
 static int mtktspmic_register_thermal(void)
 {
-	mtktspmic_dprintk("[mtktspmic_register_thermal]\n");
+	mtktspmic_dprintk("[%s]\n", __func__);
 
 	/* trips : trip 0~2 */
 	thz_dev = mtk_thermal_zone_device_register("mtktspmic", num_trip, NULL,
@@ -542,7 +540,7 @@ static void mtktspmic_unregister_cooler(void)
 
 static void mtktspmic_unregister_thermal(void)
 {
-	mtktspmic_dprintk("[mtktspmic_unregister_thermal]\n");
+	mtktspmic_dprintk("[%s]\n", __func__);
 
 	if (thz_dev) {
 		mtk_thermal_zone_device_unregister(thz_dev);
@@ -568,7 +566,7 @@ static const struct file_operations mtktspmic_fops = {
 static int mtktspmic_read_log(struct seq_file *m, void *v)
 {
 
-	seq_printf(m, "mtktspmic_read_log = %d\n", mtktspmic_debug_log);
+	seq_printf(m, "%s = %d\n", __func__, mtktspmic_debug_log);
 
 
 	return 0;
@@ -593,7 +591,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		return count;
 	}
-	mtktspmic_info("mtktspmic_write_log bad argument\n");
+	mtktspmic_info("%s bad argument\n", __func__);
 	return -EINVAL;
 
 }
@@ -668,34 +666,36 @@ static const struct file_operations mtktspmic_ate_fops = {
 	.write = mtktspmic_write_ate,
 	.release = single_release,
 };
-
-static int __init mtktspmic_init(void)
+static int mtk_ts_pmic_probe(struct platform_device *pdev)
 {
 	int err = 0;
-
 	struct proc_dir_entry *entry = NULL;
 	struct proc_dir_entry *mtktspmic_dir = NULL;
+	struct mt6397_chip *chip;
 
-	mtktspmic_info("[mtktspmic_init]\n");
+	mtktspmic_debug_log = 1;
+
+	chip = (struct mt6397_chip *)dev_get_drvdata(pdev->dev.parent);
+	mtktspmic_info("[%s]\n", __func__);
 
 	/*
 	 *	bit4	RG_VBUF_EN	1: turn on Vbuf.
 	 *						0: turn off Vbuf.
-	 *	bit2	RG_VBUF_BYP	1: Bypass Vbuf.
+	 *	bit2	RG_VBUF_BYP 1: Bypass Vbuf.
 	 *						0: turn on Vbuf.
 	 *
 	 *	RG_VBUF_EN = 1 / RG_VBUF_BYP = 0
 	 *
 	 *	pmic_data = ts_pmic_read(0x0E9E);
-	 *    if((pmic_data>>4&0x1)!=1 || (pmic_data>>2&0x1)!=0)
+	 *	  if((pmic_data>>4&0x1)!=1 || (pmic_data>>2&0x1)!=0)
 	 *	mtktspmic_info("[mtktspmic_init]: Warrning !!!"
 	 *				"Need to checking this !!!!!\n");
 	 */
-	mtktspmic_cali_prepare();
-	mtktspmic_cali_prepare2();
+	mtktspmic_cali_prepare(chip->regmap);
 
+	mtktspmic_cali_prepare2();
 #if defined(THERMAL_USE_IIO_CHANNEL)
-	mtktspmic_get_from_dts();
+	mtktspmic_get_from_dts(pdev);
 #endif
 
 	err = mtktspmic_register_cooler();
@@ -716,10 +716,10 @@ static int __init mtktspmic_init(void)
 			proc_set_user(entry, uid, gid);
 
 		entry =
-		    proc_create("tzpmic_log", 0644, mtktspmic_dir,
+			proc_create("tzpmic_log", 0644, mtktspmic_dir,
 							&mtktspmic_log_fops);
 		entry =
-		    proc_create("tzpmic_ate", 0644, mtktspmic_dir,
+			proc_create("tzpmic_ate", 0644, mtktspmic_dir,
 				&mtktspmic_ate_fops);
 	}
 
@@ -731,14 +731,42 @@ static int __init mtktspmic_init(void)
 err_unreg:
 	mtktspmic_unregister_cooler();
 	return err;
+
+
+}
+
+static const struct of_device_id mtk_ts_pmic_of_match[] = {
+	{.compatible = "mediatek,mtk_ts_pmic",},
+	{},
+};
+
+
+MODULE_DEVICE_TABLE(of, mtk_ts_pmic_of_match);
+
+static struct platform_driver mtk_ts_pmic_driver = {
+	.probe = mtk_ts_pmic_probe,
+	.driver = {
+		.name = "mtk_ts_pmic",
+		.of_match_table = mtk_ts_pmic_of_match,
+		},
+};
+
+static int __init mtktspmic_init(void)
+{
+	mtktspmic_info("[%s]\n", __func__);
+	return platform_driver_register(&mtk_ts_pmic_driver);
 }
 
 static void __exit mtktspmic_exit(void)
 {
-	mtktspmic_info("[mtktspmic_exit]\n");
+	mtktspmic_info("[%s]\n", __func__);
 	mtktspmic_unregister_thermal();
 	mtktspmic_unregister_cooler();
 	mtkTTimer_unregister("mtktspmic");
+	platform_driver_unregister(&mtk_ts_pmic_driver);
 }
 module_init(mtktspmic_init);
 module_exit(mtktspmic_exit);
+
+MODULE_DESCRIPTION("MEDIATEK Thermal zone PMIC temperature sensor");
+MODULE_LICENSE("GPL v2");

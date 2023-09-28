@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
- * Copyright (C) 2019 MediaTek Inc.
+ * Copyright (c) 2019 MediaTek Inc.
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -142,6 +135,13 @@
 		regulator-max-microvolt = <1300000>;
 		vsel_pin = <2>;
 	};
+
+	aw87519@58 {
+		compatible = "awinic,aw87519_left";
+		reg = <0x58>;
+		reset-gpio = <&pio 174 0>;
+		status = "okay";
+	};
 };
 /* TOUCH start */
 &touch {
@@ -226,6 +226,13 @@
 		ti,bq2560x,enable_term;
 		ti,bq2560x,stat-pin-ctrl = <3>;
 		ti,bq2560x,vac-ovp-threshold = <6500>;
+
+		otg_vbus: usb-otg-vbus {
+			regulator-compatible = "usb-otg-vbus";
+			regulator-name = "usb-otg-vbus";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+		};
 	};
 };
 
@@ -335,12 +342,6 @@
 	};
 };
 /* FINGERPRINT end */
-
-/* battery end */
-&bat_gm30 {
-	EMBEDDED_SEL = <(0)>;
-};
-/* battery end */
 
 /* IRTX GPIO end */
 &irtx_pwm {
@@ -500,27 +501,40 @@
 };
 /* AUDIO end */
 
+&keypad {
+	pinctrl-names = "default";
+	pinctrl-0 = <&kpd_pins_default>;
+};
+
+&pio {
+	kpd_pins_default: kpdgpiodefault {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+			output-low;
+			input-schmitt-enable;
+		};
+	};
+};
+
 /* FLASHLIGHT GPIO standardization */
 &odm {
 	flashlights_sywt78: flashlights_sywt78 {
 		compatible = "mediatek,flashlights_sywt78";
+		pinctrl-names = "default",
+				"flash_low",
+				"flash_high",
+				"torch_low",
+				"torch_high";
+
+		pinctrl-0 = <&flash_default>;
+		pinctrl-1 = <&flash_en_pin0>;
+		pinctrl-2 = <&flash_en_pin1>;
+		pinctrl-3 = <&torch_en_pin0>;
+		pinctrl-4 = <&torch_en_pin1>;
+
+		status = "okay";
 	};
-};
-
-&flashlights_sywt78 {
-	pinctrl-names = "default",
-			"flash_low",
-			"flash_high",
-			"torch_low",
-			"torch_high";
-
-	pinctrl-0 = <&flash_default>;
-	pinctrl-1 = <&flash_en_pin0>;
-	pinctrl-2 = <&flash_en_pin1>;
-	pinctrl-3 = <&torch_en_pin0>;
-	pinctrl-4 = <&torch_en_pin1>;
-
-	status = "okay";
 };
 
 &pio {
@@ -562,9 +576,14 @@
 /* FLASHLIGHT end */
 
 #include <tb8768p1_64_bsp/cust.dtsi>
-#include "cust_tb8768_camera.dtsi"
+#include "mediatek/cust_mt8768_camera.dtsi"
 
 &msdc1 {
 	cd_level = /bits/ 8 <MSDC_CD_HIGH>;
 };
+
+&mt6370_chg {
+	bc12_sel = <1>;
+};
+
 /*End of this file, DO NOT ADD ANYTHING HERE*/

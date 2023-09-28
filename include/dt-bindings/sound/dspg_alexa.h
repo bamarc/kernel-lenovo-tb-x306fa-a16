@@ -15,14 +15,14 @@
 #define DBMDX_MCLOCK_VA_32KHZ		1
 #define DBMDX_MCLOCK_VA_12MHZ		0
 #define DBMDX_MCLOCK_VA_24MHZ		0
+#define DBMDX_MCLOCK_VA_19MHZ		0
 
 /* Wakeup support */
 #define DBMDX_WAKEUP_VA_ENABLED		1
 #define DBMDX_LOW_POWER_MODE_ENABLED	1
 
 #define DBMDX_USE_ANALOG_MICS		1
-#ifdef CONFIG_SND_SOC_DBMDX_ALEXA
+#define DBMDX_SAR_ADC_SELECT_SEC        1
+
 #define DBMDX_USE_RC_OSC		0
-#else
-#define DBMDX_USE_RC_OSC		1
-#endif
+

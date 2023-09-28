@@ -23,7 +23,7 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/extbuck/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6335
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/include
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/freqhopping/$(CONFIG_MTK_PLATFORM)
-
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
 
 obj-y += mtk_hotplug_cb.o
 obj-y += mtk_hps_main.o

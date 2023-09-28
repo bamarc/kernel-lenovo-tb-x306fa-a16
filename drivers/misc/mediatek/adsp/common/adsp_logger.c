@@ -1,19 +1,9 @@
-/*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the GNU General Public License version 2 as published by the
- * Free Software Foundation.
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY;
- * without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE.
- * See the GNU General Public License for more details.
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
- */
-
+// SPDX-License-Identifier: GPL-2.0
+//
+// adsp_logger.c--  Mediatek ADSP logger control
+//
+// Copyright (c) 2018 MediaTek Inc.
+// Author: HsinYi Chang <hsin-yi.chang@mediatek.com>
 
 #include <linux/fs.h>           /* needed by file_operations* */
 #include <linux/device.h>       /* needed by device_* */
@@ -26,6 +16,7 @@
 
 #include <mt-plat/sync_write.h>
 #include "adsp_helper.h"
+#include "adsp_ipi.h"
 #include "adsp_logger.h"
 
 #define ADSP_TIMER_TIMEOUT          (1 * HZ) /* 1 seconds */
@@ -219,8 +210,8 @@ static ssize_t adsp_A_mobile_log_show(struct device *kobj,
 
 	stat = (adsp_A_logger_inited && ADSP_A_log_ctl->enable) ? 1 : 0;
 
-	return sprintf(buf, "[ADSP A] mobile log is %s\n",
-		       (stat == 0x1) ? "enabled" : "disabled");
+	return scnprintf(buf, PAGE_SIZE, "[ADSP A] mobile log is %s\n",
+			 (stat == 0x1) ? "enabled" : "disabled");
 }
 
 static ssize_t adsp_A_mobile_log_store(struct device *kobj,

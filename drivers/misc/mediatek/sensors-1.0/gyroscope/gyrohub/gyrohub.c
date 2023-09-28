@@ -1,17 +1,7 @@
-/* GYRO_HUB motion sensor driver
- *
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 
 #define pr_fmt(fmt) "[GYRO] " fmt
 
@@ -29,14 +19,14 @@ struct platform_device *gyroPltFmDev;
 static int gyrohub_init_flag = -1;
 static DEFINE_SPINLOCK(calibration_lock);
 
-typedef enum {
+enum GYRO_TRC {
 	GYRO_TRC_FILTER = 0x01,
 	GYRO_TRC_RAWDATA = 0x02,
 	GYRO_TRC_IOCTL = 0x04,
 	GYRO_TRC_CALI = 0X08,
 	GYRO_TRC_INFO = 0X10,
 	GYRO_TRC_DATA = 0X20,
-} GYRO_TRC;
+};
 struct gyrohub_ipi_data {
 	int direction;
 	atomic_t trace;
@@ -173,6 +163,7 @@ static int gyrohub_ReadGyroData(char *buf, int bufsize)
 	int gyro[GYROHUB_AXES_NUM];
 	int err = 0;
 	int status = 0;
+	int len = 0;
 
 	if (atomic_read(&obj->suspend))
 		return -3;
@@ -190,13 +181,13 @@ static int gyrohub_ReadGyroData(char *buf, int bufsize)
 	gyro[GYROHUB_AXIS_Y]	= data.gyroscope_t.y;
 	gyro[GYROHUB_AXIS_Z]	= data.gyroscope_t.z;
 	status					= data.gyroscope_t.status;
-	sprintf(buf, "%04x %04x %04x %04x",
+	len = sprintf(buf, "%04x %04x %04x %04x",
 		gyro[GYROHUB_AXIS_X],
 		gyro[GYROHUB_AXIS_Y],
 		gyro[GYROHUB_AXIS_Z],
 		status);
 
-	if (atomic_read(&obj->trace) & GYRO_TRC_DATA)
+	if ((atomic_read(&obj->trace) & GYRO_TRC_DATA) && (len > 0))
 		pr_debug("gsensor data: %s!\n", buf);
 
 	return 0;
@@ -212,7 +203,9 @@ static int gyrohub_ReadChipInfo(char *buf, int bufsize)
 	if ((buf == NULL) || (bufsize <= 30))
 		return -1;
 
-	sprintf(buf, "GYROHUB Chip");
+	if (sprintf(buf, "GYROHUB Chip") <= 0)
+		return -1;
+
 	return 0;
 }
 
@@ -233,7 +226,7 @@ static int gyrohub_ReadAllReg(char *buf, int bufsize)
 	return 0;
 }
 
-static ssize_t show_chipinfo_value(struct device_driver *ddri, char *buf)
+static ssize_t chipinfo_show(struct device_driver *ddri, char *buf)
 {
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
 	char strbuf[GYROHUB_BUFSIZE];
@@ -256,7 +249,7 @@ static ssize_t show_chipinfo_value(struct device_driver *ddri, char *buf)
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
 
-static ssize_t show_sensordata_value(struct device_driver *ddri,
+static ssize_t sensordata_show(struct device_driver *ddri,
 	char *buf)
 {
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
@@ -276,7 +269,7 @@ static ssize_t show_sensordata_value(struct device_driver *ddri,
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
 
-static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
+static ssize_t trace_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t res;
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
@@ -290,7 +283,7 @@ static ssize_t show_trace_value(struct device_driver *ddri, char *buf)
 	return res;
 }
 
-static ssize_t store_trace_value(struct device_driver *ddri,
+static ssize_t trace_store(struct device_driver *ddri,
 	const char *buf, size_t count)
 {
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
@@ -319,7 +312,7 @@ static ssize_t store_trace_value(struct device_driver *ddri,
 	return count;
 }
 
-static ssize_t show_status_value(struct device_driver *ddri, char *buf)
+static ssize_t status_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t len = 0;
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
@@ -332,7 +325,7 @@ static ssize_t show_status_value(struct device_driver *ddri, char *buf)
 	return len;
 }
 
-static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
+static ssize_t orientation_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t _tLength = 0;
 	struct gyrohub_ipi_data *obj = obj_ipi_data;
@@ -343,7 +336,7 @@ static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
 	return _tLength;
 }
 
-static ssize_t store_chip_orientation(struct device_driver *ddri,
+static ssize_t orientation_store(struct device_driver *ddri,
 	const char *buf, size_t tCount)
 {
 	int _nDirection = 0, ret = 0;
@@ -373,7 +366,7 @@ static ssize_t store_chip_orientation(struct device_driver *ddri,
 }
 
 static int gyrohub_factory_enable_calibration(void);
-static ssize_t store_test_cali(struct device_driver *ddri,
+static ssize_t test_cali_store(struct device_driver *ddri,
 	const char *buf, size_t tCount)
 {
 	int enable = 0, ret = 0;
@@ -388,13 +381,12 @@ static ssize_t store_test_cali(struct device_driver *ddri,
 	return tCount;
 }
 
-static DRIVER_ATTR(chipinfo, 0444, show_chipinfo_value, NULL);
-static DRIVER_ATTR(sensordata, 0444, show_sensordata_value, NULL);
-static DRIVER_ATTR(trace, 0644, show_trace_value, store_trace_value);
-static DRIVER_ATTR(status, 0444, show_status_value, NULL);
-static DRIVER_ATTR(orientation, 0644,
-	show_chip_orientation, store_chip_orientation);
-static DRIVER_ATTR(test_cali, 0644, NULL, store_test_cali);
+static DRIVER_ATTR_RO(chipinfo);
+static DRIVER_ATTR_RO(sensordata);
+static DRIVER_ATTR_RW(trace);
+static DRIVER_ATTR_RO(status);
+static DRIVER_ATTR_RW(orientation);
+static DRIVER_ATTR_WO(test_cali);
 
 static struct driver_attribute *gyrohub_attr_list[] = {
 	&driver_attr_chipinfo,	/*chip information */
@@ -580,7 +572,7 @@ static int gyrohub_factory_get_data(int32_t data[3], int *status)
 }
 static int gyrohub_factory_get_raw_data(int32_t data[3])
 {
-	pr_debug("don't support gyrohub_factory_get_raw_data!\n");
+	pr_debug("%s don't support!\n", __func__);
 	return 0;
 }
 static int gyrohub_factory_enable_calibration(void)
@@ -631,7 +623,7 @@ static int gyrohub_factory_get_cali(int32_t data[3])
 	err = wait_for_completion_timeout(&obj->calibration_done,
 		msecs_to_jiffies(3000));
 	if (!err) {
-		pr_err("gyrohub_factory_get_cali fail!\n");
+		pr_err("%s fail!\n", __func__);
 		return -1;
 	}
 	spin_lock(&calibration_lock);
@@ -705,7 +697,7 @@ static int gyrohub_enable_nodata(int en)
 		pr_err("GYROHUB_SetPowerMode fail\n");
 		return res;
 	}
-	pr_debug("gyrohub_enable_nodata OK!\n");
+	pr_debug("%s OK!\n", __func__);
 	return 0;
 
 }

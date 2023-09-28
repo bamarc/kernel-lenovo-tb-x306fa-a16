@@ -1,19 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 
 #include "conn_md.h"
 #include "conn_md_dbg.h"
+#include <linux/sched/clock.h>
 
 /*global data structure defination*/
 struct conn_md_struct g_conn_md;
@@ -54,8 +46,9 @@ static void conn_md_log_add_msg(struct conn_md_time_struct *cur_time)
 	if (g_log_msg_info.msg_total == 0)
 		g_log_msg_info.msg_begin_time = *cur_time;
 
-	snprintf(buf, CONN_MD_MSG_TIME_LENGTH, " %llu.%03lu",
-		 cur_time->sec, cur_time->msec);
+	if (snprintf(buf, CONN_MD_MSG_TIME_LENGTH, " %llu.%03lu", cur_time->sec,
+		cur_time->msec) < 0)
+		return;
 
 	msg_buf_size = strlen(buf);
 	remain_size = CONN_MD_BUF_SIZE - strlen(g_log_msg_info.msg_buf) - 1;
@@ -366,7 +359,7 @@ static int conn_md_thread(void *p_data)
 		wait_for_completion_interruptible(&p_conn_md->tx_comp);
 
 		if (kthread_should_stop()) {
-			CONN_MD_WARN_FUNC("conn-md-thread stoping ...\n");
+			CONN_MD_WARN_FUNC("conn-md-thread stopping ...\n");
 			break;
 		}
 
@@ -545,7 +538,7 @@ int conn_md_dmp_msg_logged(uint32 src_id, uint32 dst_id)
 
 static int __init conn_md_init(void)
 {
-	int i_ret = -1;
+	int i_ret = 0;
 	struct conn_md_queue *p_queue = NULL;
 	struct conn_md_user_list *p_user_list = NULL;
 

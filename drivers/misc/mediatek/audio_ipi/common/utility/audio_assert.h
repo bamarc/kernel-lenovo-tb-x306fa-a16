@@ -1,24 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
 
 #ifndef AUDIO_ASSERT_H
 #define AUDIO_ASSERT_H
 
-#if 0 /* def CONFIG_MTK_AEE_FEATURE */
+#ifdef DEBUG_AUDIO_AEE /* def CONFIG_MTK_AEE_FEATURE */
 #include <mt-plat/aee.h>
 #endif
 
-#if 0 /* def CONFIG_MTK_AEE_FEATURE */
+#ifdef DEBUG_AUDIO_AEE /* def CONFIG_MTK_AEE_FEATURE */
 #define AUD_ASSERT(exp) \
 	do { \
 		if (!(exp)) { \

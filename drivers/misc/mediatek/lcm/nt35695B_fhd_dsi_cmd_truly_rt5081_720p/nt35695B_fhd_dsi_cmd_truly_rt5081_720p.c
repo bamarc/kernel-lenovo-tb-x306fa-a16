@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -82,19 +74,19 @@ static struct LCM_UTIL_FUNCS lcm_util;
 
 /* static unsigned char lcd_id_pins_value = 0xFF; */
 static const unsigned char LCD_MODULE_ID = 0x01;
-#define LCM_DSI_CMD_MODE									1
-#define FRAME_WIDTH										(720)
-#define FRAME_HEIGHT									(1280)
+#define LCM_DSI_CMD_MODE	1
+#define FRAME_WIDTH	(720)
+#define FRAME_HEIGHT	(1280)
 
 /* physical size in um */
-#define LCM_PHYSICAL_WIDTH									(74520)
-#define LCM_PHYSICAL_HEIGHT									(132480)
-#define LCM_DENSITY											(320)
+#define LCM_PHYSICAL_WIDTH	(74520)
+#define LCM_PHYSICAL_HEIGHT	(132480)
+#define LCM_DENSITY	(320)
 
-#define VIRTUAL_WIDTH									(1080)
-#define VIRTUAL_HEIGHT									(1920)
+#define VIRTUAL_WIDTH	(1080)
+#define VIRTUAL_HEIGHT	(1920)
 
-#define REGFLAG_DELAY		0xFFFC
+#define REGFLAG_DELAY	0xFFFC
 #define REGFLAG_UDELAY	0xFFFB
 #define REGFLAG_END_OF_TABLE	0xFFFD
 #define REGFLAG_RESET_LOW	0xFFFE
@@ -687,12 +679,17 @@ static struct LCM_setting_table init_setting[] = {
 	{REGFLAG_UDELAY, 1, {} },
 
 	{0x35, 1, {0x00} },
-	{0x44, 2, {0x07, 0x78} }, /* set TE event @ line 0x778(1912) for partial update */
+	/* set TE event @ line 0x778(1912) for partial update */
+	{0x44, 2, {0x07, 0x78} },
 
-	/* don't reload cmd1 setting from MTP when exit sleep.(or C9 will be overwritten) */
+	/* don't reload cmd1 setting from MTP when exit sleep
+	 * or C9 will be overwritten
+	 */
 	{0xFB, 1, {0x01} },
 	/* set partial update option */
-	{0xC9, 11, {0x49, 0x02, 0x05, 0x00, 0x0F, 0x06, 0x67, 0x03, 0x2E, 0x10, 0xF0} },
+	{0xC9, 11, {0x49, 0x02, 0x05, 0x00,
+				0x0F, 0x06, 0x67, 0x03,
+				0x2E, 0x10, 0xF0} },
 
 	{0x11, 0, {} },
 	{REGFLAG_DELAY, 120, {} },
@@ -1262,47 +1259,23 @@ static struct LCM_setting_table init_setting2[] = {
 	{0xFF, 1, {0x10} },	/* Return  To CMD1 */
 	{REGFLAG_UDELAY, 1, {} },
 	{0x35, 1, {0x00} },
-	{0x44, 2, {0x07, 0x78} }, /* set TE event @ line 0x778(1912) for partial update */
+	/* set TE event @ line 0x778(1912) for partial update */
+	{0x44, 2, {0x07, 0x78} },
 
-	/* don't reload cmd1 setting from MTP when exit sleep.(or C9 will be overwritten) */
+	/* don't reload cmd1 setting from MTP when exit sleep
+	 * or C9 will be overwritten
+	 */
 	{0xFB, 1, {0x01} },
 	/* set partial update option */
-	{0xC9, 11, {0x49, 0x02, 0x05, 0x00, 0x0F, 0x06, 0x67, 0x03, 0x2E, 0x10, 0xF0} },
+	{0xC9, 11, {0x49, 0x02, 0x05, 0x00,
+				0x0F, 0x06, 0x67, 0x03,
+				0x2E, 0x10, 0xF0} },
 	{0x11, 0, {} },
 	{REGFLAG_DELAY, 120, {} },
 	{0x29, 0, {} },
 	/* {0x51,1,{0xFF}},//writedisplay brightness */
 };
-#if 0
-static struct LCM_setting_table lcm_set_window[] = {
-	{0x2A, 4, {0x00, 0x00, (FRAME_WIDTH >> 8), (FRAME_WIDTH & 0xFF)} },
-	{0x2B, 4, {0x00, 0x00, (FRAME_HEIGHT >> 8), (FRAME_HEIGHT & 0xFF)} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-#endif
-#if 0
-static struct LCM_setting_table lcm_sleep_out_setting[] = {
-	/* Sleep Out */
-	{0x11, 1, {0x00} },
-	{REGFLAG_DELAY, 120, {} },
 
-	/* Display ON */
-	{0x29, 1, {0x00} },
-	{REGFLAG_DELAY, 20, {} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-
-static struct LCM_setting_table lcm_deep_sleep_mode_in_setting[] = {
-	/* Display off sequence */
-	{0x28, 1, {0x00} },
-	{REGFLAG_DELAY, 20, {} },
-
-	/* Sleep Mode On */
-	{0x10, 1, {0x00} },
-	{REGFLAG_DELAY, 120, {} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-#endif
 static struct LCM_setting_table bl_level[] = {
 	{0x51, 1, {0xFF} },
 	{REGFLAG_END_OF_TABLE, 0x00, {} }
@@ -1312,7 +1285,7 @@ static void push_table(void *cmdq, struct LCM_setting_table *table,
 	unsigned int count, unsigned char force_update)
 {
 	unsigned int i;
-	unsigned cmd;
+	unsigned int cmd;
 
 	for (i = 0; i < count; i++) {
 		cmd = table[i].cmd;
@@ -1334,7 +1307,8 @@ static void push_table(void *cmdq, struct LCM_setting_table *table,
 			break;
 
 		default:
-			dsi_set_cmdq_V22(cmdq, cmd, table[i].count, table[i].para_list, force_update);
+			dsi_set_cmdq_V22(cmdq, cmd, table[i].count,
+				table[i].para_list, force_update);
 		}
 	}
 }
@@ -1401,9 +1375,11 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	/*params->dsi.ssc_disable  = 1;*/
 #ifndef CONFIG_FPGA_EARLY_PORTING
 #if (LCM_DSI_CMD_MODE)
-	params->dsi.PLL_CLOCK = 420;	/* this value must be in MTK suggested table */
+	/* this value must be in MTK suggested table */
+	params->dsi.PLL_CLOCK = 420;
 #else
-	params->dsi.PLL_CLOCK = 440;	/* this value must be in MTK suggested table */
+	/* this value must be in MTK suggested table */
+	params->dsi.PLL_CLOCK = 440;
 #endif
 	params->dsi.PLL_CK_CMD = 420;
 	params->dsi.PLL_CK_VDO = 440;
@@ -1423,12 +1399,18 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 #ifdef CONFIG_NT35695_LANESWAP
 	params->dsi.lane_swap_en = 1;
 
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_0] = MIPITX_PHY_LANE_CK;
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_1] = MIPITX_PHY_LANE_2;
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_2] = MIPITX_PHY_LANE_3;
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_3] = MIPITX_PHY_LANE_0;
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_CK] = MIPITX_PHY_LANE_1;
-	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_RX] = MIPITX_PHY_LANE_1;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_0] =
+		MIPITX_PHY_LANE_CK;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_1] =
+		MIPITX_PHY_LANE_2;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_2] =
+		MIPITX_PHY_LANE_3;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_3] =
+		MIPITX_PHY_LANE_0;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_CK] =
+		MIPITX_PHY_LANE_1;
+	params->dsi.lane_swap[MIPITX_PHY_PORT_0][MIPITX_PHY_LANE_RX] =
+		MIPITX_PHY_LANE_1;
 #endif
 }
 
@@ -1460,17 +1442,25 @@ static void lcm_init(void)
 	SET_RESET_PIN(1);
 	MDELAY(10);
 	if (lcm_dsi_mode == CMD_MODE) {
-		push_table(NULL, init_setting, sizeof(init_setting) / sizeof(struct LCM_setting_table), 1);
-		LCM_LOGI("nt35695----tps6132----lcm mode = cmd mode :%d----\n", lcm_dsi_mode);
+		push_table(NULL, init_setting,
+			sizeof(init_setting) / sizeof(struct LCM_setting_table),
+			1);
+		LCM_LOGI("nt35695----tps6132----lcm mode = cmd mode :%d----\n",
+			lcm_dsi_mode);
 	} else {
-		push_table(NULL, init_setting2, sizeof(init_setting2) / sizeof(struct LCM_setting_table), 1);
-		LCM_LOGI("nt35695----tps6132----lcm mode = vdo mode :%d----\n", lcm_dsi_mode);
+		size = sizeof(init_setting2) /
+			sizeof(struct LCM_setting_table);
+		push_table(NULL, init_setting2, size, 1);
+		LCM_LOGI("nt35695----tps6132----lcm mode = vdo mode :%d----\n",
+			lcm_dsi_mode);
 	}
 }
 
 static void lcm_suspend(void)
 {
-	push_table(NULL, lcm_suspend_setting, sizeof(lcm_suspend_setting) / sizeof(struct LCM_setting_table), 1);
+	push_table(NULL, lcm_suspend_setting,
+		sizeof(lcm_suspend_setting) / sizeof(struct LCM_setting_table),
+		1);
 	MDELAY(10);
 	/* SET_RESET_PIN(0); */
 }
@@ -1480,7 +1470,8 @@ static void lcm_resume(void)
 	lcm_init();
 }
 
-static void lcm_update(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
+static void lcm_update(unsigned int x, unsigned int y,
+	unsigned int width, unsigned int height)
 {
 	unsigned int x0 = x;
 	unsigned int y0 = y;
@@ -1534,7 +1525,8 @@ static unsigned int lcm_compare_id(void)
 	read_reg_v2(0xDB, buffer, 1);
 	version_id = buffer[0];
 
-	LCM_LOGI("%s,nt35695_id=0x%08x,version_id=0x%x\n", __func__, id, version_id);
+	LCM_LOGI("%s,nt35695_id=0x%08x,version_id=0x%x\n",
+		__func__, id, version_id);
 
 	if (id == LCM_ID_NT35695 && version_id == 0x81)
 		return 1;
@@ -1584,13 +1576,15 @@ static unsigned int lcm_ata_check(unsigned char *buffer)
 	unsigned int data_array[3];
 	unsigned char read_buf[4];
 
-	LCM_LOGI("ATA check size = 0x%x,0x%x,0x%x,0x%x\n", x0_MSB, x0_LSB, x1_MSB, x1_LSB);
+	LCM_LOGI("ATA check size = 0x%x,0x%x,0x%x,0x%x\n",
+		x0_MSB, x0_LSB, x1_MSB, x1_LSB);
 	data_array[0] = 0x0005390A;	/* HS packet */
 	data_array[1] = (x1_MSB << 24) | (x0_LSB << 16) | (x0_MSB << 8) | 0x2a;
 	data_array[2] = (x1_LSB);
 	dsi_set_cmdq(data_array, 3, 1);
 
-	data_array[0] = 0x00043700;	/* read id return two byte,version and id */
+	/* read id return two byte,version and id */
+	data_array[0] = 0x00043700;
 	dsi_set_cmdq(data_array, 1, 1);
 
 	read_reg_v2(0x2A, read_buf, 4);
@@ -1626,22 +1620,30 @@ static void lcm_setbacklight_cmdq(void *handle, unsigned int level)
 
 	bl_level[0].para_list[0] = level;
 
-	push_table(handle, bl_level, sizeof(bl_level) / sizeof(struct LCM_setting_table), 1);
+	push_table(handle, bl_level,
+		sizeof(bl_level) / sizeof(struct LCM_setting_table), 1);
 }
 
 static void *lcm_switch_mode(int mode)
 {
 #ifndef BUILD_LK
-/* customization: 1. V2C config 2 values, C2V config 1 value; 2. config mode control register */
+	/* customization:
+	 * 1. V2C config 2 values, C2V config 1 value
+	 * 2. config mode control register
+	 */
 	if (mode == 0) {	/* V2C */
 		lcm_switch_mode_cmd.mode = CMD_MODE;
-		lcm_switch_mode_cmd.addr = 0xBB;	/* mode control addr */
-		lcm_switch_mode_cmd.val[0] = 0x13;	/* enabel GRAM firstly, ensure writing one frame to GRAM */
-		lcm_switch_mode_cmd.val[1] = 0x10;	/* disable video mode secondly */
+		/* mode control addr */
+		lcm_switch_mode_cmd.addr = 0xBB;
+		/* enabel GRAM firstly, ensure writing one frame to GRAM */
+		lcm_switch_mode_cmd.val[0] = 0x13;
+		/* disable video mode secondly */
+		lcm_switch_mode_cmd.val[1] = 0x10;
 	} else {		/* C2V */
 		lcm_switch_mode_cmd.mode = SYNC_PULSE_VDO_MODE;
 		lcm_switch_mode_cmd.addr = 0xBB;
-		lcm_switch_mode_cmd.val[0] = 0x03;	/* disable GRAM and enable video mode */
+		/* disable GRAM and enable video mode */
+		lcm_switch_mode_cmd.val[0] = 0x03;
 	}
 	return (void *)(&lcm_switch_mode_cmd);
 #else
@@ -1666,7 +1668,9 @@ static void lcm_validate_roi(int *x, int *y, int *width, int *height)
 	y1 = round_down(y1, 16);
 	h = y2 - y1 + 1;
 
-	/* in some cases, roi maybe empty. In this case we need to use minimu roi */
+	/* in some cases, roi maybe empty
+	 * In this case we need to use minimu roi
+	 */
 	if (h < 16)
 		h = 16;
 
@@ -1675,13 +1679,11 @@ static void lcm_validate_roi(int *x, int *y, int *width, int *height)
 	/* check height again */
 	if (y1 >= FRAME_HEIGHT || y1 + h > FRAME_HEIGHT) {
 		/* assign full screen roi */
-		pr_warn("%s calc error,assign full roi:y=%d,h=%d\n", __func__, *y, *height);
+		pr_info("%s calc error,assign full roi:y=%d,h=%d\n",
+			__func__, *y, *height);
 		y1 = 0;
 		h = FRAME_HEIGHT;
 	}
-
-	/*pr_err("lcm_validate_roi (%d,%d,%d,%d) to (%d,%d,%d,%d)\n",*/
-	/*	*x, *y, *width, *height, x1, y1, w, h);*/
 
 	*x = x1;
 	*width = w;

@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -161,7 +152,7 @@ static int ppm_lcmoff_min_freq_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_lcmoff_min_freq_proc_write(struct file *file,
 		const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int freq;
+	unsigned int freq = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 

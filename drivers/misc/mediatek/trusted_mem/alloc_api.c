@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/errno.h>
@@ -20,7 +12,7 @@
 #include <linux/unistd.h>
 #include <linux/version.h>
 
-#include "private/ut_entry.h"
+#include "private/tmem_entry.h"
 #include "private/tmem_utils.h"
 #include "public/trusted_mem_api.h"
 
@@ -35,10 +27,8 @@ static inline void trusted_mem_type_enum_validate(void)
 	COMPILE_ASSERT((int)TRUSTED_MEM_REQ_SDSP == (int)TRUSTED_MEM_SDSP);
 	COMPILE_ASSERT((int)TRUSTED_MEM_REQ_SDSP_SHARED
 		       == (int)TRUSTED_MEM_SDSP_SHARED);
-	COMPILE_ASSERT((int)TRUSTED_MEM_REQ_2D_FR
-		       == (int)TRUSTED_MEM_SVP_VIRT_2D_FR);
-	COMPILE_ASSERT((int)(TRUSTED_MEM_MAX - 1)
-		       == (int)TRUSTED_MEM_SVP_VIRT_2D_FR);
+	COMPILE_ASSERT((int)TRUSTED_MEM_REQ_2D_FR == (int)TRUSTED_MEM_2D_FR);
+	COMPILE_ASSERT((int)(TRUSTED_MEM_MAX - 1) == (int)TRUSTED_MEM_2D_FR);
 }
 
 static inline enum TRUSTED_MEM_TYPE
@@ -61,7 +51,7 @@ get_mem_type(enum TRUSTED_MEM_REQ_TYPE req_type)
 	case TRUSTED_MEM_REQ_SDSP_SHARED:
 		return TRUSTED_MEM_SDSP_SHARED;
 	case TRUSTED_MEM_REQ_2D_FR:
-		return TRUSTED_MEM_SVP_VIRT_2D_FR;
+		return TRUSTED_MEM_2D_FR;
 	default:
 		return TRUSTED_MEM_SVP;
 	}

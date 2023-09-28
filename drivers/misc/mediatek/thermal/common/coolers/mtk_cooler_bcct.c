@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -22,13 +14,13 @@
 #include <linux/err.h>
 #include <linux/syscalls.h>
 #include "mt-plat/mtk_thermal_monitor.h"
-#include <charging.h>
-#include <tmp_battery.h>
 #include <linux/uidgid.h>
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #include "mach/mtk_thermal.h"
 
+
+#define CONFIG_MTK_GAUGE_VERSION 30
 /* ************************************ */
 /* Weak functions */
 /* ************************************ */
@@ -38,12 +30,11 @@ get_bat_charging_current_level(void)
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 500;
 }
-
-	enum charger_type __attribute__ ((weak))
+	int __attribute__ ((weak))
 mt_get_charger_type(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
-	return STANDARD_HOST;
+	return 0;
 }
 
 	int __attribute__ ((weak))
@@ -115,7 +106,7 @@ mtk_chr_get_tchr(int *min_temp, int *max_temp)
 #define mtk_cooler_bcct_dprintk(fmt, args...) \
 	do { \
 		if (cl_bcct_klog_on == 1) \
-		pr_debug("[Thermal/TC/bcct]" fmt, ##args); \
+			pr_debug("[Thermal/TC/bcct]" fmt, ##args); \
 	} while (0)
 
 #define MAX_NUM_INSTANCE_MTK_COOLER_BCCT  3
@@ -132,9 +123,9 @@ mtk_chr_get_tchr(int *min_temp, int *max_temp)
 #define MTK_CL_BCCT_SET_CURR_STATE(curr_state, state) \
 	do { \
 		if (0 == (curr_state)) \
-		state &= ~0x1; \
+			state &= ~0x1; \
 		else \
-		state |= 0x1; \
+			state |= 0x1; \
 	} while (0)
 
 static kuid_t uid = KUIDT_INIT(0);

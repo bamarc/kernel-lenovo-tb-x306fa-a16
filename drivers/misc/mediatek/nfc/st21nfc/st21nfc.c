@@ -48,7 +48,7 @@
  */
 #include <linux/version.h>
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 0))
+#if (KERNEL_VERSION(4, 4, 0) > LINUX_VERSION_CODE)
 // Legacy implementation, also used on recent kernels for legacy platforms
 // such as (6580 and 6735)
 # define KRNMTKLEGACY_I2C 1
@@ -73,7 +73,7 @@
 # ifdef KRNMTKLEGACY_CLK
 #  include <mt_clkbuf_ctl.h>
 # else
-#  include <mtk_clkbuf_ctl.h>
+#  include <mtk-clkbuf-bridge.h>
 # endif
 #endif
 
@@ -665,7 +665,7 @@ static const struct file_operations st21nfc_dev_fops = {
 #endif
 };
 
-static ssize_t st21nfc_show_i2c_addr(struct device *dev,
+static ssize_t i2c_addr_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	struct i2c_client *client = to_i2c_client(dev);
@@ -673,9 +673,9 @@ static ssize_t st21nfc_show_i2c_addr(struct device *dev,
 	if (client != NULL)
 		return sprintf(buf, "0x%.2x\n", client->addr);
 	return 0;
-} /* st21nfc_show_i2c_addr() */
+} /* i2c_addr_show() */
 
-static ssize_t st21nfc_change_i2c_addr(struct device *dev,
+static ssize_t i2c_addr_store(struct device *dev,
 					struct device_attribute *attr,
 					const char *buf, size_t count)
 {
@@ -693,18 +693,17 @@ static ssize_t st21nfc_change_i2c_addr(struct device *dev,
 		return -EINVAL;
 	}
 	return 0;
-} /* st21nfc_change_i2c_addr() */
+} /* i2c_addr_store() */
 
-static ssize_t st21nfc_version(struct device *dev,
+static ssize_t version_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	return sprintf(buf, "%s\n", DRIVER_VERSION);
-} /* st21nfc_version */
+} /* version_show */
 
-static DEVICE_ATTR(i2c_addr, 0644, st21nfc_show_i2c_addr,
-			st21nfc_change_i2c_addr);
+static DEVICE_ATTR_RW(i2c_addr);
 
-static DEVICE_ATTR(version, 0444, st21nfc_version, NULL);
+static DEVICE_ATTR_RO(version);
 
 static struct attribute *st21nfc_attrs[] = {
 	&dev_attr_i2c_addr.attr, &dev_attr_version.attr, NULL,

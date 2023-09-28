@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Joey Pan <joey.pan@mediatek.com>
  */
 
 #include "mt65xx_lcm_list.h"
@@ -28,6 +21,9 @@ enum LCM_DSI_MODE_CON lcm_dsi_mode;
 #define LCD_HW_ID_STATUS_ERROR  0x03
 
 struct LCM_DRIVER *lcm_driver_list[] = {
+#if defined(PANEL_MIPI_NT36523A_INX_VIDEO_800P)
+	&mipi_nt36523a_inx_video_800p_lcm_drv,
+#endif
 #if defined(PANEL_MIPI_HX83102E_BOE_VIDEO_800P)
 	&mipi_hx83102e_boe_video_800p_lcm_drv,
 #endif
@@ -38,6 +34,9 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 
 #if defined(NT36672AH_HDP_DSI_VDO_TCL_CSOT)
 	&nt36672ah_hdp_dsi_vdo_tcl_csot_lcm_drv,
+#endif
+#if defined(NT36672AH_HDP_DSI_VDO_TCL_CSOT_FWVPLUS)
+	&nt36672ah_hdp_dsi_vdo_tcl_csot_fwvplus_lcm_drv,
 #endif
 #if defined(OTM1284A_HD720_DSI_VDO_TM)
 	&otm1284a_hd720_dsi_vdo_tm_lcm_drv,
@@ -940,15 +939,23 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 #if defined(NT35695_FHD_DSI_CMD_TRULY_NT50358_QHD)
 	&nt35695_fhd_dsi_cmd_truly_nt50358_qhd_lcm_drv,
 #endif
+
 #if defined(NT35695_FHD_DSI_CMD_TRULY_RT4801)
 	&nt35695_fhd_dsi_cmd_truly_rt4801_lcm_drv,
 #endif
+
 #if defined(NT35695_FHD_DSI_CMD_TRULY_RT5081)
 	&nt35695_fhd_dsi_cmd_truly_rt5081_lcm_drv,
 #endif
+
 #if defined(NT35695_FHD_DSI_VDO_TRULY_RT5081)
 	&nt35695_fhd_dsi_vdo_truly_rt5081_lcm_drv,
 #endif
+
+#if defined(NT35695_FHD_DSI_VDO_TRULY_RT5081_720P)
+	&nt35695_fhd_dsi_vdo_truly_rt5081_720p_lcm_drv,
+#endif
+
 #if defined(NT35695_FHD_DSI_VDO_TRULY_RT5081_HDP)
 	&nt35695_fhd_dsi_vdo_truly_rt5081_hdp_lcm_drv,
 #endif
@@ -1146,16 +1153,24 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 #if defined(HX8394F_HD720_DSI_VDO_TIANMA)
 	&hx8394f_hd720_dsi_vdo_tianma_lcm_drv,
 #endif
+
 #if defined(NT36672_FHDP_DSI_VDO_AUO)
 	&nt36672_fhdp_dsi_vdo_auo_lcm_drv,
 #endif
+#ifndef CONFIG_MACH_MT6761
 #if defined(NT36672_FHDP_DSI_VDO_AUO_LANESWAP)
 	&nt36672_fhdp_dsi_vdo_auo_laneswap_lcm_drv,
+#endif
 #endif
 
 #if defined(ILI9881H_HDP_DSI_VDO_ILITEK_RT5081_19_9)
 	&ili9881h_hdp_dsi_vdo_ilitek_rt5081_19_9_lcm_drv,
 #endif
+
+#if defined(ILI9881H_HDP_DSI_VDO_ILITEK_RT5081_19_9_90HZ)
+	&ili9881h_hdp_dsi_vdo_ilitek_rt5081_19_9_90hz_lcm_drv,
+#endif
+
 #if defined(HX83112B_FHDP_DSI_CMD_AUO_RT4801)
 	&hx83112b_fhdp_dsi_cmd_auo_rt4801_lcm_drv,
 #endif
@@ -1180,6 +1195,10 @@ struct LCM_DRIVER *lcm_driver_list[] = {
 #endif
 #if defined(SOFEG01_FHDPLUS_DSI_CMD_SAMSUNG)
 	&sofeg01_fhdplus_dsi_cmd_samsung_lcm_drv,
+#endif
+
+#if defined(NT36672C_FHDP_DSI_VDO_AUO_CPHY_90HZ_TIANMA)
+	&nt36672c_fhdp_dsi_vdo_auo_cphy_90hz_tianma_lcm_drv,
 #endif
 
 #if defined(OPPO_TIANMA_TD4310_FHDP_DSI_VDO_RT5081)
@@ -1384,7 +1403,7 @@ unsigned char which_lcd_module_triple(void)
 		ret = mt_set_gpio_pull_select(GPIO_DISP_ID0_PIN,
 			GPIO_PULL_DISABLE);
 		if (ret != 0)
-			pr_debug("[KERNEL/LCM]ID0 mt_set_gpio_pull_select->Disbale fail\n");
+			pr_debug("[KERNEL/LCM]ID0 mt_set_gpio_pull_select->Disable fail\n");
 
 		lcd_id0 = LCD_HW_ID_STATUS_ERROR;
 	}
@@ -1426,18 +1445,18 @@ unsigned char which_lcd_module_triple(void)
 		lcd_id1 = LCD_HW_ID_STATUS_ERROR;
 	}
 #ifdef BUILD_LK
-	dprintf(CRITICAL, "which_lcd_module_triple,lcd_id0:%d\n", lcd_id0);
-	dprintf(CRITICAL, "which_lcd_module_triple,lcd_id1:%d\n", lcd_id1);
+	dprintf(CRITICAL, "%s,lcd_id0:%d\n", __func__, lcd_id0);
+	dprintf(CRITICAL, "%s,lcd_id1:%d\n", __func__, lcd_id1);
 #else
-	pr_debug("[LCM]which_lcd_module_triple,lcd_id0:%d\n", lcd_id0);
-	pr_debug("[LCM]which_lcd_module_triple,lcd_id1:%d\n", lcd_id1);
+	pr_debug("[LCM]%s,lcd_id0:%d\n", __func__, lcd_id0);
+	pr_debug("[LCM]%s,lcd_id1:%d\n", __func__, lcd_id1);
 #endif
 	lcd_id =  lcd_id0 | (lcd_id1 << 2);
 
 #ifdef BUILD_LK
-	dprintf(CRITICAL, "which_lcd_module_triple,lcd_id:%d\n", lcd_id);
+	dprintf(CRITICAL, "%s,lcd_id:%d\n", __func__, lcd_id);
 #else
-	pr_debug("[LCM]which_lcd_module_triple,lcd_id:%d\n", lcd_id);
+	pr_debug("[LCM]%s,lcd_id:%d\n", __func__, lcd_id);
 #endif
 
 	lcd_id_pins_value = lcd_id;

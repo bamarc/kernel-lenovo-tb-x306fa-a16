@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 
@@ -31,7 +23,7 @@
 #include <linux/if_ether.h>
 #include <linux/bitops.h>
 #include <linux/dma-mapping.h>
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 
 /*
  * normal workqueue:   MODEM_CAP_NAPI=0, ENABLE_NAPI_GRO=0, ENABLE_WQ_GRO=0
@@ -68,7 +60,7 @@
 #define MDT_TAG_PATTERN         0x46464646
 #define  CCMNI_FLT_NUM          32
 
-#define CCMNI_MET_DEBUG
+/* #define CCMNI_MET_DEBUG */
 #if defined(CCMNI_MET_DEBUG)
 #define MET_LOG_TIMER           20 /*20ms*/
 #define CCMNI_RX_MET_ID         0xF0000
@@ -167,7 +159,7 @@ struct ccmni_ctl_block {
 	struct ccmni_ccci_ops   *ccci_ops;
 	struct ccmni_instance   *ccmni_inst[32];
 	unsigned int       md_sta;
-	struct wakeup_source   ccmni_wakelock;
+	struct wakeup_source   *ccmni_wakelock;
 	char               wakelock_name[16];
 	unsigned long long net_rx_delay[4];
 };

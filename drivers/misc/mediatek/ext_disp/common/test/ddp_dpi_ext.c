@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "dpi_dvt_test.h"
@@ -50,6 +42,7 @@
 
 #include <linux/of.h>
 #include <linux/of_irq.h>
+#include <linux/io.h>
 /*#include "mach/eint.h"*/
 
 /* #ifdef DPI_EXT_INREG32 */
@@ -59,7 +52,7 @@
 
 #define DPI_EXT_OUTREG32(cmdq, addr, val) \
 	{\
-		mt_reg_sync_writel(val, addr); \
+		writel(val, addr); \
 	}
 
 #define DPI_EXT_LOG_PRINT(fmt, arg...)  \
@@ -174,7 +167,7 @@ int config3DMode(unsigned int resolution)
 	struct DPI_REG_TGEN_VWIDTH_RODD vwidth_rodd = DPI_REG->TGEN_VWIDTH_RODD;
 	struct DPI_REG_TGEN_VPORCH_RODD vporch_rodd = DPI_REG->TGEN_VPORCH_RODD;
 
-	DPI_EXT_LOG_PRINT("config3DMode\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	ctr.TDFP_EN = 1;
 	ctr.VS_RODD_EN = 0;
@@ -237,7 +230,7 @@ int config3DInterlaceMode(unsigned int resolution)
 	struct DPI_REG_TGEN_VPORCH_REVEN vporch_reven =
 	    DPI_REG->TGEN_VPORCH_REVEN;
 
-	DPI_EXT_LOG_PRINT("config3DInterlaceMode\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	ctr.INTL_EN = 1;
 	ctr.TDFP_EN = 1;
@@ -363,7 +356,7 @@ unsigned int enableRGB2YUV(enum AviColorSpace_e format)
 	struct DPI_REG_CNTL ctr = DPI_REG->CNTL;
 	struct DPI_REG_OUTPUT_SETTING output_setting = DPI_REG->OUTPUT_SETTING;
 
-	DPI_EXT_LOG_PRINT("enableRGB2YUV\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	if (format == acsYCbCr444) {
 		ctr.RGB2YUV_EN = 1;
@@ -390,7 +383,7 @@ unsigned int enableSingleEdge(void)
 	 */
 	struct DPI_REG_DDR_SETTING ddr_setting = DPI_REG->DDR_SETTING;
 
-	DPI_EXT_LOG_PRINT("enableSingleEdge\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	ddr_setting.DDR_EN = 0;
 	ddr_setting.DDR_4PHASE = 0;
@@ -405,7 +398,7 @@ int enableAndGetChecksum(void)
 	int checkSumNum = -1;
 	struct DPI_REG_CHKSUM checkSum = DPI_REG->CHKSUM;
 
-	DPI_EXT_LOG_PRINT("enableAndGetChecksum\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	checkSum.CHKSUM_EN = 1;
 	DPI_EXT_OUTREG32(NULL, &DPI_REG->CHKSUM, AS_UINT32(&checkSum));
@@ -472,7 +465,7 @@ unsigned int configDpiRepetition(void)
 {
 	struct DPI_REG_CNTL ctrl = DPI_REG->CNTL;
 
-	DPI_EXT_LOG_PRINT("configDpiRepetition\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	ctrl.PIXREP = 1;
 
@@ -487,7 +480,7 @@ unsigned int configDpiEmbsync(void)
 	struct DPI_REG_DDR_SETTING ddr_setting = DPI_REG->DDR_SETTING;
 	struct DPI_REG_EMBSYNC_SETTING emb_setting = DPI_REG->EMBSYNC_SETTING;
 
-	DPI_EXT_LOG_PRINT("configDpiEmbsync\n");
+	DPI_EXT_LOG_PRINT("%s\n", __func__);
 
 	ctrl.EMBSYNC_EN = 1;
 	DPI_EXT_OUTREG32(NULL, &DPI_REG->CNTL, AS_UINT32(&ctrl));

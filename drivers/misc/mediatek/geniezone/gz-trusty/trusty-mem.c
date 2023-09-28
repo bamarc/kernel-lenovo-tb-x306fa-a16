@@ -1,16 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2015 Google, Inc.
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
+/*
+ * GenieZone (hypervisor-based seucrity platform) enables hardware protected
+ * and isolated security execution environment, includes
+ * 1. GZ hypervisor
+ * 2. Hypervisor-TEE OS (built-in Trusty OS)
+ * 3. Drivers (ex: debug, communication and interrupt) for GZ and
+ *    hypervisor-TEE OS
+ * 4. GZ and hypervisor-TEE and GZ framework (supporting multiple TEE
+ *    ecosystem, ex: M-TEE, Trusty, GlobalPlatform, ...)
+ */
+/*
+ * This is IPC driver
+ *
+ * For communication between client OS and hypervisor-TEE OS, IPC driver
+ * is provided, including:
+ * 1. standard call interface for communication and entering hypervisor-TEE
+ * 2. virtio for message/command passing by shared memory
+ * 3. IPC driver
+ */
+
 
 #include <linux/types.h>
 #include <linux/printk.h>
@@ -19,14 +32,14 @@
 
 static int get_mem_attr(struct page *page, pgprot_t pgprot)
 {
-#if defined(CONFIG_ARM64)
+#if IS_ENABLED(CONFIG_ARM64)
 	uint64_t mair;
 	uint attr_index = (pgprot_val(pgprot) & PTE_ATTRINDX_MASK) >> 2;
 
 	asm ("mrs %0, mair_el1\n" : "=&r" (mair));
 	return (mair >> (attr_index * 8)) & 0xff;
 
-#elif defined(CONFIG_ARM_LPAE)
+#elif IS_ENABLED(CONFIG_ARM_LPAE)
 	uint32_t mair;
 	uint attr_index = ((pgprot_val(pgprot) & L_PTE_MT_MASK) >> 2);
 
@@ -38,7 +51,7 @@ static int get_mem_attr(struct page *page, pgprot_t pgprot)
 	}
 	return (mair >> (attr_index * 8)) & 0xff;
 
-#elif defined(CONFIG_ARM)
+#elif IS_ENABLED(CONFIG_ARM)
 	/* check memory type */
 	switch (pgprot_val(pgprot) & L_PTE_MT_MASK) {
 	case L_PTE_MT_WRITEALLOC:
@@ -92,9 +105,9 @@ int trusty_encode_page_info(struct ns_mem_page_info *inf,
 		return mem_attr;
 
 	/* add other attributes */
-#if defined(CONFIG_ARM64) || defined(CONFIG_ARM_LPAE)
+#if IS_ENABLED(CONFIG_ARM64) || IS_ENABLED(CONFIG_ARM_LPAE)
 	pte |= pgprot_val(pgprot);
-#elif defined(CONFIG_ARM)
+#elif IS_ENABLED(CONFIG_ARM)
 	if (pgprot_val(pgprot) & L_PTE_USER)
 		pte |= (1 << 6);
 	if (pgprot_val(pgprot) & L_PTE_RDONLY)

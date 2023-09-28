@@ -68,7 +68,7 @@ int aa_calc_profile_hash(struct aa_profile *profile, u32 version, void *start,
 {
 	SHASH_DESC_ON_STACK(desc, apparmor_tfm);
 	int error = -ENOMEM;
-	u32 le32_version = cpu_to_le32(version);
+	__le32 le32_version = cpu_to_le32(version);
 
 	if (!aa_g_hash_policy)
 		return 0;

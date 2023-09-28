@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -138,7 +130,7 @@ int hps_cpu_init(void)
 	struct cpumask cpu_mask;
 
 	i = j = 0;
-	hps_warn("hps_cpu_init\n");
+	hps_warn("%s\n", __func__);
 
 	for (i = setup_max_cpus; i < num_possible_cpus(); i++) {
 #ifdef CONFIG_ARM64
@@ -156,8 +148,8 @@ int hps_cpu_init(void)
 
 	/* init cluster info of hps_sys */
 	hps_sys.cluster_info =
-	    kzalloc(hps_sys.cluster_num * sizeof(*hps_sys.cluster_info),
-								GFP_KERNEL);
+		kcalloc(hps_sys.cluster_num,  sizeof(*hps_sys.cluster_info),
+		GFP_KERNEL);
 	if (!hps_sys.cluster_info) {
 		hps_warn("@%s: fail to allocate memory for cluster_info!\n",
 								__func__);
@@ -201,7 +193,6 @@ int hps_cpu_init(void)
 		}
 	}
 
-#if 1
 	/* Change default power sequence of HPS*/
 	if (hps_sys.cluster_num == 2) {
 		hps_sys.cluster_info[0].pwr_seq = 0;
@@ -212,7 +203,6 @@ int hps_cpu_init(void)
 		hps_sys.cluster_info[1].pwr_seq = 2;
 		hps_sys.cluster_info[2].pwr_seq = 1;
 	}
-#endif
 
 	/*
 	 * For EAS evaluation
@@ -246,7 +236,7 @@ int hps_cpu_deinit(void)
 {
 	int r = 0;
 
-	hps_warn("hps_cpu_deinit\n");
+	hps_warn("%s\n", __func__);
 
 	return r;
 }

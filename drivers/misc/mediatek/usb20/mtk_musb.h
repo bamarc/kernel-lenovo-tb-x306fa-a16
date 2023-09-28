@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef __MUSB_MTK_MUSB_H__
@@ -77,7 +69,8 @@ enum usb_state_enum {
 /* USB phy and clock */
 extern bool usb_pre_clock(bool enable);
 extern void usb_phy_poweron(void);
-extern void usb_phy_recover(void);
+extern unsigned int usb_phy_get_efuse_val(struct device *dev);
+extern void usb_phy_recover(struct musb *musb);
 extern void usb_phy_savecurrent(void);
 extern void usb_phy_context_restore(void);
 extern void usb_phy_context_save(void);
@@ -88,18 +81,12 @@ extern void usb_rev6_setting(int value);
 extern bool mt_usb_is_device(void);
 extern void mt_usb_connect(void);
 extern void mt_usb_disconnect(void);
-/* ALPS00775710 */
-/* extern bool usb_iddig_state(void); */
-/* ALPS00775710 */
-extern bool usb_cable_connected(void);
-extern void pmic_chrdet_int_en(int is_on);
+extern void mt_usb_reconnect(void);
+extern bool usb_cable_connected(struct musb *musb);
 extern void musb_platform_reset(struct musb *musb);
 extern void musb_sync_with_bat(struct musb *musb, int usb_state);
 
 extern bool is_saving_mode(void);
-
-/* USB switch charger */
-extern bool is_switch_charger(void);
 
 /* host and otg */
 extern void mt_usb_otg_init(struct musb *musb);
@@ -113,9 +100,10 @@ extern void switch_int_to_host(struct musb *musb);
 extern void switch_int_to_host_and_mask(struct musb *musb);
 extern void musb_session_restart(struct musb *musb);
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 extern int mt_usb_dual_role_init(struct musb *musb);
 extern int mt_usb_dual_role_changed(struct musb *musb);
-#endif
 #endif /* CONFIG_DUAL_ROLE_USB_INTF */
+extern bool is_usb_rdy(void);
+extern void Charger_Detect_Init(void);
+extern void Charger_Detect_Release(void);
 #endif

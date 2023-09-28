@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <linux/kthread.h>
@@ -24,12 +16,16 @@
 #endif
 
 #ifdef CONFIG_MTK_SIM_LOCK_POWER_ON_WRITE_PROTECT
-#include <mt-plat/env.h>
+/* #include <mt-plat/env.h> Fix me, header file not found */
 #endif
+
+#include "mt-plat/mtk_ccci_common.h"
+#ifndef DISABLE_MTK_BOOT_MODE
 #include <mt-plat/mtk_boot_common.h>
-#include <mt-plat/mtk_ccci_common.h>
+#endif
 
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_core.h"
 #include "ccci_bm.h"
 #include "ccci_fsm.h"
@@ -45,6 +41,7 @@
 /* Port_proxy: instance definition, which is alloced for every Modem */
 /****************************************************************************/
 static struct port_proxy *proxy_table[MAX_MD_NUM];
+atomic_t udc_status = ATOMIC_INIT(0);
 #define GET_PORT_PROXY(md_id) (proxy_table[md_id])
 #define SET_PORT_PROXY(md_id, proxy_p) (proxy_table[md_id] = proxy_p)
 #define CHECK_MD_ID(md_id)
@@ -79,8 +76,16 @@ int port_dev_open(struct inode *inode, struct file *file)
 	struct port_t *port;
 
 	port = port_get_by_node(major, minor);
-	if (port->rx_ch != CCCI_CCB_CTRL && atomic_read(&port->usage_cnt))
+	if (!port) {
+		CCCI_ERROR_LOG(1, CHAR,
+			"%s:port_get_by_node fail\n", __func__);
+		return -ENODEV;
+	}
+	if (port->rx_ch != CCCI_CCB_CTRL && atomic_read(&port->usage_cnt)) {
+		CCCI_ERROR_LOG(port->md_id, CHAR,
+			"port %s open fail with EBUSY\n", port->name);
 		return -EBUSY;
+	}
 	md_id = port->md_id;
 	CCCI_NORMAL_LOG(md_id, CHAR,
 		"port %s open with flag %X by %s\n", port->name, file->f_flags,
@@ -349,7 +354,6 @@ long port_dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	long ret = 0;
 	struct port_t *port = file->private_data;
-	struct ccci_smem_region *sub_smem;
 
 	switch (cmd) {
 	case CCCI_IOC_SET_HEADER:
@@ -357,31 +361,6 @@ long port_dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		break;
 	case CCCI_IOC_CLR_HEADER:
 		port->flags &= ~PORT_F_USER_HEADER;
-		break;
-	case CCCI_IOC_SMEM_BASE:
-		if (port->rx_ch != CCCI_WIFI_RX)
-			return -EFAULT;
-		sub_smem = ccci_md_get_smem_by_user_id(port->md_id,
-						SMEM_USER_MD_WIFI_PROXY);
-		if (!sub_smem)
-			return -EFAULT;
-		CCCI_NORMAL_LOG(port->md_id, TAG, "wifi smem phy =%lx\n",
-			(unsigned long)sub_smem->base_ap_view_phy);
-		ret = put_user((unsigned int)sub_smem->base_ap_view_phy,
-				(unsigned int __user *)arg);
-		break;
-	case CCCI_IOC_SMEM_LEN:
-		if (port->rx_ch != CCCI_WIFI_RX)
-			return -EFAULT;
-		sub_smem = ccci_md_get_smem_by_user_id(port->md_id,
-						SMEM_USER_MD_WIFI_PROXY);
-		if (!sub_smem)
-			return -EFAULT;
-		sub_smem->size &= ~(PAGE_SIZE - 1);
-		CCCI_NORMAL_LOG(port->md_id, TAG, "wifi smem size =%lx(%d)\n",
-			(unsigned long)sub_smem->size, (int)PAGE_SIZE);
-		ret = put_user((unsigned int)sub_smem->size,
-				(unsigned int __user *)arg);
 		break;
 	default:
 		ret = -1;
@@ -422,75 +401,18 @@ long port_dev_compat_ioctl(struct file *filp, unsigned int cmd,
 }
 #endif
 
-
-int port_dev_mmap(struct file *fp, struct vm_area_struct *vma)
-{
-	struct port_t *port = fp->private_data;
-	int md_id = port->md_id;
-	int len, ret;
-	unsigned long pfn;
-	struct ccci_smem_region *wifi_smem;
-
-	if (port->rx_ch != CCCI_WIFI_RX)
-		return -EFAULT;
-
-	wifi_smem = ccci_md_get_smem_by_user_id(md_id,
-						SMEM_USER_MD_WIFI_PROXY);
-	if (!wifi_smem)
-		return -EFAULT;
-	wifi_smem->size &= ~(PAGE_SIZE - 1);
-	CCCI_NORMAL_LOG(md_id, CHAR,
-			"remap wifi smem addr:0x%llx len:%d  map-len:%lu\n",
-			(unsigned long long)wifi_smem->base_ap_view_phy,
-			wifi_smem->size, vma->vm_end - vma->vm_start);
-	if ((vma->vm_end - vma->vm_start) > wifi_smem->size) {
-		CCCI_ERROR_LOG(md_id, CHAR,
-			"invalid mm size request from %s\n",
-			port->name);
-		return -EINVAL;
-	}
-
-	len = (vma->vm_end - vma->vm_start) < wifi_smem->size ?
-		vma->vm_end - vma->vm_start : wifi_smem->size;
-	pfn = wifi_smem->base_ap_view_phy;
-	pfn >>= PAGE_SHIFT;
-	/* ensure that memory does not get swapped to disk */
-	vma->vm_flags |= VM_IO;
-	/* ensure non-cacheable */
-	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
-	ret = remap_pfn_range(vma, vma->vm_start, pfn,
-				len, vma->vm_page_prot);
-	if (ret) {
-		CCCI_ERROR_LOG(md_id, CHAR,
-			"wifi smem remap failed %d/%lx, 0x%llx -> 0x%llx\n",
-			ret, pfn,
-			(unsigned long long)wifi_smem->base_ap_view_phy,
-			(unsigned long long)vma->vm_start);
-		return -EAGAIN;
-	}
-
-	CCCI_NORMAL_LOG(md_id, CHAR,
-		"wifi smem remap succeed %lx, 0x%llx -> 0x%llx\n", pfn,
-		(unsigned long long)wifi_smem->base_ap_view_phy,
-		(unsigned long long)vma->vm_start);
-
-	return 0;
-}
-
 /**************************************************************************/
 /* REGION: port common API implementation,
  * these APIs are valiable for every port
  */
 /**************************************************************************/
-static inline void port_struct_init(struct port_t *port,
+static inline int port_struct_init(struct port_t *port,
 	struct port_proxy *port_p)
 {
 	INIT_LIST_HEAD(&port->entry);
 	INIT_LIST_HEAD(&port->exp_entry);
 	INIT_LIST_HEAD(&port->queue_entry);
 	skb_queue_head_init(&port->rx_skb_list);
-	if (port->tx_ch == CCCI_UDC_TX)
-		skb_queue_head_init(&port->rx_skb_list_hp);
 	init_waitqueue_head(&port->rx_wq);
 	port->tx_busy_count = 0;
 	port->rx_busy_count = 0;
@@ -498,7 +420,14 @@ static inline void port_struct_init(struct port_t *port,
 	port->port_proxy = port_p;
 	port->md_id = port_p->md_id;
 
-	wakeup_source_init(&port->rx_wakelock, port->name);
+	port->rx_wakelock = wakeup_source_register(NULL, port->name);
+	if (!port->rx_wakelock) {
+		CCCI_ERROR_LOG(port->md_id, TAG,
+			"%s %d: init wakeup source fail",
+			__func__, __LINE__);
+		return -1;
+	}
+	return 0;
 }
 
 static void port_dump_string(struct port_t *port, int dir,
@@ -507,7 +436,7 @@ static void port_dump_string(struct port_t *port, int dir,
 #define DUMP_BUF_SIZE 32
 	unsigned char *char_ptr = (unsigned char *)msg_buf;
 	char buf[DUMP_BUF_SIZE];
-	int i, j;
+	int i, j, ret;
 	u64 ts_nsec;
 	unsigned long rem_nsec;
 	char *replace_str;
@@ -534,12 +463,24 @@ static void port_dump_string(struct port_t *port, int dir,
 				replace_str = "";
 				break;
 			}
-			snprintf(buf+j, DUMP_BUF_SIZE - j,
+			ret = snprintf(buf+j, DUMP_BUF_SIZE - j,
 				"%s", replace_str);
+			if (ret <= 0 || ret >= DUMP_BUF_SIZE - j) {
+				CCCI_ERROR_LOG(port->md_id, TAG,
+					"%s snprintf replace_str fail\n",
+					__func__);
+				break;
+			}
 			j += 2;
 		} else {
-			snprintf(buf+j, DUMP_BUF_SIZE - j,
+			ret = snprintf(buf+j, DUMP_BUF_SIZE - j,
 				"[%02X]", char_ptr[i]);
+			if (ret <= 0 || ret >= DUMP_BUF_SIZE - j) {
+				CCCI_ERROR_LOG(port->md_id, TAG,
+					"%s snprintf char_ptr0[%d] fail\n",
+					__func__, i);
+				break;
+			}
 			j += 4;
 		}
 	}
@@ -630,7 +571,7 @@ static void port_dump_raw_data(struct port_t *port, int dir,
 			*(curr_p + 2), *(curr_p + 3));
 	}
 }
-static inline int port_get_queue_no(struct port_t *port, DIRECTION dir,
+static inline int port_get_queue_no(struct port_t *port, enum DIRECTION dir,
 			 int is_ack)
 {
 	int md_state;
@@ -698,9 +639,12 @@ int port_recv_skb(struct port_t *port, struct sk_buff *skb)
 			port->skb_handler(port, skb);
 		else
 			__skb_queue_tail(&port->rx_skb_list, skb);
+		/* set udc status */
+		if (ccci_h->channel == CCCI_UDC_RX)
+			set_udc_status(skb);
 		port->rx_pkg_cnt++;
 		spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
-		__pm_wakeup_event(&port->rx_wakelock, jiffies_to_msecs(HZ/2));
+		__pm_wakeup_event(port->rx_wakelock, jiffies_to_msecs(HZ/2));
 		spin_lock_irqsave(&port->rx_wq.lock, flags);
 		wake_up_all_locked(&port->rx_wq);
 		spin_unlock_irqrestore(&port->rx_wq.lock, flags);
@@ -802,6 +746,11 @@ int port_user_register(struct port_t *port)
 	int rx_ch = port->rx_ch;
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	if (rx_ch == CCCI_FS_RX)
@@ -822,6 +771,11 @@ int port_user_unregister(struct port_t *port)
 	int md_id = port->md_id;
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 
@@ -905,6 +859,7 @@ static inline int proxy_check_critical_user(struct port_proxy *proxy_p)
 	int md_id = proxy_p->md_id;
 
 	if (proxy_get_critical_user(proxy_p, CRIT_USR_MUXD) == 0) {
+#ifndef DISABLE_MTK_BOOT_MODE
 		if (is_meta_mode() || is_advanced_meta_mode()) {
 			if (proxy_get_critical_user(proxy_p,
 				CRIT_USR_META) == 0) {
@@ -917,6 +872,7 @@ static inline int proxy_check_critical_user(struct port_proxy *proxy_p)
 			CCCI_ERROR_LOG(md_id, TAG,
 				"DHL ctrl is still open in META mode\n");
 		} else {
+#endif
 			if (proxy_get_critical_user(proxy_p,
 				CRIT_USR_MDLOG) == 0 &&
 				proxy_get_critical_user(proxy_p,
@@ -926,7 +882,9 @@ static inline int proxy_check_critical_user(struct port_proxy *proxy_p)
 				ret = 0;
 				goto __EXIT_FUN__;
 			}
+#ifndef DISABLE_MTK_BOOT_MODE
 		}
+#endif
 	}
 __EXIT_FUN__:
 	return ret;
@@ -998,7 +956,7 @@ static inline void proxy_setup_channel_mapping(struct port_proxy *proxy_p)
 }
 
 static struct port_t *proxy_get_port(struct port_proxy *proxy_p, int minor,
-	CCCI_CH ch)
+	enum CCCI_CH ch)
 {
 	int i;
 	struct port_t *port;
@@ -1158,8 +1116,7 @@ static inline int proxy_dispatch_recv_skb(struct port_proxy *proxy_p,
 		if (channel == CCCI_CONTROL_RX)
 			CCCI_ERROR_LOG(md_id, CORE,
 				"drop on channel %d, ret %d\n", channel, ret);
-		if (skb)
-			ccci_free_skb(skb);
+		ccci_free_skb(skb);
 		ret = -CCCI_ERR_DROP_PACKET;
 	}
 
@@ -1172,6 +1129,12 @@ static inline void proxy_dispatch_queue_status(struct port_proxy *proxy_p,
 	int match = 0;
 	int i, matched = 0;
 
+	if (hif < CLDMA_HIF_ID || hif >= CCCI_HIF_NUM
+		|| qno >= MAX_QUEUE_NUM || qno < 0) {
+		CCCI_ERROR_LOG(proxy_p->md_id, CORE,
+			"%s:hif=%d or qno=%d is inval\n", __func__, hif, qno);
+		return;
+	}
 	/*EE then notify EE port*/
 	if (unlikely(ccci_fsm_get_md_state(proxy_p->md_id)
 		== EXCEPTION)) {
@@ -1272,6 +1235,12 @@ static inline int proxy_register_char_dev(struct port_proxy *proxy_p)
 {
 	int ret = 0;
 	dev_t dev = 0;
+
+	if (!proxy_p) {
+		CCCI_ERROR_LOG(-1, CHAR, "%s:proxy_p is null\n",
+		__func__);
+		return -1;
+	}
 
 	if (proxy_p->major) {
 		dev = MKDEV(proxy_p->major, proxy_p->minor_base);
@@ -1395,12 +1364,22 @@ EXIT_FUN:
 
 struct port_t *port_get_by_minor(int md_id, int minor)
 {
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return NULL;
+	}
 	CHECK_MD_ID(md_id);
 	return proxy_get_port(GET_PORT_PROXY(md_id), minor,
 			CCCI_INVALID_CH_ID);
 }
-struct port_t *port_get_by_channel(int md_id, CCCI_CH ch)
+struct port_t *port_get_by_channel(int md_id, enum CCCI_CH ch)
 {
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return NULL;
+	}
 	CHECK_MD_ID(md_id);
 	return proxy_get_port(GET_PORT_PROXY(md_id), -1, ch);
 }
@@ -1424,6 +1403,11 @@ int port_send_msg_to_md(struct port_t *port, unsigned int msg,
 	int ch = port->tx_ch;
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	return proxy_send_msg_to_md(port->port_proxy, ch,
@@ -1441,6 +1425,11 @@ int ccci_port_init(int md_id)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -1;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = proxy_alloc(md_id);
 	if (proxy_p == NULL) {
@@ -1459,10 +1448,16 @@ void ccci_port_dump_status(int md_id)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	proxy_dump_status(proxy_p);
 }
+EXPORT_SYMBOL(ccci_port_dump_status);
 
 static inline void user_broadcast_wrapper(int md_id, unsigned int state)
 {
@@ -1504,6 +1499,11 @@ void ccci_port_md_status_notify(int md_id, unsigned int state)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	proxy_dispatch_md_status(proxy_p, (unsigned int)state);
@@ -1521,6 +1521,11 @@ void ccci_port_queue_status_notify(int md_id, int hif_id, int qno,
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return;
+	}
 	CHECK_MD_ID(md_id);
 	CHECK_HIF_ID(hif_id);
 	CHECK_QUEUE_ID(qno);
@@ -1528,6 +1533,7 @@ void ccci_port_queue_status_notify(int md_id, int hif_id, int qno,
 	proxy_dispatch_queue_status(proxy_p, hif_id, qno,
 		dir, (unsigned int)state);
 }
+EXPORT_SYMBOL(ccci_port_queue_status_notify);
 
 /*
  * This API is called by HIF,
@@ -1538,10 +1544,16 @@ int ccci_port_recv_skb(int md_id, int hif_id, struct sk_buff *skb,
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	return proxy_dispatch_recv_skb(proxy_p, hif_id, skb, flag);
 }
+EXPORT_SYMBOL(ccci_port_recv_skb);
 
 /*
  * This API is called by ccci fsm,
@@ -1551,6 +1563,11 @@ int ccci_port_check_critical_user(int md_id)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	return proxy_check_critical_user(proxy_p);
@@ -1564,6 +1581,11 @@ int ccci_port_get_critical_user(int md_id, unsigned int user_id)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	return proxy_get_critical_user(proxy_p, user_id);
@@ -1578,11 +1600,16 @@ int ccci_port_send_msg_to_md(int md_id, int ch, unsigned int msg,
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return -ENODEV;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	return proxy_send_msg_to_md(proxy_p, ch, msg, resv, blocking);
 }
-
+EXPORT_SYMBOL(ccci_port_send_msg_to_md);
 /*
  * This API is called by ccci fsm,
  * and used to set port traffic flag to catch traffic history on
@@ -1594,6 +1621,11 @@ void ccci_port_set_traffic_flag(int md_id, unsigned int dump_flag)
 {
 	struct port_proxy *proxy_p;
 
+	if (md_id < 0 || md_id >= MAX_MD_NUM) {
+		CCCI_ERROR_LOG(-1, TAG,
+			"invalid md_id = %d\n", md_id);
+		return;
+	}
 	CHECK_MD_ID(md_id);
 	proxy_p = GET_PORT_PROXY(md_id);
 	proxy_set_traffic_flag(proxy_p, dump_flag);
@@ -1615,19 +1647,12 @@ int modem_dtr_set(int on, int low_latency)
 	else
 		c2k_ctl_msg.option &= 0xFB;
 
-#if (MD_GENERATION <= 6292)
-	md_id = MD_SYS3;
-	CCCI_NORMAL_LOG(md_id, TAG, "usb bypass dtr set(%d)(0x%x)\n",
-		on, (u32) (*((u32 *)&c2k_ctl_msg)));
-	ccci_port_send_msg_to_md(md_id, CCCI_CONTROL_TX, C2K_STATUS_IND_MSG,
-		(u32) (*((u32 *)&c2k_ctl_msg)), 1);
-#else
 	md_id = MD_SYS1;
 	CCCI_NORMAL_LOG(md_id, TAG, "usb bypass dtr set(%d)(0x%x)\n",
 		on, (u32) (*((u32 *)&c2k_ctl_msg)));
 	ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX, C2K_PPP_LINE_STATUS,
 		(u32) (*((u32 *)&c2k_ctl_msg)), 1);
-#endif
+
 	return ret;
 }
 
@@ -1643,18 +1668,11 @@ int modem_dcd_state(void)
 	c2k_ctl_msg.id_low = C2K_STATUS_QUERY_MSG & 0xFF;
 	c2k_ctl_msg.option = 0;
 
-#if (MD_GENERATION <= 6292)
-	md_id = MD_SYS3;
-	ret = ccci_port_send_msg_to_md(md_id, CCCI_CONTROL_TX,
-			C2K_STATUS_QUERY_MSG,
-			(u32) (*((u32 *)&c2k_ctl_msg)), 1);
-#else
 	md_id = MD_SYS1;
 	ret = ccci_port_send_msg_to_md(md_id, CCCI_SYSTEM_TX,
 			C2K_PPP_LINE_STATUS,
 			(u32) (*((u32 *)&c2k_ctl_msg)), 1);
 
-#endif
 	CCCI_NORMAL_LOG(md_id, TAG,
 		"usb bypass query state(0x%x)\n",
 		(u32) (*((u32 *)&c2k_ctl_msg)));
@@ -1678,11 +1696,8 @@ int ccci_c2k_rawbulk_intercept(int ch_id, unsigned int interception)
 	struct list_head *port_list = NULL;
 	char matched = 0;
 	int ch_id_tx, ch_id_rx = 0;
-#if (MD_GENERATION <= 6292)
-	int md_id = MD_SYS3;
-#else
 	int md_id = MD_SYS1;
-#endif
+
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data(md_id);
 
 	/* USB bypass's channel id offset,
@@ -1695,13 +1710,9 @@ int ccci_c2k_rawbulk_intercept(int ch_id, unsigned int interception)
 
 	/*only data and log channel are legal*/
 	if (ch_id == DATA_PPP_CH_C2K) {
-#if (MD_GENERATION <= 6292)
-		ch_id_tx = CCCI_C2K_PPP_DATA;
-		ch_id_rx = CCCI_C2K_PPP_DATA;
-#else
 		ch_id_tx = CCCI_C2K_PPP_TX;
 		ch_id_rx = CCCI_C2K_PPP_RX;
-#endif
+
 	} else if (ch_id == MDLOG_CH_C2K) {
 		ch_id_tx = CCCI_MD_LOG_TX;
 		ch_id_rx = CCCI_MD_LOG_RX;
@@ -1758,11 +1769,7 @@ int ccci_c2k_buffer_push(int ch_id, void *buf, int count)
 	unsigned char blk1 = 0;
 	/* non-blocking for all request from USB */
 	unsigned char blk2 = 0;
-#if (MD_GENERATION <= 6292)
-	int md_id = MD_SYS3;
-#else
 	int md_id = MD_SYS1;
-#endif
 
 	/* USB bypass's channel id offset, please refer to viatel_rawbulk.h */
 	if (ch_id >= FS_CH_C2K)
@@ -1772,13 +1779,8 @@ int ccci_c2k_buffer_push(int ch_id, void *buf, int count)
 
 	/* only data and log channel are legal */
 	if (ch_id == DATA_PPP_CH_C2K) {
-#if (MD_GENERATION <= 6292)
-		ch_id_tx = CCCI_C2K_PPP_DATA;
-		ch_id_rx = CCCI_C2K_PPP_DATA;
-#else
 		ch_id_tx = CCCI_C2K_PPP_TX;
 		ch_id_rx = CCCI_C2K_PPP_RX;
-#endif
 	} else if (ch_id == MDLOG_CH_C2K) {
 		ch_id_tx = CCCI_MD_LOG_TX;
 		ch_id_rx = CCCI_MD_LOG_RX;

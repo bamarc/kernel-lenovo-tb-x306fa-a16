@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #include <linux/kernel.h>
@@ -19,23 +12,20 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/printk.h>
+#include <linux/memblock.h>
 #include <linux/arm-smccc.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <mt-plat/sync_write.h>
-#include <mt-plat/mtk_io.h>
-#include <mt-plat/mtk_meminfo.h>
 #include <mt-plat/mtk_ccci_common.h>
-#include <mt-plat/mtk_secure_api.h>
 #ifdef CONFIG_MTK_AEE_FEATURE
 #include <mt-plat/aee.h>
 #endif
 
+#include <emi.h>
+#include <emi_io.h>
 #include <mt_emi.h>
 #include "mpu_v1.h"
 #include <mpu_platform.h>
-
-#ifdef CONFIG_MTK_DEVMPU
-#include <devmpu.h>
-#endif
 
 _Static_assert(EMI_MPU_DOMAIN_NUM <= 2048, "EMI_MPU_DOMAIN_NUM is over 2048");
 _Static_assert(EMI_MPU_REGION_NUM <= 256, "EMI_MPU_REGION_NUM is over 256");
@@ -77,13 +67,19 @@ static const char *id2name(unsigned int axi_id, unsigned int port_id)
 	return (char *)UNKNOWN_MASTER;
 }
 
+static unsigned int emi_mpu_read_protection(
+	unsigned int reg_type, unsigned int region, unsigned int dgroup)
+{
+	struct arm_smccc_res smc_res;
+
+	arm_smccc_smc(MTK_SIP_EMIMPU_CONTROL, MTK_EMIMPU_READ,
+		reg_type, region, dgroup, 0, 0, 0, &smc_res);
+	return (unsigned int)smc_res.a0;
+}
+
 static void clear_violation(void)
 {
 	unsigned int mpus, mput, i;
-#ifdef CONFIG_MTK_DEVMPU
-	struct arm_smccc_res smc_res;
-	unsigned int mput_2nd;
-#endif
 
 	/* clear violation status */
 	for (i = 0; i < EMI_MPU_DOMAIN_NUM; i++) {
@@ -103,17 +99,6 @@ static void clear_violation(void)
 		pr_info("[MPU] fail to clear violation\n");
 		pr_info("[MPU] EMI_MPUS: %x, EMI_MPUT: %x\n", mpus, mput);
 	}
-
-#ifdef CONFIG_MTK_DEVMPU
-	/* clear hyp violation status */
-	arm_smccc_smc(MTK_SIP_KERNEL_DEVMPU_VIO_CLR,
-			0, 0, 0, 0, 0, 0, 0, &smc_res);
-	mput_2nd = readl(IOMEM(EMI_MPUT_2ND));
-	if ((smc_res.a0) || ((mput_2nd >> 21) & 0x3)) {
-		pr_info("[MPU] fail to clear hypervisor violation\n");
-		pr_info("[MPU] EMI_MPT_2ND: %x\n", mput_2nd);
-	}
-#endif
 }
 
 static void check_violation(void)
@@ -125,9 +110,6 @@ static void check_violation(void)
 	unsigned int wr_vio, wr_oo_vio;
 	unsigned long long vio_addr;
 	const char *master_name;
-#ifdef CONFIG_MTK_DEVMPU
-	unsigned int hp_wr_vio;
-#endif
 
 	mpus = readl(IOMEM(EMI_MPUS));
 	mput = readl(IOMEM(EMI_MPUT));
@@ -144,17 +126,6 @@ static void check_violation(void)
 	port_id = master_id & 0x7;
 	axi_id = (master_id >> 3) & 0x1FFF;
 	master_name = id2name(axi_id, port_id);
-
-#ifdef CONFIG_MTK_DEVMPU
-	/* if is hyperviosr MPU violation, deliver to DevMPU */
-	hp_wr_vio = (mput_2nd >> 21) & 0x3;
-	if (hp_wr_vio) {
-		devmpu_print_violation(vio_addr, master_id, domain_id,
-				hp_wr_vio, true);
-		clear_violation();
-		return;
-	}
-#endif
 
 	pr_info("[MPU] EMI MPU violation\n");
 	pr_info("[MPU] MPUS: %x, MPUT: %x, MPUT_2ND: %x.\n",
@@ -181,6 +152,7 @@ static void check_violation(void)
 
 #ifdef MPU_BYPASS
 	if (bypass_violation(mpus, &init_flag)) {
+		pr_info("[MPU] bypass flow\n");
 		clear_violation();
 		clear_md_violation();
 		return;
@@ -192,11 +164,16 @@ static void check_violation(void)
 		if (is_md_master(master_id, domain_id)) {
 			char str[CCCI_STR_MAX_LEN] = "0";
 
-			snprintf(str, CCCI_STR_MAX_LEN,
+			if (snprintf(str, CCCI_STR_MAX_LEN,
 				"EMI_MPUS = 0x%x, ADDR = 0x%llx",
-				mpus, vio_addr);
+				mpus, vio_addr) < 0) {
+				pr_info("[MPU] CCCI string fail\n");
+			}
+
+#if CCCI_API_READY
 			exec_ccci_kern_func_by_md_id(0, ID_MD_MPU_ASSERT,
 				str, strlen(str));
+#endif
 
 			pr_info("[MPU] violation trigger MD, ");
 			pr_info("str=%s strlen(str)=%d\n",
@@ -227,6 +204,7 @@ static irqreturn_t violation_irq(int irq, void *dev_id)
 int emi_mpu_set_protection(struct emi_region_info_t *region_info)
 {
 	unsigned int start, end;
+	struct arm_smccc_res smc_res;
 	int i;
 
 	if (region_info->region >= EMI_MPU_REGION_NUM) {
@@ -241,7 +219,8 @@ int emi_mpu_set_protection(struct emi_region_info_t *region_info)
 	for (i = EMI_MPU_DGROUP_NUM - 1; i >= 0; i--) {
 		end = (unsigned int)(region_info->end >> EMI_MPU_ALIGN_BITS) |
 			(i << 24);
-		emi_mpu_smc_protect(start, end, region_info->apc[i]);
+		arm_smccc_smc(MTK_SIP_EMIMPU_CONTROL, MTK_EMIMPU_SET,
+			start, end, region_info->apc[i], 0, 0, 0, &smc_res);
 	}
 
 	return 0;
@@ -252,6 +231,7 @@ int emi_mpu_set_single_permission(unsigned int region,
 				  unsigned int domain,
 				  unsigned int permission)
 {
+	struct arm_smccc_res smc_res;
 	unsigned int old_apc, new_apc;
 	unsigned long long start, end;
 	int i;
@@ -272,15 +252,16 @@ int emi_mpu_set_single_permission(unsigned int region,
 		unsigned int index = domain % 8;
 
 		if ((domain / 8) == i) {
-			old_apc = emi_mpu_smc_read(EMI_MPU_APC(region, i));
+			old_apc = emi_mpu_read_protection(
+				MTK_EMIMPU_READ_APC, region, i);
 			old_apc &= ~(0x7 << (3 * index));
 			new_apc = old_apc | (permission << (3 * index));
 
-			start = (unsigned long long)emi_mpu_smc_read(
-				EMI_MPU_SA(region)) & 0xffffff;
+			start = (unsigned long long)emi_mpu_read_protection(
+				MTK_EMIMPU_READ_SA, region, 0) & 0xffffff;
 
-			end = (unsigned long long)emi_mpu_smc_read(
-				EMI_MPU_EA(region)) & 0xffffff;
+			end = (unsigned long long)emi_mpu_read_protection(
+				MTK_EMIMPU_READ_EA, region, 0) & 0xffffff;
 
 			start = (start << EMI_MPU_ALIGN_BITS) + DRAM_OFFSET;
 			start = start >> EMI_MPU_ALIGN_BITS;
@@ -288,8 +269,9 @@ int emi_mpu_set_single_permission(unsigned int region,
 			end = (end << EMI_MPU_ALIGN_BITS) + DRAM_OFFSET;
 			end = end >> EMI_MPU_ALIGN_BITS;
 
-			emi_mpu_smc_protect((region << 24) | start,
-					    (i << 24) | end, new_apc);
+			arm_smccc_smc(MTK_SIP_EMIMPU_CONTROL, MTK_EMIMPU_SET,
+				(region << 24) | start, (i << 24) | end,
+				new_apc, 0, 0, 0, &smc_res);
 		} else {
 			pr_debug("[EMI] don't need to set apc\n");
 			continue;
@@ -302,18 +284,21 @@ EXPORT_SYMBOL(emi_mpu_set_single_permission);
 
 int emi_mpu_clear_protection(struct emi_region_info_t *region_info)
 {
+	struct arm_smccc_res smc_res;
+
 	if (region_info->region > EMI_MPU_REGION_NUM) {
 		pr_info("[MPU] can not support region %u\n",
 			region_info->region);
 		return -1;
 	}
 
-	emi_mpu_smc_clear(region_info->region);
+	arm_smccc_smc(MTK_SIP_EMIMPU_CONTROL, MTK_EMIMPU_CLEAR,
+		region_info->region, 0, 0, 0, 0, 0, &smc_res);
 
 	return 0;
 }
 
-static ssize_t mpu_show(struct device_driver *driver, char *buf)
+static ssize_t mpu_config_show(struct device_driver *driver, char *buf)
 {
 	ssize_t ret = 0;
 	unsigned int i;
@@ -337,12 +322,12 @@ static ssize_t mpu_show(struct device_driver *driver, char *buf)
 #endif
 
 	for (region = show_region; region < EMI_MPU_REGION_NUM; region++) {
-		start = (unsigned long long)emi_mpu_smc_read(
-			EMI_MPU_SA(region));
+		start = (unsigned long long)emi_mpu_read_protection(
+			MTK_EMIMPU_READ_SA, region, 0);
 		start = (start << EMI_MPU_ALIGN_BITS) + DRAM_OFFSET;
 
-		end = (unsigned long long)emi_mpu_smc_read(
-			EMI_MPU_EA(region));
+		end = (unsigned long long)emi_mpu_read_protection(
+			MTK_EMIMPU_READ_EA, region, 0);
 		end = (end << EMI_MPU_ALIGN_BITS) + DRAM_OFFSET;
 
 		ret += snprintf(buf + ret, PAGE_SIZE - ret,
@@ -352,7 +337,8 @@ static ssize_t mpu_show(struct device_driver *driver, char *buf)
 			return strlen(buf);
 
 		for (i = 0; i < EMI_MPU_DGROUP_NUM; i++) {
-			apc = emi_mpu_smc_read(EMI_MPU_APC(region, i));
+			apc = emi_mpu_read_protection(
+				MTK_EMIMPU_READ_APC, region, i);
 			ret += snprintf(buf + ret, PAGE_SIZE - ret,
 				"%s, %s, %s, %s\n%s, %s, %s, %s\n\n",
 				permission[(apc >> 0) & 0x7],
@@ -371,8 +357,8 @@ static ssize_t mpu_show(struct device_driver *driver, char *buf)
 	return strlen(buf);
 }
 
-static ssize_t mpu_store(
-	struct device_driver *driver, const char *buf, size_t count)
+static ssize_t mpu_config_store
+	(struct device_driver *driver, const char *buf, size_t count)
 {
 	char *command;
 	char *backup_command;
@@ -390,7 +376,7 @@ static ssize_t mpu_store(
 		return count;
 	}
 
-	pr_info("[MPU] mpu_store: %s\n", buf);
+	pr_info("[MPU] store: %s\n", buf);
 
 	command = kmalloc((size_t) EMI_MPU_MAX_CMD_LEN, GFP_KERNEL);
 	backup_command = command;
@@ -492,7 +478,7 @@ static ssize_t mpu_store(
 			emi_mpu_clear_protection(&region_info);
 		}
 	} else
-		pr_info("[MPU] unknown mpu_store command\n");
+		pr_info("[MPU] unknown store command\n");
 
 mpu_store_end:
 	kfree(backup_command);
@@ -500,16 +486,15 @@ mpu_store_end:
 	return count;
 }
 
-DRIVER_ATTR(mpu_config, 0644, mpu_show, mpu_store);
+static DRIVER_ATTR_RW(mpu_config);
 
 #if ENABLE_AP_REGION
 static void protect_ap_region(void)
 {
 	struct emi_region_info_t region_info;
 
-	region_info.start = (unsigned long long)DRAM_OFFSET;
-	region_info.end = (unsigned long long)DRAM_OFFSET +
-		get_max_DRAM_size();
+	region_info.start = (unsigned long long)memblock_start_of_DRAM();
+	region_info.end = (unsigned long long)memblock_end_of_DRAM() - 1;
 	region_info.region = AP_REGION_ID;
 	set_ap_region_permission(region_info.apc);
 
@@ -520,12 +505,12 @@ static void protect_ap_region(void)
 #ifdef ENABLE_MPU_SLVERR
 static void enable_slverr(void)
 {
-	unsigned int value;
+	struct arm_smccc_res smc_res;
 	unsigned int domain;
 
 	for (domain = 0; domain < EMI_MPU_DOMAIN_NUM; domain++) {
-		value = emi_mpu_smc_read(EMI_MPU_CTRL_D(domain));
-		emi_mpu_smc_write(EMI_MPU_CTRL_D(domain), value | 0x2);
+		arm_smccc_smc(MTK_SIP_EMIMPU_CONTROL, MTK_EMIMPU_SLVERR,
+			i, 0, 0, 0, 0, 0, &smc_res);
 	}
 }
 #endif
@@ -548,6 +533,10 @@ void mpu_init(struct platform_driver *emi_ctrl, struct platform_device *pdev)
 
 	CEN_EMI_BASE = mt_cen_emi_base_get();
 
+#ifdef MPU_BYPASS
+	bypass_init(&init_flag);
+#endif
+
 	if (!check_violation_cb)
 		check_violation_cb = check_violation;
 	if (readl(IOMEM(EMI_MPUS))) {
@@ -555,10 +544,6 @@ void mpu_init(struct platform_driver *emi_ctrl, struct platform_device *pdev)
 		check_violation_cb();
 	} else
 		clear_violation();
-
-#ifdef MPU_BYPASS
-	bypass_init(&init_flag);
-#endif
 
 	if (node) {
 		mpu_irq = irq_of_parse_and_map(node, MPU_IRQ_INDEX);

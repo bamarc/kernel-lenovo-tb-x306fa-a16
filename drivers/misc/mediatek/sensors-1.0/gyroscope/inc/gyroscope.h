@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __GYROSCOPE_H__
@@ -44,13 +36,6 @@
 #ifndef TRUE
 #define TRUE (1)
 #endif
-
-#define GYRO_TAG					"<GYROSCOPE> "
-#define GYRO_FUN(f)				pr_debug(GYRO_TAG"%s\n", __func__)
-#define GYRO_PR_ERR(fmt, args...)	pr_err(GYRO_TAG fmt, ##args)
-#define GYRO_LOG(fmt, args...)	pr_debug(GYRO_TAG fmt, ##args)
-#define GYRO_VER(fmt, args...)  pr_debug(GYRO_TAG fmt, ##args)
-#define GYRO_INFO(fmt, args...)  pr_info(GYRO_TAG fmt, ##args)
 
 #define OP_GYRO_DELAY 0X01
 #define OP_GYRO_ENABLE 0X02

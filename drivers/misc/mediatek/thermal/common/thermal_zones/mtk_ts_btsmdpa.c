@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
+
 
 #include <linux/version.h>
 #include <linux/kernel.h>
@@ -32,11 +25,14 @@
 #include <linux/uidgid.h>
 #include <tmp_bts.h>
 #include <linux/slab.h>
-
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+#include <linux/iio/consumer.h>
+#endif
 /*=============================================================
  *Weak functions
  *=============================================================
  */
+#if !defined(CONFIG_MEDIATEK_MT6577_AUXADC)
 int __attribute__ ((weak))
 IMM_IsAdcInitReady(void)
 {
@@ -50,6 +46,7 @@ IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return -1;
 }
+#endif
 /*=============================================================
  */
 static kuid_t uid = KUIDT_INIT(0);
@@ -94,14 +91,17 @@ static int polling_factor2 = 10000;
 #define mtkts_btsmdpa_dprintk(fmt, args...)   \
 do {                                    \
 	if (mtkts_btsmdpa_debug_log) {                \
-		pr_debug("[Thermal/TZ/BTSMDPA]" fmt, ##args); \
+		pr_notice("[Thermal/TZ/BTSMDPA]" fmt, ##args); \
 	}                                   \
 } while (0)
 
 #define mtkts_btsmdpa_printk(fmt, args...) \
-pr_debug("[Thermal/TZ/BTSMDPA]" fmt, ##args)
+pr_notice("[Thermal/TZ/BTSMDPA]" fmt, ##args)
 
 
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+struct iio_channel *thermistor_ch1;
+#endif
 
 /* #define INPUT_PARAM_FROM_USER_AP */
 
@@ -255,28 +255,6 @@ static struct BTSMDPA_TEMPERATURE BTSMDPA_Temperature_Table3[] = {
 	{60, 2970}		/* FIX_ME */
 };
 
-#if 0
-/* AP_NTC_10 */
-static struct BTSMDPA_TEMPERATURE BTSMDPA_Temperature_Table4[] = {
-	{-20, 68237},
-	{-15, 53650},
-	{-10, 42506},
-	{-5, 33892},
-	{0, 27219},
-	{5, 22021},
-	{10, 17926},
-	{15, 14674},
-	{20, 12081},
-	{25, 10000},
-	{30, 8315},
-	{35, 6948},
-	{40, 5834},
-	{45, 4917},
-	{50, 4161},
-	{55, 3535},
-	{60, 3014}
-};
-#else
 /* AP_NTC_10(TSM0A103F34D1RZ) */
 static struct BTSMDPA_TEMPERATURE BTSMDPA_Temperature_Table4[] = {
 	{-40, 188500},
@@ -314,7 +292,6 @@ static struct BTSMDPA_TEMPERATURE BTSMDPA_Temperature_Table4[] = {
 	{120, 599},
 	{125, 534}
 };
-#endif
 
 /* AP_NTC_47 */
 static struct BTSMDPA_TEMPERATURE BTSMDPA_Temperature_Table5[] = {
@@ -495,8 +472,8 @@ static __s16 mtkts_btsmdpa_thermistor_conver_temp(__s32 Res)
 	__s32 TAP_Value = -200, TMP1 = 0, TMP2 = 0;
 
 	asize = (ntc_tbl_size / sizeof(struct BTSMDPA_TEMPERATURE));
-	/* mtkts_btsmdpa_dprintk("mtkts_btsmdpa_thermistor_conver_temp() :
-	 * asize = %d, Res = %d\n",asize,Res);
+	/* mtkts_btsmdpa_dprintk("%s() :
+	 * asize = %d, Res = %d\n", __func__,asize,Res);
 	 */
 	if (Res >= BTSMDPA_Temperature_Table[0].TemperatureR) {
 		TAP_Value = -40;	/* min */
@@ -511,11 +488,11 @@ static __s16 mtkts_btsmdpa_thermistor_conver_temp(__s32 Res)
 
 		for (i = 0; i < asize; i++) {
 			if (Res >= BTSMDPA_Temperature_Table[i].TemperatureR) {
-				RES2 = BTSMDPA_Temperature_Table[i].
-								TemperatureR;
+				RES2 = BTSMDPA_Temperature_Table[i]
+					.TemperatureR;
 
-				TMP2 = BTSMDPA_Temperature_Table[i].
-								BTSMDPA_Temp;
+				TMP2 = BTSMDPA_Temperature_Table[i]
+					.BTSMDPA_Temp;
 				/* mtkts_btsmdpa_dprintk("%d :i=%d, RES2 = %d,
 				 * TMP2 = %d\n",__LINE__,i,RES2,TMP2);
 				 */
@@ -532,26 +509,26 @@ static __s16 mtkts_btsmdpa_thermistor_conver_temp(__s32 Res)
 								/ (RES1 - RES2);
 	}
 
-#if 0
+
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : TAP_Value = %d\n",
+			"%s() : TAP_Value = %d\n", __func__,
 			TAP_Value);
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : Res = %d\n",
+			"%s() : Res = %d\n", __func__,
 			Res);
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : RES1 = %d\n",
+			"%s() : RES1 = %d\n", __func__,
 			RES1);
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : RES2 = %d\n",
+			"%s() : RES2 = %d\n", __func__,
 			RES2);
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : TMP1 = %d\n",
+			"%s() : TMP1 = %d\n", __func__,
 			TMP1);
 	mtkts_btsmdpa_dprintk(
-			"mtkts_btsmdpa_thermistor_conver_temp() : TMP2 = %d\n",
+			"%s() : TMP2 = %d\n", __func__,
 			TMP2);
-#endif
+
 
 	return TAP_Value;
 }
@@ -599,10 +576,30 @@ static __s16 mtk_ts_btsmdpa_volt_to_temp(__u32 dwVolt)
 
 static int get_hw_btsmdpa_temp(void)
 {
-
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+	int val = 0;
+	int ret = 0, output;
+#else
 	int ret = 0, data[4], i, ret_value = 0, ret_temp = 0, output;
 	int times = 1, Channel = g_RAP_ADC_channel; /* 6752=0(AUX_IN1_NTC) */
 	static int valid_temp;
+#endif
+
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+	ret = iio_read_channel_processed(thermistor_ch1, &val);
+	mtkts_btsmdpa_dprintk("%s val=%d\n", __func__, val);
+
+	if (ret < 0) {
+		mtkts_btsmdpa_printk("IIO channel read failed %d\n", ret);
+		return ret;
+	}
+
+	/* NOT need to do the conversion "val * 1500 / 4096" */
+	/* iio_read_channel_processed can get mV immediately */
+	ret = val;
+
+#else
+
 #if defined(APPLY_AUXADC_CALI_DATA)
 	int auxadc_cali_temp;
 #endif
@@ -666,6 +663,8 @@ static int get_hw_btsmdpa_temp(void)
 #else
 	ret = ret * 1500 / 4096;
 #endif
+#endif /*CONFIG_MEDIATEK_MT6577_AUXADC*/
+
 	/* ret = ret*1800/4096;//82's ADC power */
 	mtkts_btsmdpa_dprintk("APtery output mV = %d\n", ret);
 	output = mtk_ts_btsmdpa_volt_to_temp(ret);
@@ -715,7 +714,7 @@ int mtkts_btsmdpa_get_hw_temp(void)
 	if (t_ret > 40000)	/* abnormal high temp */
 		mtkts_btsmdpa_printk("T_btsmdpa=%d\n", t_ret);
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_get_hw_temp] T_btsmdpa, %d\n",
+	mtkts_btsmdpa_dprintk("[%s] T_btsmdpa, %d\n", __func__,
 									t_ret);
 	return t_ret;
 }
@@ -744,45 +743,45 @@ static int mtkts_btsmdpa_bind(struct thermal_zone_device *thermal,
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] %s\n", cdev->type);
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__, cdev->type);
 	} else {
 		return 0;
 	}
 
 	if (mtk_thermal_zone_bind_cooling_device(thermal, table_val, cdev)) {
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_bind] error binding cooling dev\n");
+			"[%s] error binding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_bind] binding OK, %d\n",
+	mtkts_btsmdpa_dprintk("[%s] binding OK, %d\n", __func__,
 								table_val);
 	return 0;
 }
@@ -794,54 +793,54 @@ static int mtkts_btsmdpa_unbind(struct thermal_zone_device *thermal,
 
 	if (!strcmp(cdev->type, g_bind0)) {
 		table_val = 0;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind1)) {
 		table_val = 1;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind2)) {
 		table_val = 2;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind3)) {
 		table_val = 3;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind4)) {
 		table_val = 4;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind5)) {
 		table_val = 5;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind6)) {
 		table_val = 6;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind7)) {
 		table_val = 7;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind8)) {
 		table_val = 8;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else if (!strcmp(cdev->type, g_bind9)) {
 		table_val = 9;
-		mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] %s\n",
+		mtkts_btsmdpa_dprintk("[%s] %s\n", __func__,
 								cdev->type);
 	} else
 		return 0;
 
 	if (thermal_zone_unbind_cooling_device(thermal, table_val, cdev)) {
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_unbind] error unbinding cooling dev\n");
+			"[%s] error unbinding cooling dev\n", __func__);
 		return -EINVAL;
 	}
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unbind] unbinding OK\n");
+	mtkts_btsmdpa_dprintk("[%s] unbinding OK\n", __func__);
 	return 0;
 }
 
@@ -898,7 +897,8 @@ static int mtkts_btsmdpa_read(struct seq_file *m, void *v)
 {
 
 	seq_printf(m,
-		"[mtkts_btsmdpa_read] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,\n",
+		"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,trip_3_temp=%d,\n",
+		__func__,
 		trip_temp[0], trip_temp[1], trip_temp[2], trip_temp[3]);
 
 	seq_printf(m,
@@ -991,7 +991,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 
 		down(&sem_mutex);
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_write] mtkts_btsmdpa_unregister_thermal\n");
+			"[%s] mtkts_btsmdpa_unregister_thermal\n", __func__);
 
 		mtkts_btsmdpa_unregister_thermal();
 
@@ -1002,7 +1002,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 					"Bad argument");
 			#endif
 			mtkts_btsmdpa_dprintk(
-				"[mtkts_btsmdpa_write] bad argument\n");
+				"[%s] bad argument\n", __func__);
 
 			kfree(ptr_btsmdpa_data);
 			up(&sem_mutex);
@@ -1030,7 +1030,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		}
 
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_write] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,",
+			"[%s] g_THERMAL_TRIP_0=%d,g_THERMAL_TRIP_1=%d,",
+			__func__,
 			g_THERMAL_TRIP[0], g_THERMAL_TRIP[1]);
 
 		mtkts_btsmdpa_dprintk(
@@ -1048,7 +1049,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			g_THERMAL_TRIP[8], g_THERMAL_TRIP[9]);
 
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_write] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,",
+			"[%s] cooldev0=%s,cooldev1=%s,cooldev2=%s,cooldev3=%s,",
+			__func__,
 			g_bind0, g_bind1, g_bind2, g_bind3);
 
 		mtkts_btsmdpa_dprintk(
@@ -1061,7 +1063,8 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		interval = ptr_btsmdpa_data->time_msec / 1000;
 
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_write] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,",
+			"[%s] trip_0_temp=%d,trip_1_temp=%d,trip_2_temp=%d,",
+			__func__,
 			trip_temp[0], trip_temp[1], trip_temp[2]);
 
 		mtkts_btsmdpa_dprintk(
@@ -1074,7 +1077,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 			trip_temp[8], trip_temp[9], interval * 1000);
 
 		mtkts_btsmdpa_dprintk(
-			"[mtkts_btsmdpa_write] mtkts_btsmdpa_register_thermal\n");
+			"[%s] mtkts_btsmdpa_register_thermal\n", __func__);
 		mtkts_btsmdpa_register_thermal();
 		up(&sem_mutex);
 
@@ -1084,7 +1087,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 		return count;
 	}
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_write] bad argument\n");
+	mtkts_btsmdpa_dprintk("[%s] bad argument\n", __func__);
 	#ifdef CONFIG_MTK_AEE_FEATURE
 	aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_DEFAULT,
 					"mtkts_btsmdpa_write", "Bad argument");
@@ -1134,22 +1137,6 @@ void mtkts_btsmdpa_prepare_table(int table_num)
 	pr_notice("[Thermal/TZ/BTSMDPA] %s table_num=%d\n",
 						__func__, table_num);
 
-#if 0
-	{
-		int i = 0;
-
-		for (i = 0; i < (ntc_tbl_size
-					/ sizeof(struct BTSMDPA_TEMPERATURE));
-		     i++) {
-			pr_notice(
-				"BTSMDPA_Temperature_Table[%d].APteryTemp =%d\n",
-				i, BTSMDPA_Temperature_Table[i].BTSMDPA_Temp);
-			pr_notice(
-				"BTSMDPA_Temperature_Table[%d].TemperatureR=%d\n",
-				i, BTSMDPA_Temperature_Table[i].TemperatureR);
-		}
-	}
-#endif
 }
 
 static int mtkts_btsmdpa_param_read(struct seq_file *m, void *v)
@@ -1196,7 +1183,7 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
 	ptr_param_data->desc[len] = '\0';
 
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_write]\n");
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
 
 
 
@@ -1290,34 +1277,10 @@ struct file *file, const char __user *buffer, size_t count, loff_t *data)
  * }
  */
 
-#if 0
-static void mtkts_btsmdpa_cancel_thermal_timer(void)
-{
-	/* cancel timer
-	 * mtkts_btsmdpa_printk("mtkts_btsmdpa_cancel_thermal_timer\n");
-	 *
-	 * stop thermal framework polling when entering deep idle
-	 * if (thz_dev)
-	 *	cancel_delayed_work(&(thz_dev->poll_queue));
-	 */
-}
-
-
-static void mtkts_btsmdpa_start_thermal_timer(void)
-{
-	/* mtkts_btsmdpa_printk("mtkts_btsmdpa_start_thermal_timer\n");
-	 * resume thermal framework polling when leaving deep idle
-	 * if (thz_dev != NULL && interval != 0)
-	 *	mod_delayed_work(system_freezable_power_efficient_wq,
-	 *			&(thz_dev->poll_queue), round_jiffies(
-	 *			msecs_to_jiffies(3000)));
-	 */
-}
-#endif
 
 static int mtkts_btsmdpa_register_thermal(void)
 {
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_register_thermal]\n");
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
 
 	/* trips : trip 0~1 */
 	thz_dev = mtk_thermal_zone_device_register("mtktsbtsmdpa", num_trip,
@@ -1336,7 +1299,7 @@ static int mtkts_btsmdpa_register_thermal(void)
 /* } */
 static void mtkts_btsmdpa_unregister_thermal(void)
 {
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_unregister_thermal]\n");
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
 
 	if (thz_dev) {
 		mtk_thermal_zone_device_unregister(thz_dev);
@@ -1373,13 +1336,104 @@ static const struct file_operations mtkts_btsmdpa_param_fops = {
 	.release = single_release,
 };
 
-static int __init mtkts_btsmdpa_init(void)
+
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+static int mtkts_btsmdpa_probe(struct platform_device *pdev)
 {
 	struct proc_dir_entry *entry = NULL;
 	struct proc_dir_entry *mtkts_btsmdpa_dir = NULL;
+	int err = 0;
+	int ret = 0;
 
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_init]\n");
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
 
+
+	if (!pdev->dev.of_node) {
+		mtkts_btsmdpa_printk("[%s]Only DT based supported\n",
+		__func__);
+		return -ENODEV;
+	}
+
+	thermistor_ch1 = devm_kzalloc(&pdev->dev, sizeof(*thermistor_ch1),
+		GFP_KERNEL);
+	if (!thermistor_ch1)
+		return -ENOMEM;
+
+	thermistor_ch1 = iio_channel_get(&pdev->dev, "thermistor-ch1");
+	ret = IS_ERR(thermistor_ch1);
+	if (ret) {
+		mtkts_btsmdpa_printk("[%s] fail to get auxadc iio ch0: %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	/* setup default table */
+	mtkts_btsmdpa_prepare_table(g_RAP_ntc_table);
+
+	mtkts_btsmdpa_dir = mtk_thermal_get_proc_drv_therm_dir_entry();
+	if (!mtkts_btsmdpa_dir) {
+		mtkts_btsmdpa_dprintk(
+			"[%s]: mkdir /proc/driver/thermal failed\n",
+			__func__);
+	} else {
+		entry = proc_create("tzbtspa", 0664, mtkts_btsmdpa_dir,
+				&mtkts_btsmdpa_fops);
+		if (entry)
+			proc_set_user(entry, uid, gid);
+
+	entry = proc_create("tzbtspa_param", 0664, mtkts_btsmdpa_dir,
+				&mtkts_btsmdpa_param_fops);
+		if (entry)
+			proc_set_user(entry, uid, gid);
+	}
+
+	mtkts_btsmdpa_register_thermal();
+	return err;
+}
+
+#ifdef CONFIG_OF
+const struct of_device_id mt_thermistor_of_match2[2] = {
+	{.compatible = "mediatek,mtboard-thermistor2",},
+	{},
+};
+#endif
+
+#define THERMAL_THERMISTOR_NAME    "mtboard-thermistor2"
+static struct platform_driver mtk_thermal_btsmdpa_driver = {
+	.remove = NULL,
+	.shutdown = NULL,
+	.probe = mtkts_btsmdpa_probe,
+	.suspend = NULL,
+	.resume = NULL,
+	.driver = {
+		.name = THERMAL_THERMISTOR_NAME,
+#ifdef CONFIG_OF
+		.of_match_table = mt_thermistor_of_match2,
+#endif
+	},
+};
+#endif /*CONFIG_MEDIATEK_MT6577_AUXADC*/
+
+static int __init mtkts_btsmdpa_init(void)
+{
+
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+	int err = 0;
+#else
+	struct proc_dir_entry *entry = NULL;
+	struct proc_dir_entry *mtkts_btsmdpa_dir = NULL;
+#endif
+
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
+
+
+#if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+	err = platform_driver_register(&mtk_thermal_btsmdpa_driver);
+	if (err) {
+		mtkts_btsmdpa_printk("thermal driver callback register failed.\n");
+		return err;
+	}
+#else
 	/* setup default table */
 	mtkts_btsmdpa_prepare_table(g_RAP_ntc_table);
 
@@ -1400,20 +1454,14 @@ static int __init mtkts_btsmdpa_init(void)
 	}
 
 	mtkts_btsmdpa_register_thermal();
-#if 0
-	mtkTTimer_register("mtktsbtsmdpa", mtkts_btsmdpa_start_thermal_timer,
-					mtkts_btsmdpa_cancel_thermal_timer);
 #endif
 	return 0;
 }
 
 static void __exit mtkts_btsmdpa_exit(void)
 {
-	mtkts_btsmdpa_dprintk("[mtkts_btsmdpa_exit]\n");
+	mtkts_btsmdpa_dprintk("[%s]\n", __func__);
 	mtkts_btsmdpa_unregister_thermal();
-#if 0
-	mtkTTimer_unregister("mtktsbtsmdpa");
-#endif
 	/* mtkts_btsmdpa_unregister_cooler(); */
 }
 

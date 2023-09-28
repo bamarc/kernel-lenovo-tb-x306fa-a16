@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #ifndef __MTK_STATIC_POWER_MTK6761_H__
@@ -30,16 +22,16 @@
 #define T_OF_FUSE 30
 
 /* devinfo offset for each bank */
-#define DEVINFO_IDX_L 136 /* 07B8 */
-#define DEVINFO_IDX_LL 136 /* 07B8 */
-#define DEVINFO_IDX_CCI 136 /* 07B8 NEED FIXED NO VALUE ON FILE */
-#define DEVINFO_IDX_GPU 137 /* 07BC */
-#define DEVINFO_IDX_VCORE 137 /* 07BC */
-#define DEVINFO_IDX_VMD 137 /* 07BC */
-#define DEVINFO_IDX_MODEM 137 /* 07BC */
-#define DEVINFO_IDX_VSRAM_CCI 135 /* 07B4 */
-#define DEVINFO_IDX_VSRAM_GPU 135 /* 07B4 */
-#define DEVINFO_IDX_VSRAM_OTHERS 135 /* 07B4 */
+#define DEVINFO_IDX_L 0x220 /* 07B8 */
+#define DEVINFO_IDX_LL 0x220 /* 07B8 */
+#define DEVINFO_IDX_CCI 0x220 /* 07B8 NEED FIXED NO VALUE ON FILE */
+#define DEVINFO_IDX_GPU 0x224 /* 07BC */
+#define DEVINFO_IDX_VCORE 0x224 /* 07BC */
+#define DEVINFO_IDX_VMD 0x224 /* 07BC */
+#define DEVINFO_IDX_MODEM 0x224 /* 07BC */
+#define DEVINFO_IDX_VSRAM_CCI 0x21c /* 07B4 */
+#define DEVINFO_IDX_VSRAM_GPU 0x21c /* 07B4 */
+#define DEVINFO_IDX_VSRAM_OTHERS 0x21c /* 07B4 */
 
 #define DEVINFO_OFF_L 8
 #define DEVINFO_OFF_LL 8
@@ -66,10 +58,6 @@
 
 
 enum {
-#if 0
-	MTK_SPOWER_CPUL,
-	MTK_SPOWER_CPUL_CLUSTER,
-#endif
 	MTK_SPOWER_CPULL,
 	MTK_SPOWER_CPULL_CLUSTER,
 	MTK_SPOWER_CCI,
@@ -84,9 +72,6 @@ enum {
 };
 
 enum {
-#if 0
-	MTK_L_LEAKAGE,
-#endif
 	MTK_LL_LEAKAGE,
 	MTK_CCI_LEAKAGE,
 	MTK_GPU_LEAKAGE,

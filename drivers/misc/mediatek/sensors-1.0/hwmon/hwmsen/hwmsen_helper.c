@@ -1,20 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
- */
-
-/*
- * Copyright(C)2014 MediaTek Inc.
- * Modification based on code covered by the below mentioned copyright
- * and/or permission notice(S).
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "<HWMSEN> "fmt
@@ -193,7 +179,8 @@ EXPORT_SYMBOL_GPL(hwmsen_read_block);
 /*----------------------------------------------------------------------------*/
 int hwmsen_write_block(struct i2c_client *client, u8 addr, u8 *data, u8 len)
 {
-	int err, idx, num;
+	int err;
+	u32 idx, num;
 	char buf[C_I2C_FIFO_SIZE];
 
 	if (!client)
@@ -315,7 +302,7 @@ void hwmsen_single_rw(struct i2c_client *client, struct hwmsen_reg *regs,
 		}
 	}
 	if (!err)
-		pr_debug("hwmsen_single_rw pass!!\n");
+		pr_debug("%s pass!!\n", __func__);
 }
 /*----------------------------------------------------------------------------*/
 EXPORT_SYMBOL_GPL(hwmsen_single_rw);
@@ -600,12 +587,16 @@ struct hwmsen_convert map[] = {
 /*----------------------------------------------------------------------------*/
 int hwmsen_get_convert(int direction, struct hwmsen_convert *cvt)
 {
+	unsigned int dir;
+
 	if (!cvt)
 		return -EINVAL;
-	else if (direction >= ARRAY_SIZE(map))
+	else if (direction < 0 || direction >= ARRAY_SIZE(map))
 		return -EINVAL;
+	else
+		dir = direction;
 
-	*cvt = map[direction];
+	*cvt = map[dir];
 	return 0;
 }
 /*----------------------------------------------------------------------------*/

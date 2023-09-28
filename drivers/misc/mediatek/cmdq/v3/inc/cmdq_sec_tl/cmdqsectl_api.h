@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #ifndef __CMDQSECTL_API_H__
@@ -19,7 +11,7 @@
 /* (not used)release resource in secure path per session */
 #define CMD_CMDQ_TL_RES_RELEASE	  2
 #define CMD_CMDQ_TL_CANCEL_TASK	  3
-/* create global resouce for secure path */
+/* create global resource for secure path */
 #define CMD_CMDQ_TL_PATH_RES_ALLOCATE 4
 /* destroy globacl resource for secure path */
 #define CMD_CMDQ_TL_PATH_RES_RELEASE  5

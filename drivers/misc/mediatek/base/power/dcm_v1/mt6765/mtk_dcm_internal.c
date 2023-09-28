@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #include <linux/of.h>
@@ -463,7 +455,7 @@ int dcm_big_core(int on)
 
 int dcm_stall_preset(int on)
 {
-	/* Not gen'ed as Bianco. Check if necessary.
+	/* Not gen'ed as MT6763. Check if necessary.
 	 * dcm_mcu_misccfg_mp_stall_dcm(on);
 	 */
 	reg_write(SYNC_DCM_CLUSTER_CONFIG, 0x063f0000);
@@ -712,43 +704,6 @@ void dcm_dump_regs(void)
 	REG_DUMP(CHN1_EMI_CHN_EMI_CONB);
 
 	/* Not gen'ed */
-#if 0
-	REG_DUMP(DRAMC_CH0_TOP1_DRAMC_PD_CTRL);
-	REG_DUMP(DRAMC_CH0_TOP1_CLKAR);
-	REG_DUMP(DRAMC_CH1_TOP1_DRAMC_PD_CTRL);
-	REG_DUMP(DRAMC_CH1_TOP1_CLKAR);
-
-	REG_DUMP(DRAMC_CH0_TOP0_MISC_CG_CTRL0);
-	REG_DUMP(DRAMC_CH0_TOP0_MISC_CG_CTRL2);
-	REG_DUMP(DRAMC_CH0_TOP0_MISC_CTRL3);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU1_B0_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU1_B1_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU1_CA_CMD8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU2_B0_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU2_B1_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU2_CA_CMD8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU3_B0_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU3_B1_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU3_CA_CMD8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU4_B0_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU4_B1_DQ8);
-	REG_DUMP(DRAMC_CH0_TOP0_SHU4_CA_CMD8);
-	REG_DUMP(DRAMC_CH1_TOP0_MISC_CG_CTRL0);
-	REG_DUMP(DRAMC_CH1_TOP0_MISC_CG_CTRL2);
-	REG_DUMP(DRAMC_CH1_TOP0_MISC_CTRL3);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU1_B0_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU1_B1_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU1_CA_CMD8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU2_B0_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU2_B1_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU2_CA_CMD8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU3_B0_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU3_B1_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU3_CA_CMD8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU4_B0_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU4_B1_DQ8);
-	REG_DUMP(DRAMC_CH1_TOP0_SHU4_CA_CMD8);
-#endif
 }
 
 #ifdef CONFIG_HOTPLUG_CPU
@@ -839,18 +794,6 @@ void dcm_set_hotplug_nb(void)
 		dcm_pr_info("[%s]: fail to register_cpu_notifier\n", __func__);
 #endif /* #ifdef CONFIG_HOTPLUG_CPU */
 }
-
-#if 0 /* Add API to mtk_secure_api.h if necessary. */
-int dcm_smc_get_cnt(int type_id)
-{
-	return dcm_smc_read_cnt(type_id);
-}
-
-void dcm_smc_msg_send(unsigned int msg)
-{
-	dcm_smc_msg(msg);
-}
-#endif
 
 short dcm_get_cpu_cluster_stat(void)
 {

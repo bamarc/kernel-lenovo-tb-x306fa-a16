@@ -18,5 +18,5 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/dramc/
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/emi/$(MTK_PLATFORM)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/emi/submodule
 
-obj-$(CONFIG_MTK_DRAMC) := mtk_dramc.o
-ccflags-$(CONFIG_MTK_DRAMC) += -DDEBUG
+obj-y := mtk_dramc.o
+ccflags-y += -DDEBUG

@@ -1,27 +1,9 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
-
- * Copyright (C) 2018 MediaTek Inc.
-
+ * mtk-dsp-common.h --  Mediatek ADSP dmemory control
  *
-
- * This program is free software; you can redistribute it and/or modify
-
- * it under the terms of the GNU General Public License version 2 as
-
- * published by the Free Software Foundation.
-
- *
-
- * This program is distributed in the hope that it will be useful,
-
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
-
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
-
+ * Copyright (c) 2018 MediaTek Inc.
  * Author: Chipeng <Chipeng.chang@mediatek.com>
-
  */
 
 #ifndef AUDIO_DSP_COMMON_H
@@ -58,8 +40,8 @@ do { \
 #endif
 
 /* wake lock relate*/
-#define aud_wake_lock_init(ws, name) wakeup_source_init(ws, name)
-#define aud_wake_lock_destroy(ws) wakeup_source_trash(ws)
+#define aud_wake_lock_init(dev, name) wakeup_source_register(dev, name)
+#define aud_wake_lock_destroy(ws) wakeup_source_destroy(ws)
 #define aud_wake_lock(ws) __pm_stay_awake(ws)
 #define aud_wake_unlock(ws) __pm_relax(ws)
 
@@ -113,6 +95,7 @@ int mtk_adsp_genpool_free_memory(unsigned char **vaddr,
 				 size_t *size, int id);
 int afe_get_pcmdir(int dir, struct audio_hw_buffer buf);
 int get_dsp_task_attr(int dsp_id, int task_attr);
+int get_dsp_task_id_from_str(const char *task_name);
 
 int audio_set_dsp_afe(struct mtk_base_afe *afe);
 struct mtk_base_afe *get_afe_base(void);

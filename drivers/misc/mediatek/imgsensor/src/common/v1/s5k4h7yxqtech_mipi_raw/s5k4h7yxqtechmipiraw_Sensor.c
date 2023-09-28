@@ -85,7 +85,7 @@ static imgsensor_info_struct imgsensor_info = {
 	.cap1 = {
 		.pclk = 280000000,
 		.linelength = 3688,
-		.framelength = 2530*2,
+		.framelength = 5060,
 		.startx = 0,
 		.starty = 0,
 		.grabwindow_width = 3264,
@@ -146,7 +146,7 @@ static imgsensor_info_struct imgsensor_info = {
 	.min_shutter = 4,
 	.max_frame_length = 0xffff,
 	.ae_shut_delay_frame = 0,
-	.ae_sensor_gain_delay_frame = 0,
+	.ae_sensor_gain_delay_frame =0,
 	.ae_ispGain_delay_frame = 2,
 	.ihdr_support = 0,	     //1, support; 0,not support
 	.ihdr_le_firstline = 0,  //1,le first ; 0, se first
@@ -188,7 +188,7 @@ static imgsensor_struct imgsensor = {
 
 /* Sensor output window information */
 static struct SENSOR_WINSIZE_INFO_STRUCT imgsensor_winsize_info[5] = {
- { 3264, 2448, 0,   0,   3264, 2448, 1632, 1224, 0000, 0000, 1632, 1224,	0,	0, 1632, 1224}, // Preview
+ { 3264, 2448, 0,   0,   3264, 2448, 3264, 2448, 0000, 0000, 3264, 2448,	0,	0, 1632, 1224}, // Preview
  { 3264, 2448, 0,   0,   3264, 2448, 3264, 2448, 0000, 0000, 3264, 2448,	0,	0, 3264, 2448}, // capture
  { 3264, 2448, 0,   0,   3264, 2448, 3264, 2448, 0000, 0000, 3264, 2448,	0,	0, 3264, 2448}, // video
  { 3264, 2448, 0,   0,   3264, 2448, 640,  480,  0000, 0000, 640,  480,	    0,	0, 640,  480},  //hight speed video
@@ -860,6 +860,7 @@ static kal_uint16 addr_data_pair_capture_s5k4h7[] = {
 };
 
 static void capture_setting(kal_uint16 currefps)
+
 {
 	pr_info("E! currefps:%d\n", currefps);
 	if (currefps == 150) {
@@ -1425,6 +1426,7 @@ static kal_uint32 capture(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
 		imgsensor.min_frame_length = imgsensor_info.cap2.framelength;
 		imgsensor.autoflicker_en = KAL_FALSE;
 	}
+
 	spin_unlock(&imgsensor_drv_lock);
 
 	capture_setting(imgsensor.current_fps);
@@ -1917,30 +1919,30 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			*feature_para_len=4;
 			break;
 		case SENSOR_FEATURE_GET_MIPI_PIXEL_RATE:
-			switch (*feature_data) {
-			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
-				*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
-					imgsensor_info.cap.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
-				*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
-					imgsensor_info.normal_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
-				*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
-					imgsensor_info.hs_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_SLIM_VIDEO:
-				*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
-					imgsensor_info.slim_video.mipi_pixel_rate;
-				break;
-			case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
-			default:
-				*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
-					imgsensor_info.pre.mipi_pixel_rate;
-				break;
-			}
-			break;
+                        switch (*feature_data) {
+                        case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
+                                *(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+                                        imgsensor_info.cap.mipi_pixel_rate;
+                                break;
+                        case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
+                                *(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+                                        imgsensor_info.normal_video.mipi_pixel_rate;
+                                break;
+                        case MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO:
+                                *(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+                                        imgsensor_info.hs_video.mipi_pixel_rate;
+                                break;
+                        case MSDK_SCENARIO_ID_SLIM_VIDEO:
+                                *(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+                                        imgsensor_info.slim_video.mipi_pixel_rate;
+                                break;
+                        case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
+                        default:
+                                *(MUINT32 *)(uintptr_t)(*(feature_data + 1)) =
+                                        imgsensor_info.pre.mipi_pixel_rate;
+                                break;
+                        }
+                        break;
 		case SENSOR_FEATURE_SET_ESHUTTER:
 			set_shutter(*feature_data);
 			break;

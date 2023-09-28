@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #include <linux/kernel.h>
@@ -34,12 +27,13 @@
 #include <linux/uaccess.h>
 #include <linux/highmem.h>
 #include <asm/setup.h>
-#include <mt-plat/mtk_io.h>
 #include <mt-plat/sync_write.h>
-#include <mt-plat/mtk_meminfo.h>
 #include <mt-plat/mtk_chip.h>
+#ifdef CONFIG_MTK_AEE_FEATURE
 #include <mt-plat/aee.h>
+#endif
 
+#include <dramc_io.h>
 #include "mtk_dramc.h"
 #include "dramc.h"
 
@@ -47,7 +41,6 @@
 #define DRAM_R0_MEMTEST_RESERVED_KEY "reserve-memory-dram_r0_memtest"
 #define DRAM_R1_MEMTEST_RESERVED_KEY "reserve-memory-dram_r1_memtest"
 #include <linux/of_reserved_mem.h>
-#include <mt-plat/mtk_memcfg.h>
 #endif
 
 #ifdef DRAMC_MEMTEST_DEBUG_SUPPORT
@@ -389,9 +382,6 @@ static ssize_t read_dram_addr_write(struct file *file,
 		sz = simple_write_to_buffer(buf, sizeof(buf), offset,
 			user_buf, len);
 
-		if (sz < 0)
-			return sz;
-
 		if (sz != len)
 			return -EIO;
 
@@ -461,8 +451,9 @@ static ssize_t test_result_read(struct file *file,
 		if (test_fail_region[FAIL_REGION_VIRT])
 			sz2 += snprintf(buf + sz2, sizeof(buf) - sz2,
 					"virtual\n");
-
+#ifdef CONFIG_MTK_AEE_FEATURE
 		aee_kernel_warning("DRAM_MEMTEST", buf);
+#endif
 	}
 
 	return simple_read_from_buffer(user_buf, len, offset, buf, sz);
@@ -477,9 +468,6 @@ static ssize_t test_result_write(struct file *file,
 	int ret, sz, region;
 
 	sz =  simple_write_to_buffer(buf, sizeof(buf), offset, user_buf, len);
-
-	if (sz < 0)
-		return sz;
 
 	if (sz != len)
 		return -EIO;
@@ -536,30 +524,30 @@ static phys_addr_t memtest_user_v2p(unsigned long va)
 	phys_addr_t pa;
 
 	if (current == NULL) {
-		pr_info("warning: memtest_user_v2p, current is NULL!\n");
+		pr_info("warning: memorytest_user_v2p, current is NULL!\n");
 		return 0;
 	}
 	if (current->mm == NULL) {
-		pr_info("warning: memtest_user_v2p, current->mm is NULL!\n");
+		pr_info("warning: memorytest_user_v2p, current->mm is NULL!\n");
 		pr_info("tgid=0x%x, name=%s\n", current->tgid, current->comm);
 		return 0;
 	}
 
 	pgd = pgd_offset(current->mm, va);       /* what is tsk->mm */
 	if (pgd_none(*pgd) || pgd_bad(*pgd)) {
-		pr_info("memtest_user_v2p, va=0x%lx, pgd invalid!\n", va);
+		pr_info("memorytest_user_v2p, va=0x%lx, pgd invalid!\n", va);
 		return 0;
 	}
 
 	pud = pud_offset(pgd, va);
 	if (pud_none(*pud) || pud_bad(*pud)) {
-		pr_info("memtest_user_v2p, va=0x%lx, pud invalid!\n", va);
+		pr_info("memorytest_user_v2p, va=0x%lx, pud invalid!\n", va);
 		return 0;
 	}
 
 	pmd = pmd_offset(pud, va);
 	if (pmd_none(*pmd) || pmd_bad(*pmd)) {
-		pr_info("(memtest_user_v2p, va=0x%lx, pmd invalid!\n", va);
+		pr_info("(memorytest_user_v2p, va=0x%lx, pmd invalid!\n", va);
 		return 0;
 	}
 
@@ -574,7 +562,7 @@ static phys_addr_t memtest_user_v2p(unsigned long va)
 
 	pte_unmap(pte);
 
-	pr_info("memtest_user_v2p, va=0x%lx, pte invalid!\n", va);
+	pr_info("memorytest_user_v2p, va=0x%lx, pte invalid!\n", va);
 	return 0;
 }
 
@@ -836,7 +824,7 @@ static int __init dram_memtest_interface_init(void)
 
 	if (memtest_rank0_addr) {
 		memtest_mem0 = debugfs_create_file("mem0",
-				0666,
+				0664,
 				memtest_dir, (void *) 0, &test_mem_fops);
 		if (!memtest_mem0) {
 			pr_info("%s: create mem0 interface fail\n", __func__);
@@ -846,7 +834,7 @@ static int __init dram_memtest_interface_init(void)
 
 	if (memtest_rank1_addr) {
 		memtest_mem1 = debugfs_create_file("mem1",
-				0666,
+				0664,
 				memtest_dir, (void *) 1, &test_mem_fops);
 		if (!memtest_mem1) {
 			pr_info("%s: create mem1 interface fail\n", __func__);

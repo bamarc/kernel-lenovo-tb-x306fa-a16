@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __MTK_CPUFREQ_HYBRID__
@@ -46,12 +38,6 @@ enum cpu_dvfs_ipi_type {
 	IPI_DVFS_INIT_PTBL,
 	IPI_DVFS_INIT,
 	IPI_SET_CLUSTER_ON_OFF,
-#if 0
-	IPI_SET_VOLT,
-	IPI_SET_FREQ,
-	IPI_GET_VOLT,
-	IPI_GET_FREQ,
-#endif
 	IPI_TURBO_MODE,
 	IPI_TIME_PROFILE,
 
@@ -85,10 +71,6 @@ int cpuhvfs_get_sched_dvfs_disable(void);
 int cpuhvfs_set_sched_dvfs_disable(unsigned int disable);
 int cpuhvfs_set_turbo_disable(unsigned int disable);
 int cpuhvfs_get_cur_dvfs_freq_idx(int cluster_id);
-#if 0
-int cpuhvfs_set_cpu_load_freq(unsigned int cpu,
-	enum cpu_dvfs_sched_type state, unsigned int freq);
-#else
 int cpuhvfs_set_cluster_load_freq(enum mt_cpu_dvfs_id id, unsigned int freq);
 int cpuhvfs_set_set_cci_volt(unsigned int volt);
 unsigned int cpuhvfs_get_cci_result(unsigned int idx_1, unsigned int idx_2,
@@ -97,7 +79,6 @@ void cpuhvfs_update_cci_map_tbl(unsigned int idx_1, unsigned int idx_2,
 	unsigned char result, unsigned int mode, unsigned int use_id);
 unsigned int cpuhvfs_get_cci_mode(void);
 void cpuhvfs_update_cci_mode(unsigned int mode, unsigned int use_id);
-#endif
 int cpuhvfs_set_iccs_freq(enum mt_cpu_dvfs_id id, unsigned int freq);
 int cpuhvfs_update_volt(unsigned int cluster_id, unsigned int *volt_tbl,
 	char nr_volt_tbl);

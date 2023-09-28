@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
 
 #ifndef __MTK_IDLE_INTERNAL_H__
@@ -144,7 +136,12 @@ void mtk_sodi_disable(void);
 bool mtk_sodi_enabled(void);
 bool sodi_can_enter(int reason);
 
-
+#define MTK_PROCFS_IDLE        "/proc/mtk_lpm/cpuidle/idle_state"
+#define MTK_PROCFS_DPIDLE      "/proc/mtk_lpm/cpuidle/dpidle_state"
+#define MTK_PROCFS_SODI3       "/proc/mtk_lpm/cpuidle/soidle3_state"
+#define MTK_PROCFS_SODI        "/proc/mtk_lpm/cpuidle/soidle_state"
+#define MTK_PROCFS_SUSPEND     "/proc/mtk_lpm/cpuidle/slp/suspend_state"
+#define MTK_PROCFS_RESOURCE    "/proc/mtk_lpm/cpuidle/spm_resource_req"
 /********************************************************************
  * mtk_idle_internal.c
  *******************************************************************/
@@ -222,7 +219,7 @@ void mtk_idle_twam_enable(unsigned int event);
 
 void mtk_idle_twam_disable(void);
 
-#ifdef CONFIG_MTK_RAM_CONSOLE
+#ifdef CONFIG_MTK_AEE_IPANIC
 extern void aee_rr_rec_spm_suspend_val(u32 val);
 extern void aee_rr_rec_deepidle_val(u32 val);
 extern void aee_rr_rec_sodi3_val(u32 val);
@@ -231,7 +228,7 @@ extern u32 aee_rr_curr_spm_suspend_val(void);
 extern u32 aee_rr_curr_deepidle_val(void);
 extern u32 aee_rr_curr_sodi3_val(void);
 extern u32 aee_rr_curr_sodi_val(void);
-#endif /* CONFIG_MTK_RAM_CONSOLE */
+#endif /* CONFIG_MTK_AEE_IPANIC */
 
 /* definition of spm resource request functions */
 extern void spm_resource_req_block_dump(void);

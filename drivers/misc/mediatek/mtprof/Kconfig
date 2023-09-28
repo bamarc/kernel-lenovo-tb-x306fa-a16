@@ -1,57 +1,51 @@
 config MTPROF
-	bool "Enable MTK profiler/debugger tool"
+	tristate "Enable MTK profiler/debugger tool"
+	default n
 	help
-	  CONFIG_MTPROF define if mtk profiling tools should be built-in or not. It
-	  includes workqueue debugger, signal debugger, bootprof, and other
-	  misc tools. If you are not sure about whether to enable it or not, please
-	  set n.
-
-if MTPROF
+	  CONFIG_MTPROF define if mtk profiling/debugger tools should be
+	  built-in, module or not. It includes bootprof logger which is for
+	  boot time profiling. If you are not sure about whether to
+	  enable it or not, please set n.
 
 config MTK_SCHED_MONITOR
-	bool "mt scheduler monitor"
-	default n
+	bool "mtk scheduler monitor"
 	help
-	  MTK_SCHED_MONITOR is used to monitor ISR/SOFTIRQ/TASKLET/HRTIMER/STIMER
-	  disable duration. Say Y here to enable ISR/SOFTIRQ/TASKLET/HRTIMER/STIMER
-	  monitor. If you are not sure about whether to enable it or not, please
-	  set n.
+	  MTK_SCHED_MONITOR is used to monitor ISR/SOFTIRQ/TASKLET/HRTIMER
+	  /STIMER/RCU processing duration and IRQ disabled duration. Say Y
+	  here to enable monitor. If you are not sure about whether to enable
+	  it or not, please set n.
 
-config PREEMPT_MONITOR
-	bool "mt preempt monitor"
+config MTK_IRQ_COUNT_TRACER
+	bool "mtk irq count tracer"
 	depends on MTK_SCHED_MONITOR
-	default n
 	help
-	  PREEMPT_MONITOR is used to monitor PREEMPT disable/enalbe and
-	  local_irq_disable/enable duration. Say Y here to enable PREEMPT and
-	  local_irq_disable/enable monitor.
-	  If you are not sure about whether to enable it or not, please set n.
+	  Enable this to check the increment of irq counts in a period of
+	  time. If the increment is above a threshold, a warning message
+	  is printed for reference information. This feature is helpful
+	  to catch the irq that triggered abnormally.
 
-config MTK_SCHED_MON_DEFAULT_ENABLE
-	bool "default enable mt scheduler monitor"
+	  If unsure, say N.
+
+config MTK_IRQ_OFF_TRACER
+	bool "mtk irq off tracer"
 	depends on MTK_SCHED_MONITOR
-	default n
+	select TRACE_IRQFLAGS
 	help
-	  MTK_SCHED_MON_DEFAULT_ENABLE is used to enable scheduler monitor for auto test
-	  system performance(ISR/SOFTIRQ/TASKLET/HRTIMER/STIMER). Say Y here to
-	  enable auto test scheduler monitor. If you are not sure about whether
-	  to enable it or not, please set n.
+	  Enable this to check the irq off time. If the time is above a
+	  threshold, a warning message is printed for reference information.
+	  This feature is helpful to catch the task that disable irq for a
+	  long time.
 
-config MTK_WQ_DEBUG
-	bool "mtk workqueue debug"
-	help
-	  CONFIG_MTK_WQ_DEBUG define if workqueue debugging should be built-in or not
-	  It will add logs to monitor work activation, queue, and execution. Say y to
-	  enable mtk workqueue debug, or if you are not sure about this, please
-	  set n
+	  If unsure, say N.
 
-config MTK_RCU_MONITOR
-	bool "mtk rcu callback list monitor"
-	depends on TREE_RCU_TRACE
-	default n
+config MTK_PREEMPT_TRACER
+	bool "mtk preempt off tracer"
+	depends on MTK_SCHED_MONITOR
+	select PREEMPT_TRACER
 	help
-	  MTK_RCU_MONITOR is used to monitor rcu callback list.
-	  Record all call_rcu callback information and invoke rcu callback information.
-	  Say Y here to enable rt throttle
-	  monitor. If you are not sure about whether to enable it or not, please set n.
-endif # MTPROF
+	  Enable this to check the irq off time. If the time is above a
+	  threshold, a warning message is printed for reference information.
+	  This feature is helpful to catch the task that disable irq for a
+	  long time.
+
+	  If unsure, say N.

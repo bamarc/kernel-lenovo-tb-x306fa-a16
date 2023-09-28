@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * Power Delivery Policy Engine for Common
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "inc/pd_core.h"
@@ -53,9 +43,6 @@ static inline bool pd_evaluate_reject_pr_swap(struct pd_port *pd_port)
 #ifdef CONFIG_USB_PD_VCONN_SWAP
 static inline bool pd_evaluate_accept_vconn_swap(struct pd_port *pd_port)
 {
-	if (pd_port->vconn_role)
-		return true;
-
 	if (pd_port->dpm_caps & DPM_CAP_LOCAL_VCONN_SUPPLY)
 		return true;
 
@@ -120,7 +107,13 @@ static inline bool pd_process_ctrl_msg_vconn_swap(
 	}
 #endif	/* CONFIG_USB_PD_VCONN_SWAP */
 
-	PE_TRANSIT_STATE(pd_port, PE_REJECT);
+	if (pd_check_rev30(pd_port)) {
+		PE_TRANSIT_STATE(pd_port,
+			(pd_port->power_role == PD_ROLE_SINK) ?
+			PE_SNK_SEND_NOT_SUPPORTED : PE_SRC_SEND_NOT_SUPPORTED);
+	} else
+		PE_TRANSIT_STATE(pd_port, PE_REJECT);
+
 	return true;
 }
 
@@ -150,7 +143,7 @@ static inline bool pd_process_data_msg_bist(
 		return true;
 
 	default:
-#if 0
+#ifdef NEVER
 	case BDO_MODE_RECV:
 	case BDO_MODE_TRANSMIT:
 	case BDO_MODE_COUNTERS:
@@ -158,7 +151,7 @@ static inline bool pd_process_data_msg_bist(
 	case BDO_MODE_CARRIER1:
 	case BDO_MODE_CARRIER3:
 	case BDO_MODE_EYE:
-#endif
+#endif /* NEVER */
 		PE_DBG("Unsupport BIST\r\n");
 		pd_noitfy_pe_bist_mode(pd_port, PD_BIST_MODE_DISABLE);
 		return false;

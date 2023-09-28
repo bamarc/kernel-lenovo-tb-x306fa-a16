@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "imgsensor_common.h"
@@ -141,6 +133,7 @@ enum IMGSENSOR_RETURN imgsensor_i2c_init(
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
+#ifndef NO_I2C_MTK
 enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
 {
 	struct IMGSENSOR_I2C_INST *pinst =
@@ -156,6 +149,13 @@ enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
 
 	return ret;
 }
+#else
+enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
+{
+	pr_info("not support i2c_buf_mode\n");
+	return IMGSENSOR_RETURN_SUCCESS;
+}
+#endif
 
 enum IMGSENSOR_RETURN imgsensor_i2c_read(
 	struct IMGSENSOR_I2C_CFG *pi2c_cfg,
@@ -193,7 +193,7 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);
 
 		if (__ratelimit(&ratelimit))
-			pr_err(
+			pr_info(
 			    "I2C read failed (0x%x)! speed(0=%d) (0x%x)\n",
 			    ret,
 			    speed,
@@ -247,7 +247,7 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);
 
 		if (__ratelimit(&ratelimit))
-			pr_err(
+			pr_info(
 			    "I2C write failed (0x%x)! speed(0=%d) (0x%x)\n",
 			    ret,
 			    speed,

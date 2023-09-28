@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 /* #define DEBUG */
@@ -31,10 +23,14 @@
 #endif
 #include "viatel_rawbulk.h"
 /* #include "modem_sdio.h" */
+#include "usb_boost.h"
 
 #ifdef CONFIG_MTK_ECCCI_C2K
 #define FS_CH_C2K 4
 #endif
+
+#define DATA_IN_ASCII	0
+#define DATA_IN_TAIL	1
 
 #define terr(t, fmt, args...) \
 	pr_notice("[Error] Rawbulk [%s]:" fmt "\n", t->name, ##args)
@@ -188,7 +184,7 @@ static inline void dump_data(struct rawbulk_transfer *trans,
 			trans->id, str, size);
 
 	/* data in ascii */
-#if 0
+#if DATA_IN_ASCII
 	for (i = 0; i < size; ++i) {
 		char c = data[i];
 
@@ -211,12 +207,13 @@ static inline void dump_data(struct rawbulk_transfer *trans,
 		}
 	}
 	if (full_dump || size < 8) {
-		/* buf to printk */
+		/* dump buffer */
 		C2K_ERR("%s\n", verb);
 		return;
 	}
-	/* data in tail */
-#if 1
+
+	/* data in tail  */
+#if DATA_IN_TAIL
 	else if (i < size - 8) {
 		pbuf += snprintf(pbuf, pbuf_end-pbuf, "... ");
 		i = size - 8;
@@ -224,7 +221,8 @@ static inline void dump_data(struct rawbulk_transfer *trans,
 	for (; i < size; ++i)
 		pbuf += snprintf(pbuf, pbuf_end-pbuf, "%.2x ", data[i]);
 #endif
-	/* buf to printk */
+
+	/* dump buffer */
 	C2K_ERR("%s\n", verb);
 }
 
@@ -232,6 +230,7 @@ static struct upstream_transaction *alloc_upstream_transaction(
 		struct rawbulk_transfer *transfer, int bufsz)
 {
 	struct upstream_transaction *t;
+	int ret = 0;
 
 	C2K_DBG("%s\n", __func__);
 
@@ -258,8 +257,11 @@ static struct upstream_transaction *alloc_upstream_transaction(
 		goto failto_alloc_usb_request;
 	t->req->context = t;
 	t->name[0] = 0;
-	snprintf(t->name, sizeof(t->name), "U%d ( G:%s)",
+	ret = snprintf(t->name, sizeof(t->name), "U%d ( G:%s)",
 		transfer->upstream.ntrans, transfer->upstream.ep->name);
+
+	if (ret >= sizeof(t->name))
+		goto failto_copy_ep_name;
 
 	INIT_LIST_HEAD(&t->tlist);
 	list_add_tail(&t->tlist, &transfer->upstream.transactions);
@@ -268,6 +270,9 @@ static struct upstream_transaction *alloc_upstream_transaction(
 	t->state = UPSTREAM_STAT_FREE;
 	return t;
 
+failto_copy_ep_name:
+	/* return -ENOMEM will be better */
+	usb_ep_free_request(transfer->upstream.ep, t->req);
 failto_alloc_usb_request:
 	/* kfree(t->buffer); */
 	free_page((unsigned long)t->buffer);
@@ -414,6 +419,8 @@ static void upstream_complete(struct usb_ep *ep, struct usb_request *req)
 
 	C2K_DBG("%s\n", __func__);
 
+	usb_boost();
+
 	t->state = UPSTREAM_STAT_FREE;
 
 	if (req->status < 0) {
@@ -528,7 +535,7 @@ int rawbulk_push_upstream_buffer(int transfer_id, const void *buffer,
 		total_drop[transfer_id] += length;
 
 		if (time_after(jiffies, drop_check_timeout)) {
-			C2K_NOTE("cahce full, t<%d>, drop<%d>, tota_drop<%d>\n"
+			C2K_NOTE("cache full, t<%d>, drop<%d>, tota_drop<%d>\n"
 			     , transfer_id, length, total_drop[transfer_id]);
 
 			C2K_NOTE("trans<%d>, alloc_fail<%d>, upstream<%d,%d>\n"
@@ -754,6 +761,8 @@ static void downstream_complete(struct usb_ep *ep, struct usb_request *req)
 
 	C2K_DBG("%s\n", __func__);
 
+	usb_boost();
+
 	t->state = DOWNSTREAM_STAT_FREE;
 
 	if (req->status < 0) {
@@ -889,14 +898,24 @@ int rawbulk_start_transactions(int transfer_id, int nups, int ndowns, int upsz,
 		return -ENODEV;
 
 	memset(name, 0, 20);
-	snprintf(name, sizeof(name), "%s_flow_ctrl",
+	ret = snprintf(name, sizeof(name), "%s_flow_ctrl",
 			transfer_name[transfer_id]);
+	if (ret > 20)
+		C2K_NOTE("%s: transfer_name %s excced log buffer\n", __func__,
+			transfer_name[transfer_id]);
+
 	if (!transfer->flow_wq)
 		transfer->flow_wq = create_singlethread_workqueue(name);
 	if (!transfer->flow_wq)
 		return -ENOMEM;
+
 	memset(name, 0, 20);
-	snprintf(name, sizeof(name), "%s_tx_wq", transfer_name[transfer_id]);
+	ret = snprintf(name, sizeof(name), "%s_tx_wq",
+			transfer_name[transfer_id]);
+	if (ret > 20)
+		C2K_NOTE("%s: transfer_name %s excced log buffer\n", __func__,
+			transfer_name[transfer_id]);
+
 	if (!transfer->tx_wq)
 		transfer->tx_wq = create_singlethread_workqueue(name);
 	if (!transfer->tx_wq)
@@ -1012,8 +1031,9 @@ int rawbulk_start_transactions(int transfer_id, int nups, int ndowns, int upsz,
 failto_start_downstream:
 	spin_lock_irqsave(&transfer->usb_down_lock, flags);
 	list_for_each_entry(downstream, &transfer->downstream.transactions,
-				tlist)
-	stop_downstream(downstream);
+			tlist) {
+		stop_downstream(downstream);
+	}
 	spin_unlock_irqrestore(&transfer->usb_down_lock, flags);
 failto_alloc_up_sdiobuf:
 	free_upstream_sdio_buf(transfer);
@@ -1304,6 +1324,7 @@ static __init int rawbulk_init(void)
 {
 	int n;
 	char name[20];
+	int ret = 0;
 
 	C2K_NOTE("%s\n", __func__);
 	drop_check_timeout = jiffies;
@@ -1321,11 +1342,21 @@ static __init int rawbulk_init(void)
 		INIT_LIST_HEAD(&t->repush2modem.transactions);
 		INIT_LIST_HEAD(&t->cache_buf_lists.transactions);
 		INIT_DELAYED_WORK(&t->delayed, downstream_delayed_work);
+
 		memset(name, 0, 20);
-		snprintf(name, sizeof(name), "%s_flow_ctrl", transfer_name[n]);
+		ret = snprintf(name, sizeof(name), "%s_flow_ctrl",
+				transfer_name[n]);
+		if (ret >= sizeof(name))
+			return -ENOMEM;
+
 		INIT_WORK(&t->write_work, start_upstream);
+
 		memset(name, 0, 20);
-		snprintf(name, sizeof(name), "%s_tx_wq", transfer_name[n]);
+		ret = snprintf(name, sizeof(name), "%s_tx_wq",
+				transfer_name[n]);
+		if (ret >= sizeof(name))
+			return -ENOMEM;
+
 		mutex_init(&t->modem_up_mutex);
 		mutex_init(&t->usb_up_mutex);
 		spin_lock_init(&t->lock);

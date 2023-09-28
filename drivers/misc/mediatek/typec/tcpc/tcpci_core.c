@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Richtek TypeC Port Control Interface Core Driver
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -33,7 +23,7 @@
 #endif /* CONFIG_RECV_BAT_ABSENT_NOTIFY */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
-#define TCPC_CORE_VERSION		"2.0.10_MTK"
+#define TCPC_CORE_VERSION		"2.0.12_MTK"
 
 static ssize_t tcpc_show_property(struct device *dev,
 				  struct device_attribute *attr, char *buf);
@@ -96,7 +86,7 @@ static ssize_t tcpc_show_property(struct device *dev,
 {
 	struct tcpc_device *tcpc = to_tcpc_device(dev);
 	const ptrdiff_t offset = attr - tcpc_device_attributes;
-	int i = 0;
+	int i = 0, ret;
 #ifdef CONFIG_USB_POWER_DELIVERY
 	struct pe_data *pe_data;
 	struct pd_port *pd_port;
@@ -108,87 +98,131 @@ static ssize_t tcpc_show_property(struct device *dev,
 	case TCPC_DESC_CAP_INFO:
 		pd_port = &tcpc->pd_port;
 		pe_data = &pd_port->pe_data;
-		snprintf(buf+strlen(buf), 256, "%s = %d\n%s = %d\n",
-			"local_selected_cap",
-			pe_data->local_selected_cap,
-			"remote_selected_cap",
-			pe_data->remote_selected_cap);
-
-		snprintf(buf+strlen(buf), 256, "%s\n",
+		ret = snprintf(buf+strlen(buf), 256, "%s = %d\n%s = %d\n",
+				"local_selected_cap",
+				pe_data->local_selected_cap,
+				"remote_selected_cap",
+				pe_data->remote_selected_cap);
+		if (ret < 0)
+			break;
+		ret = snprintf(buf+strlen(buf), 256, "%s\n",
 				"local_src_cap(type, vmin, vmax, oper)");
+		if (ret < 0)
+			break;
 		for (i = 0; i < pd_port->local_src_cap.nr; i++) {
 			tcpm_extract_power_cap_val(
 				pd_port->local_src_cap.pdos[i],
 				&cap);
-			snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
-				cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			ret = snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
+				      cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			if (ret < 0)
+				break;
 		}
-		snprintf(buf+strlen(buf), 256, "%s\n",
+		ret = snprintf(buf+strlen(buf), 256, "%s\n",
 				"local_snk_cap(type, vmin, vmax, ioper)");
+		if (ret < 0)
+			break;
 		for (i = 0; i < pd_port->local_snk_cap.nr; i++) {
 			tcpm_extract_power_cap_val(
 				pd_port->local_snk_cap.pdos[i],
 				&cap);
-			snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
-				cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			ret = snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
+				      cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			if (ret < 0)
+				break;
 		}
-		snprintf(buf+strlen(buf), 256, "%s\n",
+		ret = snprintf(buf+strlen(buf), 256, "%s\n",
 				"remote_src_cap(type, vmin, vmax, ioper)");
+		if (ret < 0)
+			break;
 		for (i = 0; i < pe_data->remote_src_cap.nr; i++) {
 			tcpm_extract_power_cap_val(
 				pe_data->remote_src_cap.pdos[i],
 				&cap);
-			snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
-				cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			ret = snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
+				      cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			if (ret < 0)
+				break;
 		}
-		snprintf(buf+strlen(buf), 256, "%s\n",
+		ret = snprintf(buf+strlen(buf), 256, "%s\n",
 				"remote_snk_cap(type, vmin, vmax, ioper)");
+		if (ret < 0)
+			break;
 		for (i = 0; i < pe_data->remote_snk_cap.nr; i++) {
 			tcpm_extract_power_cap_val(
 				pe_data->remote_snk_cap.pdos[i],
 				&cap);
-			snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
-				cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			ret = snprintf(buf+strlen(buf), 256, "%d %d %d %d\n",
+				      cap.type, cap.min_mv, cap.max_mv, cap.ma);
+			if (ret < 0)
+				break;
 		}
 		break;
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 	case TCPC_DESC_ROLE_DEF:
-		snprintf(buf, 256, "%s\n", role_text[tcpc->desc.role_def]);
+		ret = snprintf(buf, 256, "%s\n", role_text[tcpc->desc.role_def]);
+		if (ret < 0)
+			break;
 		break;
 	case TCPC_DESC_RP_LEVEL:
-		if (tcpc->typec_local_rp_level == TYPEC_CC_RP_DFT)
-			snprintf(buf, 256, "%s\n", "Default");
-		else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_1_5)
-			snprintf(buf, 256, "%s\n", "1.5");
-		else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_3_0)
-			snprintf(buf, 256, "%s\n", "3.0");
+		if (tcpc->typec_local_rp_level == TYPEC_CC_RP_DFT) {
+			ret = snprintf(buf, 256, "%s\n", "Default");
+			if (ret < 0)
+				break;
+		} else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_1_5) {
+			ret = snprintf(buf, 256, "%s\n", "1.5");
+			if (ret < 0)
+				break;
+		} else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_3_0) {
+			ret = snprintf(buf, 256, "%s\n", "3.0");
+			if (ret < 0)
+				break;
+		}
 		break;
 	case TCPC_DESC_PD_TEST:
-		snprintf(buf, 256, "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
-			"1: pr_swap", "2: dr_swap", "3: vconn_swap",
-			"4: soft reset", "5: hard reset",
-			"6: get_src_cap", "7: get_sink_cap",
-			"8: discover_id", "9: discover_cable");
+		ret = snprintf(buf, 256, "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
+				"1: pr_swap", "2: dr_swap", "3: vconn_swap",
+				"4: soft reset", "5: hard reset",
+				"6: get_src_cap", "7: get_sink_cap",
+				"8: discover_id", "9: discover_cable");
+		if (ret < 0)
+			break;
 		break;
 	case TCPC_DESC_INFO:
 		i += snprintf(buf + i,
 			256, "|^|==( %s info )==|^|\n", tcpc->desc.name);
+		if (i < 0)
+			break;
 		i += snprintf(buf + i,
 			256, "role = %s\n", role_text[tcpc->desc.role_def]);
-		if (tcpc->typec_local_rp_level == TYPEC_CC_RP_DFT)
+		if (i < 0)
+			break;
+		if (tcpc->typec_local_rp_level == TYPEC_CC_RP_DFT) {
 			i += snprintf(buf + i, 256, "rplvl = %s\n", "Default");
-		else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_1_5)
+			if (i < 0)
+				break;
+		} else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_1_5) {
 			i += snprintf(buf + i, 256, "rplvl = %s\n", "1.5");
-		else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_3_0)
+			if (i < 0)
+				break;
+		} else if (tcpc->typec_local_rp_level == TYPEC_CC_RP_3_0) {
 			i += snprintf(buf + i, 256, "rplvl = %s\n", "3.0");
+			if (i < 0)
+				break;
+		}
 		break;
 #ifdef CONFIG_USB_POWER_DELIVERY
 	case TCPC_DESC_PE_READY:
 		pd_port = &tcpc->pd_port;
-		if (pd_port->pe_data.pe_ready)
-			snprintf(buf, 256, "%s\n", "yes");
-		else
-			snprintf(buf, 256, "%s\n", "no");
+		if (pd_port->pe_data.pe_ready) {
+			ret = snprintf(buf, 256, "%s\n", "yes");
+			if (ret < 0)
+				break;
+		} else {
+			ret = snprintf(buf, 256, "%s\n", "no");
+			if (ret < 0)
+				break;
+		}
 		break;
 #endif
 	default:
@@ -197,7 +231,7 @@ static ssize_t tcpc_show_property(struct device *dev,
 	return strlen(buf);
 }
 
-static int get_parameters(char *buf, long int *param1, int num_of_par)
+static int get_parameters(char *buf, long *param1, int num_of_par)
 {
 	char *token;
 	int base, cnt;
@@ -233,7 +267,7 @@ static ssize_t tcpc_store_property(struct device *dev,
 	struct tcpc_device *tcpc = to_tcpc_device(dev);
 	const ptrdiff_t offset = attr - tcpc_device_attributes;
 	int ret;
-	long int val;
+	long val;
 
 	switch (offset) {
 	case TCPC_DESC_ROLE_DEF:
@@ -351,7 +385,6 @@ static void tcpc_device_release(struct device *dev)
 	tcpci_timer_deinit(tcpc_dev);
 	/* Un-init Mutex */
 	/* Do initialization */
-	devm_kfree(dev, tcpc_dev);
 }
 
 static void tcpc_init_work(struct work_struct *work);
@@ -370,6 +403,7 @@ struct tcpc_device *tcpc_device_register(struct device *parent,
 		return NULL;
 	}
 
+	tcpc->evt_wq = alloc_ordered_workqueue("%s", 0, tcpc_desc->name);
 	for (i = 0; i < TCP_NOTIFY_IDX_NR; i++)
 		srcu_init_notifier_head(&tcpc->evt_nh[i]);
 
@@ -386,7 +420,7 @@ struct tcpc_device *tcpc_device_register(struct device *parent,
 	tcpc->dev.release = tcpc_device_release;
 	dev_set_drvdata(&tcpc->dev, tcpc);
 	tcpc->drv_data = drv_data;
-	dev_set_name(&tcpc->dev, tcpc_desc->name);
+	dev_set_name(&tcpc->dev, "%s", tcpc_desc->name);
 	tcpc->desc = *tcpc_desc;
 	tcpc->ops = ops;
 	tcpc->typec_local_rp_level = tcpc_desc->rp_lvl;
@@ -394,6 +428,8 @@ struct tcpc_device *tcpc_device_register(struct device *parent,
 #ifdef CONFIG_TCPC_VCONN_SUPPLY_MODE
 	tcpc->tcpc_vconn_supply = tcpc_desc->vconn_supply;
 #endif	/* CONFIG_TCPC_VCONN_SUPPLY_MODE */
+
+	device_set_of_node_from_dev(&tcpc->dev, parent);
 
 	ret = device_register(&tcpc->dev);
 	if (ret) {
@@ -407,23 +443,19 @@ struct tcpc_device *tcpc_device_register(struct device *parent,
 	/* If system support "WAKE_LOCK_IDLE",
 	 * please use it instead of "WAKE_LOCK_SUSPEND"
 	 */
-	wakeup_source_init(&tcpc->attach_wake_lock,
-		"tcpc_attach_wakelock");
-	wakeup_source_init(&tcpc->dettach_temp_wake_lock,
-		"tcpc_detach_wakelock");
+	tcpc->attach_wake_lock =
+		wakeup_source_register(&tcpc->dev, "tcpc_attach_wakelock");
+	tcpc->dettach_temp_wake_lock =
+		wakeup_source_register(&tcpc->dev, "tcpc_detach_wakelock");
 
 	tcpci_timer_init(tcpc);
 #ifdef CONFIG_USB_POWER_DELIVERY
 	pd_core_init(tcpc);
 #endif /* CONFIG_USB_POWER_DELIVERY */
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	ret = tcpc_dual_role_phy_init(tcpc);
 	if (ret < 0)
 		dev_err(&tcpc->dev, "dual role usb init fail\n");
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 
 	return tcpc;
 }
@@ -439,26 +471,25 @@ static int tcpc_device_irq_enable(struct tcpc_device *tcpc)
 		return -EINVAL;
 	}
 
+	tcpci_lock_typec(tcpc);
 	ret = tcpci_init(tcpc, false);
 	if (ret < 0) {
+		tcpci_unlock_typec(tcpc);
 		pr_err("%s tcpc init fail\n", __func__);
 		return ret;
 	}
 
-	tcpci_lock_typec(tcpc);
 	ret = tcpc_typec_init(tcpc, tcpc->desc.role_def + 1);
 	tcpci_unlock_typec(tcpc);
 	if (ret < 0) {
 		pr_err("%s : tcpc typec init fail\n", __func__);
 		return ret;
 	}
-	if (tcpc->ops->init_alert_mask)
-		tcpci_init_alert_mask(tcpc);
 
 	schedule_delayed_work(
-		&tcpc->event_init_work, msecs_to_jiffies(4*1000));
+		&tcpc->event_init_work, msecs_to_jiffies(10*1000));
 
-	tcpci_notify_irq_enabled(tcpc);
+    tcpci_notify_irq_enabled(tcpc);
 	pr_info("%s : tcpc irq enable OK!\n", __func__);
 	return 0;
 }
@@ -497,8 +528,8 @@ static void bat_update_work_func(struct work_struct *work)
 	if (ret < 0)
 		TCPC_ERR("%s get battery charger now fail\n", __func__);
 
-	tcpm_update_bat_status_soc(
-		tcpc, tcpc->charging_status, tcpc->bat_soc * 10);
+	tcpm_update_bat_status_soc(tcpc,
+		PD_BAT_REF_FIXED0, tcpc->charging_status, tcpc->bat_soc * 10);
 }
 
 static int bat_nb_call_func(
@@ -530,8 +561,16 @@ static void tcpc_event_init_work(struct work_struct *work)
 
 	tcpci_lock_typec(tcpc);
 	tcpci_event_init(tcpc);
+#ifdef CONFIG_TYPEC_WAIT_BC12
+	tcpc->chg_psy = devm_power_supply_get_by_phandle(
+		tcpc->dev.parent, "charger");
+	if (IS_ERR_OR_NULL(tcpc->chg_psy)) {
+		TCPC_ERR("%s get charger psy fail\n", __func__);
+		return;
+	}
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 	tcpc->pd_inited_flag = 1; /* MTK Only */
-	pr_info("%s typec attache new = %d\n",
+	pr_info("%s typec attach new = %d\n",
 			__func__, tcpc->typec_attach_new);
 	if (tcpc->typec_attach_new)
 		pd_put_cc_attached_event(tcpc, tcpc->typec_attach_new);
@@ -786,14 +825,11 @@ void tcpc_device_unregister(struct device *dev, struct tcpc_device *tcpc)
 
 	tcpc_typec_deinit(tcpc);
 
-	wakeup_source_trash(&tcpc->dettach_temp_wake_lock);
-	wakeup_source_trash(&tcpc->attach_wake_lock);
-
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
-	devm_dual_role_instance_unregister(&tcpc->dev, tcpc->dr_usb);
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
+#ifdef CONFIG_USB_PD_REV30
+	wakeup_source_unregister(tcpc->pd_port.pps_request_wake_lock);
+#endif /* CONFIG_USB_PD_REV30 */
+	wakeup_source_unregister(tcpc->dettach_temp_wake_lock);
+	wakeup_source_unregister(tcpc->attach_wake_lock);
 
 	device_unregister(&tcpc->dev);
 
@@ -840,8 +876,6 @@ static int __init tcpc_class_init(void)
 		return PTR_ERR(tcpc_class);
 	}
 	tcpc_init_attrs(&tcpc_dev_type);
-	tcpc_class->suspend = NULL;
-	tcpc_class->resume = NULL;
 
 	pr_info("TCPC class init OK\n");
 	return 0;
@@ -893,17 +927,15 @@ static int __tcpc_class_complete_work(struct device *dev, void *data)
 
 	if (tcpc != NULL) {
 		pr_info("%s = %s\n", __func__, dev_name(dev));
-#if 1
+
 		tcpc_device_irq_enable(tcpc);
-#else
-		schedule_delayed_work(&tcpc->init_work,
-			msecs_to_jiffies(1000));
-#endif
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 #ifdef CONFIG_RECV_BAT_ABSENT_NOTIFY
 		fg_bat_nb->notifier_call = fg_bat_notifier_call;
+#if CONFIG_MTK_GAUGE_VERSION == 30
 		ret = register_battery_notifier(fg_bat_nb);
+#endif
 		if (ret < 0) {
 			pr_notice("%s: register bat notifier fail\n", __func__);
 			return -EINVAL;
@@ -931,6 +963,18 @@ MODULE_VERSION(TCPC_CORE_VERSION);
 MODULE_LICENSE("GPL");
 
 /* Release Version
+ * 2.0.12_MTK
+ * (1) Fix voltage/current steps of RDO for APDO
+ * (2) Non-blocking TCPC notification by default
+ * (3) Fix synchronization/locking problems
+ * (4) Fix NoRp.SRC support
+ *
+ * 2.0.11_MTK
+ * (1) Fix PD compliance failures of Ellisys and MQP
+ * (2) Wait the result of BC1.2 before starting PD policy engine
+ * (3) Fix compile warnings
+ * (4) Fix NoRp.SRC support
+ *
  * 2.0.10_MTK
  * (1) fix battery noitifier plug out cause recursive locking detected in
  *     nh->srcu.

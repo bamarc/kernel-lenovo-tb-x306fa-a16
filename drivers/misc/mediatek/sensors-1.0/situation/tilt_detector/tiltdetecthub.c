@@ -1,15 +1,6 @@
-/* tiltdetecthub motion sensor driver
- *
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "[tiltdetecthub] " fmt
@@ -19,7 +10,7 @@
 #include <situation.h>
 #include <SCP_sensorHub.h>
 #include <linux/notifier.h>
-#include "scp_helper.h"
+#include "include/scp.h"
 
 static struct situation_init_info tiltdetecthub_init_info;
 
@@ -71,8 +62,8 @@ static int tilt_detect_recv_data(struct data_unit_t *event, void *reserved)
 	if (event->flush_action == FLUSH_ACTION)
 		err = situation_flush_report(ID_TILT_DETECTOR);
 	else if (event->flush_action == DATA_ACTION)
-		err = situation_data_report(ID_TILT_DETECTOR,
-			event->tilt_event.state);
+		err = situation_data_report_t(ID_TILT_DETECTOR,
+			event->tilt_event.state, (int64_t)event->time_stamp);
 	return err;
 }
 

@@ -1,16 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #ifndef __MT_PPM_API_H__
 #define __MT_PPM_API_H__
@@ -134,6 +125,7 @@ extern void mt_ppm_dlpt_kick_PBM(struct ppm_cluster_status *cluster_status,
 extern void mt_ppm_cpu_thermal_protect(unsigned int limited_power);
 extern unsigned int mt_ppm_thermal_get_min_power(void);
 extern unsigned int mt_ppm_thermal_get_max_power(void);
+extern unsigned int mt_ppm_thermal_get_power_big_max_opp(unsigned int opp);
 extern unsigned int mt_ppm_thermal_get_cur_power(void);
 extern int ppm_find_pwr_idx(struct ppm_cluster_status *cluster_status);
 

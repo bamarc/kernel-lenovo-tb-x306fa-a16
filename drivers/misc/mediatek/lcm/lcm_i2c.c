@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #if defined(MTK_LCM_DEVICE_TREE_SUPPORT)
@@ -80,9 +72,8 @@ static struct i2c_board_info _lcm_i2c_board_info __initdata = {
 };
 #else
 static const struct of_device_id _lcm_i2c_of_match[] = {
-	{
-	 .compatible = "mediatek,I2C_LCD_BIAS",
-	 },
+	{ .compatible = "mediatek,I2C_LCD_BIAS", },
+	{},
 };
 #endif
 
@@ -144,7 +135,7 @@ static struct i2c_driver _lcm_i2c_driver = {
 static int _lcm_i2c_probe(struct i2c_client *client,
 	const struct i2c_device_id *id)
 {
-	pr_debug("[LCM][I2C] _lcm_i2c_probe\n");
+	pr_debug("[LCM][I2C] %s\n", __func__);
 	pr_debug("[LCM][I2C] NT: info==>name=%s addr=0x%x\n",
 		client->name, client->addr);
 	_lcm_i2c_client = client;
@@ -154,7 +145,7 @@ static int _lcm_i2c_probe(struct i2c_client *client,
 
 static int _lcm_i2c_remove(struct i2c_client *client)
 {
-	pr_debug("[LCM][I2C] _lcm_i2c_remove\n");
+	pr_debug("[LCM][I2C] %s\n", __func__);
 	_lcm_i2c_client = NULL;
 	i2c_unregister_device(client);
 	return 0;
@@ -187,13 +178,13 @@ static int _lcm_i2c_write_bytes(unsigned char addr, unsigned char value)
  */
 static int __init _lcm_i2c_init(void)
 {
-	pr_debug("[LCM][I2C] _lcm_i2c_init\n");
+	pr_debug("[LCM][I2C] %s\n", __func__);
 #ifdef CONFIG_MTK_LEGACY
 	i2c_register_board_info(LCM_I2C_BUSNUM, &_lcm_i2c_board_info, 1);
 	pr_debug("[LCM][I2C] _lcm_i2c_init2\n");
 #endif
 	i2c_add_driver(&_lcm_i2c_driver);
-	pr_debug("[LCM][I2C] _lcm_i2c_init success\n");
+	pr_debug("[LCM][I2C] %s success\n", __func__);
 
 	return 0;
 }
@@ -201,7 +192,7 @@ static int __init _lcm_i2c_init(void)
 
 static void __exit _lcm_i2c_exit(void)
 {
-	pr_debug("[LCM][I2C] _lcm_i2c_exit\n");
+	pr_debug("[LCM][I2C] %s\n", __func__);
 	i2c_del_driver(&_lcm_i2c_driver);
 }
 
@@ -279,4 +270,7 @@ MODULE_AUTHOR("Joey Pan");
 MODULE_DESCRIPTION("MTK LCM I2C Driver");
 MODULE_LICENSE("GPL");
 #endif
+
+#else
+struct i2c_client *_lcm_i2c_client;
 #endif

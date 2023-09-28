@@ -1,14 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Joey Pan <joey.pan@mediatek.com>
  */
 
 #ifndef __FBCONFIG_KDEBUG_H
@@ -109,13 +102,7 @@ struct ESD_PARA {
 	int para_num;
 	char *esd_ret_buffer;
 };
-#if 0
-struct LAYER_H_SIZE {
-	int layer_size;
-	int height;
-	int fmt;
-};
-#endif
+
 struct MIPI_CLK_V2 {
 	unsigned char div1;
 	unsigned char div2;

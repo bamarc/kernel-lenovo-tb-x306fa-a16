@@ -15,7 +15,8 @@
 # Makefile for misc devices that really don't fit anywhere else.
 #
 
-obj-y += panel_mipi_hx83102e_inx_video_800p.o
-
 ccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc
 ccflags-y += -I$(srctree)/drivers/input/touchscreen/mediatek/
+ccflags-y += -I$(srctree)/drivers/input/touchscreen/mediatek/tp_common/
+
+obj-y += panel_mipi_hx83102e_inx_video_800p.o

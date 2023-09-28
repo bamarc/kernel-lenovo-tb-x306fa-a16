@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -184,7 +176,7 @@ static struct platform_driver lcm_driver = {
 
 static int __init lcm_drv_init(void)
 {
-	pr_notice("LCM: Register lcm driver\n");
+	pr_notice("[Kernel/LCM] %s enter\n", __func__);
 	if (platform_driver_register(&lcm_driver)) {
 		pr_notice("LCM: failed to register disp driver\n");
 		return -ENODEV;
@@ -213,6 +205,7 @@ static const unsigned char LCD_MODULE_ID = 0x01;
 #define LCM_DSI_CMD_MODE      0
 #define FRAME_WIDTH           (800)
 #define FRAME_HEIGHT          (1280)
+#define LCM_DENSITY           (213)
 
 #define LCM_PHYSICAL_WIDTH    (107640)
 #define LCM_PHYSICAL_HEIGHT	  (172224)
@@ -323,6 +316,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->height = FRAME_HEIGHT;
 	params->physical_width = LCM_PHYSICAL_WIDTH/1000;
 	params->physical_height = LCM_PHYSICAL_HEIGHT/1000;
+	params->density = LCM_DENSITY;
 	/* params->physical_width_um = LCM_PHYSICAL_WIDTH; */
 	/* params->physical_height_um = LCM_PHYSICAL_HEIGHT; */
 
@@ -371,7 +365,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 #if (LCM_DSI_CMD_MODE)
 	params->dsi.PLL_CLOCK = 270;
 #else
-	params->dsi.PLL_CLOCK = 283;
+	params->dsi.PLL_CLOCK = 300;
 #endif
 	/* params->dsi.PLL_CK_CMD = 220; */
 	/* params->dsi.PLL_CK_VDO = 255; */

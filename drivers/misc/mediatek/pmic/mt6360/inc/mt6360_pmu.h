@@ -1,17 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- *  drivers/misc/mediatek/pmic/mt6360/inc/mt6360_pmu.h
- *
- *  Copyright (C) 2018 Mediatek Technology Corp.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __MT6360_PMU_H
@@ -22,6 +11,7 @@
 #include <linux/of.h>
 #include "config.h"
 #include "rt-regmap.h"
+
 
 extern bool dbg_log_en;
 #define mt_dbg(dev, fmt, ...) \
@@ -40,7 +30,7 @@ enum {
 };
 
 struct mt6360_pmu_platform_data {
-	u32 int_ret;
+	u32 int_ret, disable_lpsd;
 	int irq_gpio;
 	void *dev_platform_data[MT6360_PMUDEV_MAX];
 	size_t dev_pdata_size[MT6360_PMUDEV_MAX];
@@ -131,7 +121,10 @@ struct mt6360_pmu_irq_desc {
 #define MT6360_PMU_BC12_CTRL			(0x49)
 #define MT6360_PMU_CHG_STAT			(0x4A)
 #define MT6360_PMU_RESV1			(0x4B)
-#define MT6360_PMU_OTHERS_CTRL			(0x51)
+#define MT6360_PMU_TYPEC_OTP_TH_SEL_CODEH	(0x4E)
+#define MT6360_PMU_TYPEC_OTP_TH_SEL_CODEL	(0x4F)
+#define MT6360_PMU_TYPEC_OTP_HYST_TH		(0x50)
+#define MT6360_PMU_TYPEC_OTP_CTRL		(0x51)
 #define MT6360_PMU_ADC_BAT_DATA_H		(0x52)
 #define MT6360_PMU_ADC_BAT_DATA_L		(0x53)
 #define MT6360_PMU_IMID_BACKBST_ON		(0x54)
@@ -282,12 +275,6 @@ static inline int mt6360_pmu_reg_clr_bits(struct mt6360_pmu_info *mpi,
 {
 	return mt6360_pmu_reg_update_bits(mpi, addr, mask, 0);
 }
-#if 0
-#define mt6360_pmu_reg_set_bits(info, addr, mask) \
-			mt6360_pmu_reg_update_bits(info, addr, mask, mask)
-#define mt6360_pmu_reg_clr_bits(info, addr, mask) \
-			mt6360_pmu_reg_update_bits(info, addr, mask, 0)
-#endif
 extern int mt6360_pmu_reg_block_read(struct mt6360_pmu_info *mpi,
 				     u8 addr, u8 len, u8 *dst);
 extern int mt6360_pmu_reg_block_write(struct mt6360_pmu_info *mpi,

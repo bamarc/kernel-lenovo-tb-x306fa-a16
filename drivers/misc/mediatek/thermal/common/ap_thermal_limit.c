@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -28,7 +20,9 @@
 
 
 #if defined(ATM_USES_PPM)
+#if defined(CONFIG_MTK_PPM)
 #include "mtk_ppm_api.h"
+#endif
 #else
 #include "mt_cpufreq.h"
 #endif
@@ -98,13 +92,13 @@ static DEFINE_MUTEX(apthermolmt_cpu_mutex);
  *=============================================================
  */
 #if defined(ATM_USES_PPM)
-	void __attribute__ ((weak))
+void __attribute__ ((weak))
 mt_ppm_cpu_thermal_protect(unsigned int limited_power)
 {
 	pr_notice(TSCPU_LOG_TAG "E_WF: %s doesn't exist\n", __func__);
 }
 #else
-	void __attribute__ ((weak))
+void __attribute__ ((weak))
 mt_cpufreq_thermal_protect(unsigned int limited_power)
 {
 	pr_notice(TSCPU_LOG_TAG "E_WF: %s doesn't exist\n", __func__);
@@ -112,7 +106,7 @@ mt_cpufreq_thermal_protect(unsigned int limited_power)
 #endif
 
 
-	void __attribute__ ((weak))
+void __attribute__ ((weak))
 mt_gpufreq_thermal_protect(unsigned int limited_power)
 {
 	pr_notice(TSCPU_LOG_TAG "E_WF: %s doesn't exist\n", __func__);
@@ -413,5 +407,4 @@ unsigned int apthermolmt_get_mdla_min_power(void)
 }
 EXPORT_SYMBOL(apthermolmt_get_mdla_min_power);
 #endif
-
 

@@ -1,22 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #ifndef _MT_PMIC_COMMON_H_
 #define _MT_PMIC_COMMON_H_
 
 #include <linux/types.h>
+#if defined(CONFIG_MACH_MT8173)
 #include <mach/upmu_sw.h>
 #include <mach/upmu_hw.h>
+#endif
 
 #define MAX_DEVICE      32
 #define MAX_MOD_NAME    32
@@ -181,8 +175,8 @@ extern void pmic_enable_interrupt(unsigned int intNo,
 				  char *str);
 extern void pmic_mask_interrupt(unsigned int intNo, char *str);
 extern void pmic_unmask_interrupt(unsigned int intNo, char *str);
-extern void pmic_register_interrupt_callback(unsigned int intNo
-				, void(EINT_FUNC_PTR)(void));
+//extern void pmic_register_interrupt_callback(unsigned int intNo
+//				, void (EINT_FUNC_PTR)(void));
 
 extern unsigned short is_battery_remove_pmic(void);
 

@@ -1,5 +1,6 @@
 obj-y += adsp.o
-adsp-y := adsp_helper.o adsp_excep.o adsp_excep.o adsp_ipi.o adsp_irq.o adsp_logger.o adsp_service.o
+adsp-y := adsp_helper.o adsp_excep.o adsp_excep.o adsp_ipi.o adsp_irq.o
+adsp-y += adsp_logger.o adsp_service.o adsp_timesync.o
 #adsp-y += adsp_timesync.o adsp_trace.o
 
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/audio_ipi/common/framework
@@ -10,7 +11,6 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/adsp/$(CONFIG_MTK_PLATFORM)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(CONFIG_MTK_PLATFORM)/include/mach
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/emi/$(CONFIG_MTK_PLATFORM)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/include/spm
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/timer/timesync
 
 ifeq ($(CONFIG_MTK_ENG_BUILD),y)
 CFLAGS_adsp_logger.o += -DDEBUG
@@ -21,4 +21,5 @@ CFLAGS_adsp_irq.o += -DDEBUG
 CFLAGS_adsp_dvfs.o += -DDEBUG
 CFLAGS_adsp_clk.o += -DDEBUG
 CFLAGS_adsp_service.o += -DDEBUG
+CFLAGS_adsp_timesync.o += -DDEBUG
 endif

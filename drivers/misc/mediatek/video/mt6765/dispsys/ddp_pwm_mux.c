@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -102,7 +94,13 @@ enum DDP_CLK_ID disp_pwm_get_clkid(unsigned int clk_req)
  * get disp pwm source mux node
  *
  */
-#define DTSI_TOPCKGEN "mediatek,topckgen"
+
+#if defined(CONFIG_MACH_MT6765)
+#define DTSI_TOPCKGEN "mediatek,mt6765-topckgen"
+#elif defined(CONFIG_MACH_MT6761)
+#define DTSI_TOPCKGEN "mediatek,mt6761-topckgen"
+#endif
+
 static int disp_pwm_get_muxbase(void)
 {
 	int ret = 0;

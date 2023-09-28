@@ -19,7 +19,7 @@
 #include "himax_modular_table.h"
 #include <linux/hqsysfs.h>
 #include <linux/power_supply.h>
-
+#include <linux/pm_wakeup.h>
 #ifdef HX_SMART_WAKEUP
 #define GEST_SUP_NUM 26
 /* Setting cust key define (DF = double finger) */
@@ -214,6 +214,7 @@ static int tpd_key_old;
 static int probe_fail_flag;
 #ifdef HX_USB_DETECT_GLOBAL
 bool USB_detect_flag;
+#define CHARGER_NAME "mt6370_pmu_charger"
 /*charger_detect_function*/
 static int charger_notifier_callback(struct notifier_block *nb, unsigned long val, void *v);
 static void himax_charger_notify_work(struct work_struct *work);
@@ -295,13 +296,13 @@ static int charger_notifier_callback(struct notifier_block *nb,unsigned long val
 		container_of(nb, struct himax_usb_charger_detection, charger_notif);
 	union power_supply_propval prop;
 
-	psy= power_supply_get_by_name("charger");
+	psy= power_supply_get_by_name(CHARGER_NAME);
 	if (!psy){
 		return -EINVAL;
 		E("Couldn't get usbpsy\n");
 	}
 
-	if (!strcmp(psy->desc->name, "charger")){
+	if (!strcmp(psy->desc->name, CHARGER_NAME)){
 		if (psy && charger_detection && val == POWER_SUPPLY_PROP_STATUS) {
 			ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,&prop);
 			if (ret < 0) {
@@ -1037,8 +1038,8 @@ static int himax_auto_update_check(void)
 	I("%s:Entering!\n", __func__);
 
 	if (g_core_fp.fp_fw_ver_bin() == 0) {
-		if (((ic_data->vendor_fw_ver < g_i_FW_VER)
-		|| (ic_data->vendor_config_ver < g_i_CFG_VER))) {
+		if (((ic_data->vendor_fw_ver != g_i_FW_VER)
+		|| (ic_data->vendor_config_ver != g_i_CFG_VER))) {
 			I("Need to update!\n");
 			ret = NO_ERR;
 		} else {
@@ -3276,7 +3277,7 @@ FW_force_upgrade:
 		* event, and will cause miss to set TP into charger state.
 		* So check PS state in probe.
 		*/
-		psy = power_supply_get_by_name("charger");
+		psy = power_supply_get_by_name(CHARGER_NAME);
 		if (psy) {
 			ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE,&prop);
 			if (ret < 0) {
@@ -3303,12 +3304,12 @@ FW_force_upgrade:
 	I("%s\n", mtkfb_lcm_name);
 	if (strcmp(mtkfb_lcm_name,"mipi_hx83102e_boe_video_800p") == 0) {
 		ts->FW_TYPE = BOE_FW;
-		hq_regiser_hw_info(HWID_LCM, "Vendor:BOE\nIC:himax\nLCD_FW:02");
-		hq_regiser_hw_info(HWID_CTP, "Vendor:BOE\nIC:himax\nTP_FW:04");
+		hq_regiser_hw_info(HWID_LCM, "Vendor:BOE\nIC:himax\nLCD_FW:04");
+		hq_regiser_hw_info(HWID_CTP, "Vendor:BOE\nIC:himax\nTP_FW:08");
 	} else if (strcmp(mtkfb_lcm_name,"mipi_hx83102e_inx_video_800p") == 0) {
 		ts->FW_TYPE = INX_FW;
 		hq_regiser_hw_info(HWID_LCM, "Vendor:INX\nIC:himax\nLCD_FW:05");
-		hq_regiser_hw_info(HWID_CTP, "Vendor:INX\nIC:himax\nTP_FW:53");
+		hq_regiser_hw_info(HWID_CTP, "Vendor:INX\nIC:himax\nTP_FW:5A");
 	} else {
 		ts->FW_TYPE = BOE_FW;
 	}
@@ -3387,7 +3388,9 @@ FW_force_upgrade:
 
 #ifdef HX_SMART_WAKEUP
 	ts->SMWP_enable = 0;
-	wakeup_source_init(&ts->ts_SMWP_wake_lock, HIMAX_common_NAME);
+	ts->ts_SMWP_wake_lock =
+		*wakeup_source_register(ts->dev, HIMAX_common_NAME);
+
 #endif
 #ifdef HX_HIGH_SENSE
 	ts->HSEN_enable = 0;
@@ -3430,7 +3433,7 @@ err_creat_proc_file_failed:
 	himax_report_data_deinit();
 err_report_data_init_failed:
 #ifdef HX_SMART_WAKEUP
-	wakeup_source_trash(&ts->ts_SMWP_wake_lock);
+	wakeup_source_unregister(&(ts->ts_SMWP_wake_lock));
 #endif
 #if defined(HX_CONFIG_FB) || defined(HX_CONFIG_DRM)
 	cancel_delayed_work_sync(&ts->work_att);
@@ -3449,12 +3452,13 @@ err_create_ts_resume_wq_failed:
 
 #if defined(HX_USB_DETECT_GLOBAL)
 err_register_charger_notify_failed:
-    if (ts->charger_detection) {
+    if (ts->charger_detection){
         if (ts->charger_detection->charger_notif.notifier_call)
             power_supply_unreg_notifier(&ts->charger_detection->charger_notif);
-            destroy_workqueue(ts->charger_detection->himax_charger_notify_wq);
-            ts->charger_detection->himax_charger_notify_wq = NULL;
-            kfree(ts->charger_detection);
+	destroy_workqueue(ts->charger_detection->himax_charger_notify_wq);
+	ts->charger_detection->himax_charger_notify_wq = NULL;
+	kfree(ts->charger_detection);
+	
     }
 err_charger_detection_alloc_failed:
 err_charger_notify_wq_failed:
@@ -3513,7 +3517,7 @@ void himax_chip_common_deinit(void)
 	himax_report_data_deinit();
 
 #ifdef HX_SMART_WAKEUP
-	wakeup_source_trash(&ts->ts_SMWP_wake_lock);
+	wakeup_source_unregister(&(ts->ts_SMWP_wake_lock));
 #endif
 #if defined(HX_CONFIG_DRM)
 	if (msm_drm_unregister_client(&ts->fb_notif))

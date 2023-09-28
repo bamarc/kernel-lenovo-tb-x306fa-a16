@@ -456,24 +456,6 @@ static int mt2701_ies_smt_set(struct regmap *regmap, unsigned int pin,
 	return -EINVAL;
 }
 
-static int mt2701_spec_ies_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_get_ies_smt_range(regmap, mt2701_ies_set,
-		ARRAY_SIZE(mt2701_ies_set), pin);
-}
-
-static int mt2701_spec_smt_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_get_ies_smt_range(regmap, mt2701_smt_set,
-		ARRAY_SIZE(mt2701_smt_set), pin);
-}
-
-static int mt2701_spec_pull_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_pull_get_samereg(regmap, mt2701_spec_pupd,
-		ARRAY_SIZE(mt2701_spec_pupd), pin);
-}
-
 static const struct mtk_spec_pinmux_set mt2701_spec_pinmux[] = {
 	MTK_PINMUX_SPEC(22, 0xb10, 3),
 	MTK_PINMUX_SPEC(23, 0xb10, 4),
@@ -521,8 +503,7 @@ static void mt2701_spec_pinmux_set(struct regmap *reg, unsigned int pin,
 	regmap_update_bits(reg, mt2701_spec_pinmux[i].offset, mask, value);
 }
 
-static void mt2701_spec_dir_set(struct mtk_pinctrl *pctl,
-			unsigned int *reg_addr, unsigned int pin, bool input)
+static void mt2701_spec_dir_set(unsigned int *reg_addr, unsigned int pin)
 {
 	if (pin > 175)
 		*reg_addr += 0x10;
@@ -539,9 +520,6 @@ static const struct mtk_pinctrl_devdata mt2701_pinctrl_data = {
 	.spec_ies_smt_set = mt2701_ies_smt_set,
 	.spec_pinmux_set = mt2701_spec_pinmux_set,
 	.spec_dir_set = mt2701_spec_dir_set,
-	.spec_pull_get = mt2701_spec_pull_get,
-	.spec_ies_get = mt2701_spec_ies_get,
-	.spec_smt_get = mt2701_spec_smt_get,
 	.dir_offset = 0x0000,
 	.pullen_offset = 0x0150,
 	.pullsel_offset = 0x0280,
@@ -553,31 +531,12 @@ static const struct mtk_pinctrl_devdata mt2701_pinctrl_data = {
 	.port_shf = 4,
 	.port_mask = 0x1f,
 	.port_align = 4,
-	.eint_offsets = {
-		.name = "mt2701_eint",
-		.stat      = 0x000,
-		.ack       = 0x040,
-		.mask      = 0x080,
-		.mask_set  = 0x0c0,
-		.mask_clr  = 0x100,
-		.sens      = 0x140,
-		.sens_set  = 0x180,
-		.sens_clr  = 0x1c0,
-		.soft      = 0x200,
-		.soft_set  = 0x240,
-		.soft_clr  = 0x280,
-		.pol       = 0x300,
-		.pol_set   = 0x340,
-		.pol_clr   = 0x380,
-		.dom_en    = 0x400,
-		.dbnc_ctrl = 0x500,
-		.dbnc_set  = 0x600,
-		.dbnc_clr  = 0x700,
+	.eint_hw = {
 		.port_mask = 6,
 		.ports     = 6,
+		.ap_num    = 169,
+		.db_cnt    = 16,
 	},
-	.ap_num = 169,
-	.db_cnt = 16,
 };
 
 static int mt2701_pinctrl_probe(struct platform_device *pdev)
@@ -587,6 +546,7 @@ static int mt2701_pinctrl_probe(struct platform_device *pdev)
 
 static const struct of_device_id mt2701_pctrl_match[] = {
 	{ .compatible = "mediatek,mt2701-pinctrl", },
+	{ .compatible = "mediatek,mt7623-pinctrl", },
 	{}
 };
 MODULE_DEVICE_TABLE(of, mt2701_pctrl_match);
@@ -595,7 +555,6 @@ static struct platform_driver mtk_pinctrl_driver = {
 	.probe = mt2701_pinctrl_probe,
 	.driver = {
 		.name = "mediatek-mt2701-pinctrl",
-		.owner = THIS_MODULE,
 		.of_match_table = mt2701_pctrl_match,
 		.pm = &mtk_eint_pm_ops,
 	},

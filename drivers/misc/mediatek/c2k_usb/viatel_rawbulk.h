@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __RAWBULK_H__
@@ -83,7 +75,7 @@ struct rawbulk_function {
 	int initialized:1;	/* init-flag for activator worker */
 	struct work_struct activator;	/* asynic transaction starter */
 
-	struct wakeup_source keep_awake;
+	struct wakeup_source *keep_awake;
 
 	/* USB Gadget related */
 	struct usb_function function;
@@ -159,7 +151,7 @@ void rawbulk_tty_free_request(struct rawbulk_function *fn);
 int rawbulk_bind_function(int transfer_id, struct usb_function *function,
 			  struct usb_ep *bulk_out, struct usb_ep *bulk_in,
 			  rawbulk_autoreconn_callback_t autoreconn_callback);
-void rawbulk_unbind_function(int trasfer_id);
+void rawbulk_unbind_function(int transfer_id);
 int rawbulk_check_enable(struct rawbulk_function *fn);
 void rawbulk_disable_function(struct rawbulk_function *fn);
 

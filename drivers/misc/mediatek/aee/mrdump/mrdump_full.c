@@ -1,65 +1,48 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <stdarg.h>
 #include <linux/crc32.h>
 #include <linux/delay.h>
-#include <linux/module.h>
-#include <linux/kernel.h>
-#include <linux/mm.h>
-#include <mt-plat/aee.h>
 #include <linux/elf.h>
 #include <linux/elfcore.h>
 #include <linux/kallsyms.h>
+#include <linux/kdebug.h>
+#include <linux/kernel.h>
+#include <linux/kexec.h>
 #include <linux/miscdevice.h>
-#include <mt-plat/aee.h>
-#include <mt-plat/mtk_ram_console.h>
+#include <linux/mm.h>
+#include <linux/module.h>
+#include <linux/processor.h>
 #include <linux/reboot.h>
 #include <linux/stacktrace.h>
 #include <linux/vmalloc.h>
-#include <linux/elfcore.h>
-#include <linux/kexec.h>
+#include <asm/kexec.h>
 #include <asm/pgtable.h>
-#include <asm/processor.h>
-#include <mtk_wd_api.h>
-#if defined(CONFIG_FIQ_GLUE)
-#include <mt-plat/fiq_smp_call.h>
-#endif
-#include <mrdump.h>
-#include <linux/kdebug.h>
-#include "mrdump_private.h"
-#ifdef CONFIG_MTK_WATCHDOG
+
+#if IS_ENABLED(CONFIG_MTK_WATCHDOG)
 #include <ext_wd_drv.h>
 #endif
-
-#define KEXEC_NOTE_HEAD_BYTES ALIGN(sizeof(struct elf_note), 4)
-#define KEXEC_CORE_NOTE_NAME "CORE"
-#define KEXEC_CORE_NOTE_NAME_BYTES ALIGN(sizeof(KEXEC_CORE_NOTE_NAME), 4)
-#define KEXEC_CORE_NOTE_DESC_BYTES ALIGN(sizeof(struct elf_prstatus), 4)
-#define KEXEC_NOTE_BYTES ((KEXEC_NOTE_HEAD_BYTES * 2) +		\
-			  KEXEC_CORE_NOTE_NAME_BYTES +		\
-			  KEXEC_CORE_NOTE_DESC_BYTES)
-typedef u32 note_buf_t[KEXEC_NOTE_BYTES / 4];
+#include <mt-plat/aee.h>
+#if IS_ENABLED(CONFIG_FIQ_GLUE)
+#include <mt-plat/fiq_smp_call.h>
+#endif
+#include <mt-plat/mboot_params.h>
+#include <mrdump.h>
+#include "mrdump_private.h"
 
 static int crashing_cpu;
 
+#ifndef CONFIG_KEXEC_CORE
+/* note_buf_t defined in linux/crash_core.h included by linux/kexec.h */
 static note_buf_t __percpu *crash_notes;
-
+#endif
 static unsigned long mrdump_output_lbaooo;
 
-static char mrdump_lk[12];
-
-static u32 *append_elf_note(u32 *buf, char *name, unsigned int type,
+#ifndef CONFIG_KEXEC_CORE
+static u32 *mrdump_append_elf_note(u32 *buf, char *name, unsigned int type,
 				void *data, size_t data_len)
 {
 	struct elf_note note;
@@ -77,7 +60,7 @@ static u32 *append_elf_note(u32 *buf, char *name, unsigned int type,
 	return buf;
 }
 
-static void final_note(u32 *buf)
+static void mrdump_final_note(u32 *buf)
 {
 	struct elf_note note;
 
@@ -102,17 +85,18 @@ static void crash_save_cpu(struct pt_regs *regs, int cpu)
 	memset(&prstatus, 0, sizeof(prstatus));
 	prstatus.pr_pid = current->pid;
 	elf_core_copy_kernel_regs((elf_gregset_t *)&prstatus.pr_reg, regs);
-	buf = append_elf_note(buf, KEXEC_CORE_NOTE_NAME, NT_PRSTATUS,
+	buf = mrdump_append_elf_note(buf, CRASH_CORE_NOTE_NAME, NT_PRSTATUS,
 			      &prstatus, sizeof(prstatus));
-	final_note(buf);
+	mrdump_final_note(buf);
 }
+#endif
 
 #if defined(CONFIG_FIQ_GLUE)
 
 static void aee_kdump_cpu_stop(void *arg, void *regs, void *svc_sp)
 {
 	struct mrdump_crash_record *crash_record = &mrdump_cblock->crash_record;
-	int cpu = 0;
+	int cpu;
 
 	register int sp asm("sp");
 	struct pt_regs *ptregs = (struct pt_regs *)regs;
@@ -135,10 +119,15 @@ static void aee_kdump_cpu_stop(void *arg, void *regs, void *svc_sp)
 		mrdump_save_control_register(creg);
 	}
 
-	local_fiq_disable();
 	local_irq_disable();
 
+/* TODO: remove flush APIs after full ramdump support  HW_Reboot*/
+#if IS_ENABLED(CONFIG_MEDIATEK_CACHE_API)
 	dis_D_inner_flush_all();
+#else
+	pr_info("dis_D_inner_flush_all invalid");
+#endif
+
 	while (1)
 		cpu_relax();
 }
@@ -167,9 +156,9 @@ static void mrdump_stop_noncore_cpu(void *unused)
 	void *creg;
 	int cpu = get_HW_cpuid();
 
+	atomic_dec(&waiting_for_crash_ipi);
 	if (cpu >= 0) {
-		mrdump_save_current_backtrace(&regs);
-
+		crash_setup_regs(&regs, NULL);
 		elf_core_copy_kernel_regs(
 			(elf_gregset_t *)&crash_record->cpu_regs[cpu], &regs);
 		crash_save_cpu((struct pt_regs *)&regs, cpu);
@@ -179,10 +168,15 @@ static void mrdump_stop_noncore_cpu(void *unused)
 		mrdump_save_control_register(creg);
 	}
 
-	local_fiq_disable();
 	local_irq_disable();
 
+/* TODO: remove flush APIs after full ramdump support  HW_Reboot*/
+#if IS_ENABLED(CONFIG_MEDIATEK_CACHE_API)
 	dis_D_inner_flush_all();
+#else
+	pr_info("dis_D_inner_flush_all invalid");
+#endif
+
 	while (1)
 		cpu_relax();
 }
@@ -200,11 +194,8 @@ static void __mrdump_reboot_stop_all(struct mrdump_crash_record *crash_record)
 		msecs--;
 	}
 	if (atomic_read(&waiting_for_crash_ipi) > 0) {
-		if (aee_in_nested_panic())
-			aee_nested_printf(
-				"Non-crashing CPUs did not react to IPI\n");
-		else
-			pr_notice("Non-crashing CPUs did not react to IPI\n");
+		pr_notice("Non-crashing %d CPUs did not react to IPI\n",
+				atomic_read(&waiting_for_crash_ipi));
 	}
 }
 
@@ -251,7 +242,6 @@ void __mrdump_create_oops_dump(enum AEE_REBOOT_MODE reboot_mode,
 		crash_record = &mrdump_cblock->crash_record;
 
 		local_irq_disable();
-		local_fiq_disable();
 
 #if defined(CONFIG_SMP)
 		if ((reboot_mode != AEE_REBOOT_MODE_WDT) &&
@@ -260,7 +250,7 @@ void __mrdump_create_oops_dump(enum AEE_REBOOT_MODE reboot_mode,
 #endif
 
 		cpu = get_HW_cpuid();
-		if (cpu >= 0) {
+		if (cpu >= 0 && cpu < nr_cpu_ids) {
 			crashing_cpu = cpu;
 			/* null regs, no register dump */
 			if (regs) {
@@ -287,43 +277,15 @@ void __mrdump_create_oops_dump(enum AEE_REBOOT_MODE reboot_mode,
 	}
 }
 
-int __init mrdump_full_init(void)
+#if IS_ENABLED(CONFIG_SYSFS)
+static ssize_t mrdump_version_show(struct module_attribute *attr,
+		struct module_kobject *kobj, char *buf)
 {
-	if (mrdump_cblock == NULL) {
-		memset(mrdump_lk, 0, sizeof(mrdump_lk));
-		pr_notice("%s: MT-RAMDUMP no control block\n", __func__);
-		return -EINVAL;
-	}
-
-	/* Allocate memory for saving cpu registers. */
-	crash_notes = alloc_percpu(note_buf_t);
-	if (!crash_notes) {
-		pr_notice("MT-RAMDUMP: Memory allocation for saving cpu register failed\n");
-		return -ENOMEM;
-	}
-
-	if (strcmp(mrdump_lk, MRDUMP_GO_DUMP) != 0) {
-		pr_notice("%s: MT-RAMDUMP init failed, lk version %s not matched.\n",
-				__func__, mrdump_lk);
-		return -EINVAL;
-	}
-
-	mrdump_cblock->enabled = MRDUMP_ENABLE_COOKIE;
-	__inner_flush_dcache_all();
-	pr_info("%s: MT-RAMDUMP enabled done\n", __func__);
-	return 0;
+	return snprintf(buf, PAGE_SIZE, "%s", MRDUMP_GO_DUMP);
 }
 
-#if CONFIG_SYSFS
-
-static ssize_t mrdump_version_show(struct kobject *kobj,
-		struct kobj_attribute *attr, char *buf)
-{
-	return snprintf(buf, PAGE_SIZE, "%s\n", MRDUMP_GO_DUMP);
-}
-
-static struct kobj_attribute mrdump_version_attribute =
-	__ATTR(version, 0600, mrdump_version_show, NULL);
+static struct module_attribute mrdump_version_attribute =
+	__ATTR(version, 0400, mrdump_version_show, NULL);
 
 static struct attribute *attrs[] = {
 	&mrdump_version_attribute.attr,
@@ -337,8 +299,14 @@ static struct attribute_group attr_group = {
 static int __init mrdump_sysfs_init(void)
 {
 	struct kobject *kobj;
+	struct kset *p_module_kset = aee_get_module_kset();
 
-	kobj = kset_find_obj(module_kset, KBUILD_MODNAME);
+	if (!p_module_kset) {
+		pr_notice("MT-RAMDUMP: Cannot find module_kset");
+		return -EINVAL;
+	}
+
+	kobj = kset_find_obj(p_module_kset, KBUILD_MODNAME);
 	if (kobj) {
 		if (sysfs_create_group(kobj, &attr_group)) {
 			pr_notice("MT-RAMDUMP: sysfs create sysfs failed\n");
@@ -353,10 +321,32 @@ static int __init mrdump_sysfs_init(void)
 	pr_info("%s: done.\n", __func__);
 	return 0;
 }
-
+#ifndef MODULE
 module_init(mrdump_sysfs_init);
-
 #endif
+#endif
+
+int __init mrdump_full_init(void)
+{
+	/* Allocate memory for saving cpu registers. */
+	crash_notes = alloc_percpu(note_buf_t);
+	if (!crash_notes) {
+		pr_notice("MT-RAMDUMP: alloc mem fail for cpu registers\n");
+		return -ENOMEM;
+	}
+
+	mrdump_cblock->enabled = MRDUMP_ENABLE_COOKIE;
+	/* TODO: remove flush APIs after full ramdump support  HW_Reboot*/
+	aee__flush_dcache_area(mrdump_cblock,
+			sizeof(struct mrdump_control_block));
+	pr_info("%s: MT-RAMDUMP enabled done\n", __func__);
+#if defined(MODULE)
+#if IS_ENABLED(CONFIG_SYSFS)
+	mrdump_sysfs_init();
+#endif
+#endif
+	return 0;
+}
 
 static int param_set_mrdump_lbaooo(const char *val,
 		const struct kernel_param *kp)
@@ -366,17 +356,16 @@ static int param_set_mrdump_lbaooo(const char *val,
 	if (mrdump_cblock) {
 		retval = param_set_ulong(val, kp);
 
-		if (retval == 0) {
+		if (!retval) {
 			mrdump_cblock->output_fs_lbaooo = mrdump_output_lbaooo;
-			__inner_flush_dcache_all();
+/* TODO: remove flush APIs after full ramdump support  HW_Reboot*/
+			aee__flush_dcache_area(mrdump_cblock,
+					sizeof(struct mrdump_control_block));
 		}
 	}
 
 	return retval;
 }
-
-/* 0444: S_IRUGO */
-module_param_string(lk, mrdump_lk, sizeof(mrdump_lk), 0444);
 
 /* sys/modules/mrdump/parameter/lbaooo */
 struct kernel_param_ops param_ops_mrdump_lbaooo = {
@@ -388,9 +377,8 @@ param_check_ulong(lbaooo, &mrdump_output_lbaooo);
 /* 0644: S_IRUGO | S_IWUSR */
 module_param_cb(lbaooo, &param_ops_mrdump_lbaooo, &mrdump_output_lbaooo,
 		0644);
-__MODULE_PARM_TYPE(lbaooo, unsigned long);
+__MODULE_PARM_TYPE(lbaooo, "ulong");
 
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("MediaTek MRDUMP module");
 MODULE_AUTHOR("MediaTek Inc.");
-

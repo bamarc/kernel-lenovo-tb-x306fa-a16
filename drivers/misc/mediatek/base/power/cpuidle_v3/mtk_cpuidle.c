@@ -1,18 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include <linux/cpu_pm.h>
-#include <linux/irqchip/mtk-gic.h>
+//#include <linux/irqchip/mtk-gic.h>
 #include <linux/of_irq.h>
 #include <linux/of.h>
 #include <linux/psci.h>
@@ -23,7 +15,8 @@
 
 #include <asm/cpuidle.h>
 
-#include <mt-plat/mtk_secure_api.h>
+#include <linux/arm-smccc.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <mtk_spm.h>
 #include <mtk_cpuidle.h>
 
@@ -31,6 +24,9 @@
 
 static ulong dbg_data[40];
 static int mtk_cpuidle_initialized;
+
+#define MTK_SIP_POWER_FLOW_DEBUG \
+	MTK_SIP_SMC_CMD(0X214)
 
 #ifdef CPUIDLE_PROFILE
 
@@ -60,7 +56,6 @@ static void cpuidle_ts_init(void)
 
 	p = dma_zalloc_coherent(cpu_dev, PAGE_SIZE, &atf_addr, GFP_KERNEL);
 	WARN_ON(!p);
-
 	rc = mt_secure_call(MTK_SIP_POWER_FLOW_DEBUG, 0, 1, atf_addr, 0);
 	WARN_ON(rc);
 
@@ -209,7 +204,7 @@ static void cpuidle_perf_print(int cpu, int mode)
 #endif /* CPUIDLE_PROFILE */
 
 
-#ifdef CONFIG_MTK_RAM_CONSOLE
+#ifdef CONFIG_MTK_AEE_IPANIC
 
 static u32 *cpuidle_fp_pa;
 static u32 *cpuidle_fp_va;
@@ -218,13 +213,11 @@ static void cpuidle_fp_init(void)
 {
 	cpuidle_fp_va = (u32 *) aee_rr_rec_mtk_cpuidle_footprint_va();
 	cpuidle_fp_pa = (u32 *) aee_rr_rec_mtk_cpuidle_footprint_pa();
-
 	if (cpuidle_fp_va && cpuidle_fp_pa) {
 		mt_secure_call(MTK_SIP_POWER_FLOW_DEBUG,
 			       0, 2, (ulong) cpuidle_fp_pa, 0);
 		return;
 	}
-
 	WARN(1, "Invalid footprint address va(%p), pa(%p)\n",
 	     cpuidle_fp_va, cpuidle_fp_pa);
 }
@@ -245,7 +238,7 @@ static inline void cpuidle_fp_reset(int cpu)
 #define cpuidle_fp(cpu, checkpoint)
 #define cpuidle_fp_reset(cpu)
 
-#endif /* CONFIG_MTK_RAM_CONSOLE */
+#endif /* CONFIG_MTK_AEE_IPANIC */
 
 static void mtk_platform_save(int cpu)
 {

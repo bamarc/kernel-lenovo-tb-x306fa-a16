@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #include <linux/module.h>
@@ -38,15 +30,12 @@
 #include <sec_osal.h>
 #include <sec_export.h>
 #endif
-#include <mt-plat/mtk_boot_common.h>
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 #include "ccci_util_log.h"
 #include "ccci_util_lib_main.h"
 #if defined(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
-#include "ccci_aee_handle.h"
-
 #define ENABLE_MEM_SIZE_CHECK
 #define MAX_MD_NUM (6)		/* Max 4 internal + Max 2 exteranl */
 
@@ -81,7 +70,7 @@ static char *type_str[] = {[md_type_invalid] = "invalid",
 	[modem_ulfctg] = "ulfctg"
 };
 
-static int curr_ubin_id;
+int curr_ubin_id;
 static char *product_str[] = {[INVALID_VARSION] = INVALID_STR,
 	[DEBUG_VERSION] = DEBUG_STR,
 	[RELEASE_VERSION] = RELEASE_STR
@@ -95,6 +84,32 @@ static struct md_check_header_v6 md_img_header_v6[MAX_MD_NUM];
 /*static struct ccci_image_info		img_info[MAX_MD_NUM][IMG_NUM]; */
 char md_img_info_str[MAX_MD_NUM][256];
 
+static char *s_ap_platform_info;
+
+char *ccci_get_ap_platform(void)
+{
+	struct device_node *node;
+	int ret;
+	u32 ap_plat_numb;
+
+	if (!s_ap_platform_info) {
+		node = of_find_compatible_node(NULL, NULL,
+				"mediatek,mddriver");
+		if (!node)
+			return NULL;
+
+		ret = of_property_read_u32(node,
+				"mediatek,ap_plat_info", &ap_plat_numb);
+		if (ret < 0)
+			return NULL;
+
+		s_ap_platform_info = kzalloc(16, GFP_KERNEL);
+		scnprintf(s_ap_platform_info, 16, "MT%d", ap_plat_numb);
+	}
+
+	return s_ap_platform_info;
+}
+
 /*--- MD header check ------------ */
 static int check_dsp_header(int md_id, void *parse_addr,
 	struct ccci_image_info *image)
@@ -105,7 +120,7 @@ static int check_dsp_header(int md_id, void *parse_addr,
 static int check_md_header_v3(int md_id, void *parse_addr,
 	struct ccci_image_info *image)
 {
-	int ret;
+	int ret, val;
 	bool md_type_check = false;
 	bool md_plat_check = false;
 	bool md_sys_match = false;
@@ -134,214 +149,212 @@ static int check_md_header_v3(int md_id, void *parse_addr,
 		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			"md check header not exist!\n");
 		ret = -CCCI_ERR_LOAD_IMG_CHECK_HEAD;
-	} else {
-		if (head->header_verno < 3) {
-			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-			"[Error]md check header version mis-match to AP:[%d]!\n",
-			head->header_verno);
-		} else {
+		goto EXIT_CHECK_V3;
+	} else if (head->header_verno < 3) {
+		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+		"[Error]md check header version mis-match to AP:[%d]!\n",
+		head->header_verno);
+		goto EXIT_CHECK_V3;
+
+	}
 #ifdef ENABLE_2G_3G_CHECK
-			if ((head->image_type != 0)
-				&& (head->image_type
-					== md->config.load_type))
-				md_type_check = true;
+	if ((head->image_type != 0)
+		&& (head->image_type
+			== md->config.load_type))
+		md_type_check = true;
 #else
-			md_type_check = true;
+	md_type_check = true;
 #endif
 
 #ifdef ENABLE_CHIP_VER_CHECK
-			if (!strncmp(head->platform,
-					ccci_get_ap_platform(),
-					AP_PLATFORM_LEN))
-				md_plat_check = true;
+	if (!strncmp(head->platform,
+			ccci_get_ap_platform(),
+			AP_PLATFORM_LEN))
+		md_plat_check = true;
 #else
-			md_plat_check = true;
+	md_plat_check = true;
 #endif
 
-			if (head->bind_sys_id == (md_id + 1))
-				md_sys_match = true;
+	if (head->bind_sys_id == (md_id + 1))
+		md_sys_match = true;
 #ifdef ENABLE_MEM_SIZE_CHECK
-			if (head->header_verno >= 2) {
-				/*md_size = md->mem_layout.md_region_size; */
-				if (head->mem_size == md_size) {
-					md_size_check = true;
-				} else if (head->mem_size < md_size) {
-					md_size_check = true;
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"[Warning]md size in md header isn't sync to DFO setting: (%08x, %08x)\n",
-						head->mem_size, md_size);
-				}
-				image->img_info.mem_size = head->mem_size;
-				image->ap_info.mem_size = md_size;
-			} else {
-				md_size_check = true;
-			}
-#else
+	if (head->header_verno >= 2) {
+		/*md_size = md->mem_layout.md_region_size; */
+		if (head->mem_size == md_size) {
 			md_size_check = true;
+		} else if (head->mem_size < md_size) {
+			md_size_check = true;
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"[Warning]md size in md header isn't sync to DFO setting: (%08x, %08x)\n",
+				head->mem_size, md_size);
+		}
+		image->img_info.mem_size = head->mem_size;
+		image->ap_info.mem_size = md_size;
+	} else {
+		md_size_check = true;
+	}
+#else
+	md_size_check = true;
 #endif
 
-			if ((md_id == MD_SYS1)
-				&& (head->image_type >= modem_ultg)
-				&& (head->image_type <= MAX_IMG_NUM))
-				curr_ubin_id = head->image_type;
-			image->ap_info.image_type = type_str[head->image_type];
-			image->ap_info.platform = ccci_get_ap_platform();
-			image->img_info.image_type = type_str[head->image_type];
-			image->img_info.platform = head->platform;
-			image->img_info.build_time = head->build_time;
-			image->img_info.build_ver = head->build_ver;
-			image->img_info.product_ver =
-				product_str[head->product_ver];
-			image->img_info.version = head->product_ver;
-			image->img_info.header_verno = head->header_verno;
+	if ((md_id == MD_SYS1)
+		&& (head->image_type >= modem_ultg)
+		&& (head->image_type <= MAX_IMG_NUM))
+		curr_ubin_id = head->image_type;
+	image->ap_info.image_type = type_str[head->image_type];
+	image->ap_info.platform = ccci_get_ap_platform();
+	image->img_info.image_type = type_str[head->image_type];
+	image->img_info.platform = head->platform;
+	image->img_info.build_time = head->build_time;
+	image->img_info.build_ver = head->build_ver;
+	image->img_info.product_ver =
+		product_str[head->product_ver];
+	image->img_info.version = head->product_ver;
+	image->img_info.header_verno = head->header_verno;
 
-			if (md_type_check && md_plat_check
-				&& md_sys_match && md_size_check) {
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"Modem header check OK!\n");
-			} else {
+	if (md_type_check && md_plat_check
+		&& md_sys_match && md_size_check) {
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"Modem header check OK!\n");
+	} else {
+		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+			"[Error]Modem header check fail!\n");
+		if (!md_type_check)
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"[Reason]MD type(2G/3G) mis-match to AP!\n");
+
+		if (!md_plat_check)
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"[Reason]MD platform mis-match to AP!\n");
+
+		if (!md_sys_match)
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"[Reason]MD image is not for MD SYS%d!\n",
+				md_id + 1);
+
+		if (!md_size_check)
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+			"[Reason]MD mem size mis-match to AP setting!\n");
+
+		ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+	}
+
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[type]=%s, (AP)[type]=%s\n",
+			image->img_info.image_type,
+			image->ap_info.image_type);
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[plat]=%s, (AP)[plat]=%s\n",
+			image->img_info.platform,
+			image->ap_info.platform);
+	if (head->header_verno >= 2) {
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[size]=%x, (AP)[size]=%x\n",
+			image->img_info.mem_size,
+			image->ap_info.mem_size);
+		if (head->md_img_size) {
+			if (image->size >= head->md_img_size)
+				image->size = head->md_img_size;
+			else {
+				char title[50];
+				char info[100];
+
+				val = snprintf(title, sizeof(title),
+					"MD%d mem size smaller than image header setting",
+					md_id + 1);
+				if (val < 0 || val >= sizeof(title))
+					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+						"%s-%d:snprintf fail,val=%d\n",
+						__func__, __LINE__, val);
+				val = snprintf(info, sizeof(info),
+					"MD%d mem size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
+					md_id + 1, image->size,
+					head->md_img_size);
+				if (val < 0 || val >= sizeof(info))
+					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+						"%s-%d:snprintf fail,val=%d\n",
+						__func__, __LINE__, val);
+#if defined(CONFIG_MTK_AEE_FEATURE)
+				aed_md_exception_api(NULL, 0,
+					(const int *)info,
+					sizeof(info),
+					(const char *)title,
+					DB_OPT_DEFAULT);
+#endif
 				CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-					"[Error]Modem header check fail!\n");
-				if (!md_type_check)
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"[Reason]MD type(2G/3G) mis-match to AP!\n");
-
-				if (!md_plat_check)
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"[Reason]MD platform mis-match to AP!\n");
-
-				if (!md_sys_match)
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"[Reason]MD image is not for MD SYS%d!\n",
-						md_id + 1);
-
-				if (!md_size_check)
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-					"[Reason]MD mem size mis-match to AP setting!\n");
-
+					"[Reason]MD image size mis-match to AP!\n");
 				ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
 			}
-
+			image->ap_info.md_img_size = image->size;
+			image->img_info.md_img_size = head->md_img_size;
+		}
+		/* else {image->size -= 0x1A0;}
+		 * workaround for md not check in check header
+		 */
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[img_size]=%x, (AP)[img_size]=%x\n",
+			head->md_img_size, image->size);
+	}
+	if (head->header_verno >= 3) {
+		image->dsp_offset = head->dsp_img_offset;
+		image->dsp_size = head->dsp_img_size;
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"DSP image offset=%x size=%x\n", image->dsp_offset,
+			image->dsp_size);
+		if (image->dsp_offset == 0xCDCDCDAA) {
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"(MD)[type]=%s, (AP)[type]=%s\n",
-					image->img_info.image_type,
-					image->ap_info.image_type);
-			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"(MD)[plat]=%s, (AP)[plat]=%s\n",
-					image->img_info.platform,
-					image->ap_info.platform);
-			if (head->header_verno >= 2) {
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"(MD)[size]=%x, (AP)[size]=%x\n",
-					image->img_info.mem_size,
-					image->ap_info.mem_size);
-				if (head->md_img_size) {
-					if (image->size >= head->md_img_size)
-						image->size = head->md_img_size;
-					else {
-						char title[50];
-						char info[100];
+				"DSP on EMI disabled\n");
+		} else if (((image->dsp_offset&0xFFFF) != 0)
+				&& (head->header_verno == 3)) {
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"DSP image offset not 64KB align\n");
+			ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+		} else if (image->dsp_offset + image->dsp_size
+					> md_size) {
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"DSP image size too large %x\n",
+				md_size);
+			ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+		}
+	} else {
+		image->dsp_offset = 0;
+	}
 
-						snprintf(title, sizeof(title),
-							"MD%d mem size smaller than image header setting",
-							md_id + 1);
-						snprintf(info, sizeof(info),
-							"MD%d mem size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
-							md_id + 1, image->size,
-							head->md_img_size);
-#if defined(CONFIG_MTK_AEE_FEATURE)
-						ccci_aed_md_exception_api(
-							NULL, 0,
-							(const int *)info,
-							sizeof(info),
-							(const char *)title,
-							DB_OPT_DEFAULT);
-#endif
-						CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-							"[Reason]MD image size mis-match to AP!\n");
-						ret =
-						-CCCI_ERR_LOAD_IMG_MD_CHECK;
-					}
-					image->ap_info.md_img_size
-						= image->size;
-					image->img_info.md_img_size
-						= head->md_img_size;
-				}
-				/* else {image->size -= 0x1A0;}
-				 * workaround for md not check in check header
-				 */
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"(MD)[img_size]=%x, (AP)[img_size]=%x\n",
-					head->md_img_size, image->size);
-			}
-			if (head->header_verno >= 3) {
-				image->dsp_offset = head->dsp_img_offset;
-				image->dsp_size = head->dsp_img_size;
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"DSP image offset=%x size=%x\n",
-					image->dsp_offset,
-					image->dsp_size);
-				if (image->dsp_offset == 0xCDCDCDAA) {
-					CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"DSP on EMI disabled\n");
-				} else if (((image->dsp_offset&0xFFFF) != 0)
-						&& (head->header_verno == 3)) {
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"DSP image offset not 64KB align\n");
-					ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
-				} else if (image->dsp_offset + image->dsp_size
-							> md_size) {
-					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
-						"DSP image size too large %x\n",
-						md_size);
-					ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
-				}
-			} else {
-				image->dsp_offset = 0;
-			}
-
-			/* RMPU only avilable after check header v4 */
-			if (head->header_verno >= 4) {
-				for (region_id = 0;
-					 region_id <= MPU_REGION_INFO_ID_LAST;
-					 region_id++) {
-					image->rmpu_info.region_info[region_id].
-						region_offset =
-						head->region_info[region_id].
-						region_offset;
-					image->rmpu_info.region_info[region_id].
-						region_size =
-						head->region_info[region_id].
-						region_size;
-					CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"load_image: check_header_v4, region(%d): size = %x , offset = %x\n",
-						region_id,
-						head->region_info[region_id]
-						.region_size,
-						head->region_info[region_id]
-						.region_offset);
-				}
-
-				for (domain_id = 0;
-				domain_id < MPU_DOMAIN_INFO_ID_TOTAL_NUM;
-					 domain_id++) {
-					image->rmpu_info.domain_attr[domain_id]
-						= head->domain_attr[domain_id];
-					CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"load_image: check_header_v4, domain(%d): attr = %x\n",
-						domain_id,
-						head->domain_attr[domain_id]);
-				}
-			}
+	/* RMPU only avilable after check header v4 */
+	if (head->header_verno >= 4) {
+		for (region_id = 0;
+			 region_id <= MPU_REGION_INFO_ID_LAST;
+			 region_id++) {
+			image->rmpu_info.region_info[region_id].region_offset =
+				head->region_info[region_id].region_offset;
+			image->rmpu_info.region_info[region_id].region_size =
+				head->region_info[region_id].region_size;
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"(MD)[build_ver]=%s, [build_time]=%s\n",
-						image->img_info.build_ver,
-						image->img_info.build_time);
+				"load_image: check_header_v4, region(%d): size = %x , offset = %x\n",
+				region_id,
+				head->region_info[region_id].region_size,
+				head->region_info[region_id].region_offset);
+		}
+
+		for (domain_id = 0;
+		domain_id < MPU_DOMAIN_INFO_ID_TOTAL_NUM;
+			 domain_id++) {
+			image->rmpu_info.domain_attr[domain_id]
+				= head->domain_attr[domain_id];
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"(MD)[product_ver]=%s\n",
-						image->img_info.product_ver);
+				"load_image: check_header_v4, domain(%d): attr = %x\n",
+				domain_id,
+				head->domain_attr[domain_id]);
 		}
 	}
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"(MD)[build_ver]=%s, [build_time]=%s\n",
+				image->img_info.build_ver,
+				image->img_info.build_time);
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"(MD)[product_ver]=%s\n",
+				image->img_info.product_ver);
+EXIT_CHECK_V3:
 	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
 		"********MD image check V3*********\n");
 
@@ -351,7 +364,7 @@ static int check_md_header_v3(int md_id, void *parse_addr,
 static int md_check_header_parser(int md_id, void *parse_addr,
 	struct ccci_image_info *image)
 {
-	int ret;
+	int ret, val;
 	bool md_type_check = false;
 	bool md_plat_check = false;
 	bool md_sys_match = false;
@@ -400,7 +413,6 @@ static int md_check_header_parser(int md_id, void *parse_addr,
 		head = (struct md_check_header_struct *)headv12;
 		header_up = 2;
 	}
-
 	start = (unsigned char *)(head);
 	ptr = (unsigned char *)(parse_addr - header_size);
 	for (idx = 0; idx < header_size; idx++)
@@ -414,224 +426,229 @@ static int md_check_header_parser(int md_id, void *parse_addr,
 		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			"md check header not exist!\n");
 		ret = -CCCI_ERR_LOAD_IMG_CHECK_HEAD;
+		goto CHECK_HEADER_PARSER;
 	} else if (head->header_verno > header_up) {
 		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			"[Error]md check header version mis-match to AP:[%d]!\n",
 			head->header_verno);
 		ret = -CCCI_ERR_LOAD_IMG_CHECK_HEAD;
-	} else {
+		goto CHECK_HEADER_PARSER;
+	}
 #ifdef ENABLE_2G_3G_CHECK
-		if ((head->image_type != 0)
-				&& (head->image_type == md->config.load_type))
-			md_type_check = true;
-#else
+	if ((head->image_type != 0)
+			&& (head->image_type == md->config.load_type))
 		md_type_check = true;
+#else
+	md_type_check = true;
 #endif
 
 #ifdef ENABLE_CHIP_VER_CHECK
-		if (!strncmp(head->platform,
-				ccci_get_ap_platform(), AP_PLATFORM_LEN))
-			md_plat_check = true;
-#else
+	if (!strncmp(head->platform,
+			ccci_get_ap_platform(), AP_PLATFORM_LEN))
 		md_plat_check = true;
-#endif
-
-		if (head->bind_sys_id == (md_id + 1))
-			md_sys_match = true;
-#ifdef ENABLE_MEM_SIZE_CHECK
-		if (head->header_verno >= 2) {
-			/*md_size = md->mem_layout.md_region_size; */
-			if (head->mem_size == md_size) {
-				md_size_check = true;
-			} else if (head->mem_size < md_size) {
-				md_size_check = true;
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"[Warning]md size in md header isn't sync to DFO setting: (%08x, %08x)\n",
-					head->mem_size, md_size);
-			}
-			image->img_info.mem_size = head->mem_size;
-			image->ap_info.mem_size = md_size;
-		} else {
-			md_size_check = true;
-		}
 #else
-		md_size_check = true;
+	md_plat_check = true;
 #endif
-		if ((md_id == MD_SYS1)
-			&& (head->image_type >= modem_ultg)
-			&& (head->image_type <= MAX_IMG_NUM))
-			curr_ubin_id = head->image_type;
-		image->ap_info.image_type = type_str[head->image_type];
-		image->ap_info.platform = ccci_get_ap_platform();
-		image->img_info.image_type = type_str[head->image_type];
-		image->img_info.platform = head->platform;
-		image->img_info.build_time = head->build_time;
-		image->img_info.build_ver = head->build_ver;
-		image->img_info.product_ver = product_str[head->product_ver];
-		image->img_info.version = head->product_ver;
-		image->img_info.header_verno = head->header_verno;
 
-		if (md_type_check
-			&& md_plat_check
-			&& md_sys_match
-			&& md_size_check) {
+	if (head->bind_sys_id == (md_id + 1))
+		md_sys_match = true;
+#ifdef ENABLE_MEM_SIZE_CHECK
+	if (head->header_verno >= 2) {
+		/*md_size = md->mem_layout.md_region_size; */
+		if (head->mem_size == md_size) {
+			md_size_check = true;
+		} else if (head->mem_size < md_size) {
+			md_size_check = true;
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"Modem header check OK!\n");
-		} else {
+				"[Warning]md size in md header isn't sync to DFO setting: (%08x, %08x)\n",
+				head->mem_size, md_size);
+		}
+		image->img_info.mem_size = head->mem_size;
+		image->ap_info.mem_size = md_size;
+	} else {
+		md_size_check = true;
+	}
+#else
+	md_size_check = true;
+#endif
+	if ((md_id == MD_SYS1)
+		&& (head->image_type >= modem_ultg)
+		&& (head->image_type <= MAX_IMG_NUM))
+		curr_ubin_id = head->image_type;
+	image->ap_info.image_type = type_str[head->image_type];
+	image->ap_info.platform = ccci_get_ap_platform();
+	image->img_info.image_type = type_str[head->image_type];
+	image->img_info.platform = head->platform;
+	image->img_info.build_time = head->build_time;
+	image->img_info.build_ver = head->build_ver;
+	image->img_info.product_ver = product_str[head->product_ver];
+	image->img_info.version = head->product_ver;
+	image->img_info.header_verno = head->header_verno;
+
+	if (md_type_check
+		&& md_plat_check
+		&& md_sys_match
+		&& md_size_check) {
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"Modem header check OK!\n");
+	} else {
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"[Error]Modem header check fail!\n");
+		if (!md_type_check)
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"[Error]Modem header check fail!\n");
-			if (!md_type_check)
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"[Reason]MD type(2G/3G) mis-match to AP!\n");
+				"[Reason]MD type(2G/3G) mis-match to AP!\n");
 
-			if (!md_plat_check)
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"[Reason]MD platform mis-match to AP!\n");
+		if (!md_plat_check)
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"[Reason]MD platform mis-match to AP!\n");
 
-			if (!md_sys_match)
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"[Reason]MD image is not for MD SYS%d!\n",
+		if (!md_sys_match)
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"[Reason]MD image is not for MD SYS%d!\n",
+				md_id + 1);
+
+		if (!md_size_check)
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"[Reason]MD mem size mis-match to AP setting!\n");
+
+		ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+	}
+
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+		"(MD)[type]=%s, (AP)[type]=%s\n",
+		image->img_info.image_type,
+		image->ap_info.image_type);
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+		"(MD)[plat]=%s, (AP)[plat]=%s\n",
+		image->img_info.platform,
+		image->ap_info.platform);
+	if (head->header_verno >= 2) {
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[size]=%x, (AP)[size]=%x\n",
+			image->img_info.mem_size,
+			image->ap_info.mem_size);
+		if (head->md_img_size) {
+			if (image->size >= head->md_img_size)
+				image->size = head->md_img_size;
+			else {
+				char title[50];
+				char info[100];
+
+				val = snprintf(title, sizeof(title),
+					"MD%d mem size smaller than image header setting",
 					md_id + 1);
-
-			if (!md_size_check)
+				if (val < 0 || val >= sizeof(title))
+					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+						"%s-%d:snprintf fail,val=%d\n",
+						__func__, __LINE__, val);
+				val = snprintf(info, sizeof(info),
+					"MD%d mem cfg size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
+					md_id + 1, image->size,
+					head->md_img_size);
+				if (val < 0 || val >= sizeof(info))
+					CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+						"%s-%d:snprintf fail,val=%d\n",
+						__func__, __LINE__, val);
+#if defined(CONFIG_MTK_AEE_FEATURE)
+				aed_md_exception_api(NULL, 0,
+					(const int *)info, sizeof(info),
+					(const char *)title,
+					DB_OPT_DEFAULT);
+#endif
 				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"[Reason]MD mem size mis-match to AP setting!\n");
+					"[Reason]MD image size mis-match to AP!\n");
+				ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+			}
+			image->ap_info.md_img_size
+				= image->size;
+			image->img_info.md_img_size
+				= head->md_img_size;
+		}
+		/* else {image->size -= 0x1A0;}
+		 * workaround for md not check in check header
+		 */
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[img_size]=%x, (AP)[img_size]=%x\n",
+			head->md_img_size, image->size);
+	}
 
+	/* dsp offset && size */
+	if (head->header_verno >= 3) {
+		image->dsp_offset = headv34->dsp_img_offset;
+		image->dsp_size = headv34->dsp_img_size;
+		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"DSP image offset=%x size=%x\n",
+			image->dsp_offset,
+			image->dsp_size);
+		if (image->dsp_offset == 0xCDCDCDAA) {
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"DSP on EMI disabled\n");
+		} else if (((image->dsp_offset&0xFFFF) != 0)
+				&& (head->header_verno == 3)) {
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"DSP image offset not 64KB align\n");
+			ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
+		} else if (image->dsp_offset
+					+ image->dsp_size > md_size) {
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"DSP image size too large %x\n",
+				md_size);
 			ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
 		}
-
-		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-			"(MD)[type]=%s, (AP)[type]=%s\n",
-			image->img_info.image_type,
-			image->ap_info.image_type);
-		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-			"(MD)[plat]=%s, (AP)[plat]=%s\n",
-			image->img_info.platform,
-			image->ap_info.platform);
-		if (head->header_verno >= 2) {
-			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"(MD)[size]=%x, (AP)[size]=%x\n",
-				image->img_info.mem_size,
-				image->ap_info.mem_size);
-			if (head->md_img_size) {
-				if (image->size >= head->md_img_size)
-					image->size = head->md_img_size;
-				else {
-					char title[50];
-					char info[100];
-
-					snprintf(title, sizeof(title),
-						"MD%d mem size smaller than image header setting",
-						md_id + 1);
-					snprintf(info, sizeof(info),
-						"MD%d mem cfg size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
-						md_id + 1, image->size,
-						head->md_img_size);
-#if defined(CONFIG_MTK_AEE_FEATURE)
-					ccci_aed_md_exception_api(NULL, 0,
-						(const int *)info, sizeof(info),
-						(const char *)title,
-						DB_OPT_DEFAULT);
-#endif
-					CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-						"[Reason]MD image size mis-match to AP!\n");
-					ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
-				}
-				image->ap_info.md_img_size
-					= image->size;
-				image->img_info.md_img_size
-					= head->md_img_size;
-			}
-			/* else {image->size -= 0x1A0;}
-			 * workaround for md not check in check header
-			 */
-			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"(MD)[img_size]=%x, (AP)[img_size]=%x\n",
-				head->md_img_size, image->size);
-		}
-
-		/* dsp offset && size */
-		if (head->header_verno >= 3) {
-			image->dsp_offset = headv34->dsp_img_offset;
-			image->dsp_size = headv34->dsp_img_size;
-			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"DSP image offset=%x size=%x\n",
-				image->dsp_offset,
-				image->dsp_size);
-			if (image->dsp_offset == 0xCDCDCDAA) {
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"DSP on EMI disabled\n");
-			} else if (((image->dsp_offset&0xFFFF) != 0)
-					&& (head->header_verno == 3)) {
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"DSP image offset not 64KB align\n");
-				ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
-			} else if (image->dsp_offset
-						+ image->dsp_size > md_size) {
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"DSP image size too large %x\n",
-					md_size);
-				ret = -CCCI_ERR_LOAD_IMG_MD_CHECK;
-			}
-		} else {
-			image->dsp_offset = 0;
-		}
-
-		/* RMPU only avilable after check header v4 */
-		if (head->header_verno >= 4) {
-			for (region_id = 0;
-				 region_id <= MPU_REGION_INFO_ID_LAST;
-				 region_id++) {
-				image->rmpu_info.region_info[region_id].
-				region_offset =
-				headv34->region_info[region_id].
-				region_offset;
-				image->rmpu_info.region_info[region_id].
-				region_size =
-				headv34->region_info[region_id].
-				region_size;
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"load_image: check_header_v4, region(%d): size = %x , offset = %x\n",
-					region_id,
-					headv34->region_info[region_id].
-					region_size,
-					headv34->region_info[region_id].
-					region_offset);
-			}
-			for (domain_id = 0;
-				 domain_id < MPU_DOMAIN_INFO_ID_TOTAL_NUM;
-				 domain_id++) {
-				image->rmpu_info.domain_attr[domain_id]
-					= headv34->domain_attr[domain_id];
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"load_image: check_header_v4, domain(%d): attr = %x\n",
-					domain_id,
-					headv34->domain_attr[domain_id]);
-			}
-		}
-
-		/* ARM7 only avilable after check header v5 */
-		if (head->header_verno >= 5) {
-			if (headv5) {
-				image->arm7_offset = headv5->arm7_img_offset;
-				image->arm7_size = headv5->arm7_img_size;
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"load_image: check_header_v5, arm7_offset = 0x%08X, arm_size = 0x%08X\n",
-					image->arm7_offset,
-					image->arm7_size);
-			} else
-				CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-					"load_image: headv5 is null.\n");
-		}
-		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"(MD)[build_ver]=%s, [build_time]=%s\n",
-				image->img_info.build_ver,
-				image->img_info.build_time);
-		CCCI_UTIL_INF_MSG_WITH_ID(md_id,
-				"(MD)[product_ver]=%s\n",
-				image->img_info.product_ver);
-
+	} else {
+		image->dsp_offset = 0;
 	}
+
+	/* RMPU only avilable after check header v4 */
+	if (head->header_verno >= 4) {
+		for (region_id = 0;
+			 region_id <= MPU_REGION_INFO_ID_LAST;
+			 region_id++) {
+			image->rmpu_info.region_info[region_id].region_offset =
+			headv34->region_info[region_id].region_offset;
+			image->rmpu_info.region_info[region_id].region_size =
+			headv34->region_info[region_id].region_size;
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"load_image: check_header_v4, region(%d): size = %x , offset = %x\n",
+				region_id,
+				headv34->region_info[region_id].region_size,
+				headv34->region_info[region_id].region_offset);
+		}
+		for (domain_id = 0;
+			 domain_id < MPU_DOMAIN_INFO_ID_TOTAL_NUM;
+			 domain_id++) {
+			image->rmpu_info.domain_attr[domain_id]
+				= headv34->domain_attr[domain_id];
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"load_image: check_header_v4, domain(%d): attr = %x\n",
+				domain_id,
+				headv34->domain_attr[domain_id]);
+		}
+	}
+
+	/* ARM7 only avilable after check header v5 */
+	if (head->header_verno >= 5) {
+		if (headv5) {
+			image->arm7_offset = headv5->arm7_img_offset;
+			image->arm7_size = headv5->arm7_img_size;
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"load_image: check_header_v5, arm7_offset = 0x%08X, arm_size = 0x%08X\n",
+				image->arm7_offset,
+				image->arm7_size);
+		} else
+			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+				"load_image: headv5 is null.\n");
+	}
+
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[build_ver]=%s, [build_time]=%s\n",
+			image->img_info.build_ver,
+			image->img_info.build_time);
+	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
+			"(MD)[product_ver]=%s\n",
+			image->img_info.product_ver);
+
+CHECK_HEADER_PARSER:
 	CCCI_UTIL_INF_MSG_WITH_ID(md_id,
 		"*****MD image check end******\n");
 
@@ -817,6 +834,7 @@ char *ccci_get_md_info_str(int md_id)
 {
 	return md_img_info_str[md_id];
 }
+EXPORT_SYMBOL(ccci_get_md_info_str);
 
 void get_md_postfix(int md_id, char k[], char buf[], char buf_ex[])
 {
@@ -824,8 +842,10 @@ void get_md_postfix(int md_id, char k[], char buf[], char buf_ex[])
 	int X, Ex = 0;
 	char YY_K[IMG_POSTFIX_LEN];
 	unsigned int feature_val = 0;
+	int ret = 0;
 
-	if ((md_id < 0) || (md_id > MAX_MD_NUM)) {
+	if ((md_id < 0) || (md_id > MAX_MD_NUM) ||
+		curr_ubin_id < 0 || curr_ubin_id >= MAX_IMG_NUM) {
 		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			"wrong MD ID to get postfix\n");
 		return;
@@ -836,17 +856,25 @@ void get_md_postfix(int md_id, char k[], char buf[], char buf_ex[])
 
 	if ((curr_ubin_id != 0) && (md_id == MD_SYS1)) {
 		if (buf) {
-			snprintf(buf, IMG_POSTFIX_LEN,
+			ret = snprintf(buf, IMG_POSTFIX_LEN,
 				"%d_%s_n", X, type_str[curr_ubin_id]);
+			if (ret < 0 || ret >= IMG_POSTFIX_LEN)
+				CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+					"%s-%d:snprintf fail,ret=%d\n",
+					__func__, __LINE__, ret);
 			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 				"MD%d image postfix=%s\n",
 				md_id + 1, buf);
 		}
 
 		if (buf_ex) {
-			snprintf(buf_ex, IMG_POSTFIX_LEN,
+			ret = snprintf(buf_ex, IMG_POSTFIX_LEN,
 				"%d_%s_n_E%d", X,
 				type_str[curr_ubin_id], Ex);
+			if (ret < 0 || ret >= IMG_POSTFIX_LEN)
+				CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+					"%s-%d:snprintf fail,ret=%d\n",
+					__func__, __LINE__, ret);
 			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 				"MD%d image postfix=%s\n",
 				md_id + 1, buf_ex);
@@ -883,32 +911,43 @@ void get_md_postfix(int md_id, char k[], char buf[], char buf_ex[])
 
 	/* K */
 	if (k == NULL)
-		snprintf(YY_K, IMG_POSTFIX_LEN,
+		ret = snprintf(YY_K, IMG_POSTFIX_LEN,
 			"_%s_n", type_str[feature_val]);
 	else
-		snprintf(YY_K, IMG_POSTFIX_LEN,
+		ret = snprintf(YY_K, IMG_POSTFIX_LEN,
 			"_%s_%s", type_str[feature_val], k);
+	if (ret < 0 || ret >= IMG_POSTFIX_LEN) {
+		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+			"%s-%d:snprintf fail,ret=%d\n",
+			__func__, __LINE__, ret);
+		return;
+	}
 
 	/* [_Ex] Get chip version */
-#if 0
-	if (get_chip_version() == CHIP_SW_VER_01)
-		Ex = 1;
-	else if (get_chip_version() == CHIP_SW_VER_02)
-		Ex = 2;
-#else
 	Ex = 1;
-#endif
 
 	/* Gen post fix */
 	if (buf) {
-		snprintf(buf, IMG_POSTFIX_LEN, "%d%s", X, YY_K);
+		ret = snprintf(buf, IMG_POSTFIX_LEN, "%d%s", X, YY_K);
+		if (ret < 0 || ret >= IMG_POSTFIX_LEN) {
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"%s-%d:snprintf fail,ret=%d\n",
+				__func__, __LINE__, ret);
+			return;
+		}
 		CCCI_UTIL_DBG_MSG_WITH_ID(md_id,
 			"MD%d image postfix=%s\n", md_id + 1, buf);
 	}
 
 	if (buf_ex) {
-		snprintf(buf_ex, IMG_POSTFIX_LEN,
+		ret = snprintf(buf_ex, IMG_POSTFIX_LEN,
 			"%d%s_E%d", X, YY_K, Ex);
+		if (ret < 0 || ret >= IMG_POSTFIX_LEN) {
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"%s-%d:snprintf fail,ret=%d\n",
+				__func__, __LINE__, ret);
+			return;
+		}
 		CCCI_UTIL_DBG_MSG_WITH_ID(md_id,
 			"MD%d image postfix=%s\n", md_id + 1, buf_ex);
 	}
@@ -937,6 +976,7 @@ int ccci_load_firmware(int md_id, void *img_inf,
 	char *img_str = md_img_info_str[md_id];
 	int scan_max;
 	int md_type_val;
+	int val = 0;
 
 
 	if (dev == NULL) {
@@ -950,21 +990,27 @@ int ccci_load_firmware(int md_id, void *img_inf,
 
 	/*  Gen MD image name */
 	if (img->type == IMG_MD) {
-		snprintf(img_name, IMG_NAME_LEN,
+		val = snprintf(img_name, IMG_NAME_LEN,
 			"modem_%s.img", post_fix);
 	/*  Gen DSP image name */
 	} else if (img->type == IMG_DSP) {
-		snprintf(img_name, IMG_NAME_LEN,
+		val = snprintf(img_name, IMG_NAME_LEN,
 			"dsp_%s.bin", post_fix);
 	/* Gen ARMV7 image name */
 	}  else if (img->type == IMG_ARMV7) {
-		snprintf(img_name, IMG_NAME_LEN,
+		val = snprintf(img_name, IMG_NAME_LEN,
 			"armv7_%s.bin", post_fix);
 	} else {
 		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			"[Error]Invalid img type%d\n",
 			img->type);
 		return -CCCI_ERR_INVALID_PARAM;
+	}
+	if (val < 0 || val >= IMG_NAME_LEN) {
+		CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+			"%s-%d:snprintf fail,val=%d\n",
+			__func__, __LINE__, val);
+		goto out;
 	}
 
 	md_type_val = get_modem_support_cap(md_id);
@@ -991,15 +1037,15 @@ TRY_LOAD_IMG:
 		if (i <= scan_max) {
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id, "Curr i:%d\n", i);
 			if (img->type == IMG_MD)
-				snprintf(img_name, IMG_NAME_LEN,
+				val = snprintf(img_name, IMG_NAME_LEN,
 					"modem_%d_%s_n.img",
 					md_id+1, type_str[i]);
 			else if (img->type == IMG_DSP)
-				snprintf(img_name, IMG_NAME_LEN,
+				val = snprintf(img_name, IMG_NAME_LEN,
 					"dsp_%d_%s_n.bin",
 					md_id+1, type_str[i]);
 			else if (img->type == IMG_ARMV7)
-				snprintf(img_name, IMG_NAME_LEN,
+				val = snprintf(img_name, IMG_NAME_LEN,
 					"armv7_%d_%s_n.bin",
 					md_id+1, type_str[i]);
 			else {
@@ -1008,13 +1054,19 @@ TRY_LOAD_IMG:
 					img->type);
 				return -CCCI_ERR_INVALID_PARAM;
 			}
+			if (val < 0 || val >= IMG_NAME_LEN) {
+				CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+					"%s-%d:snprintf fail,val=%d,type=%d\n",
+					__func__, __LINE__, val, img->type);
+				goto out;
+			}
 			i++;
 			goto TRY_LOAD_IMG;
 		} else {
 			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
 			     "Try to load all md image failed:ret=%d!\n", ret);
 #if defined(CONFIG_MTK_AEE_FEATURE)
-			ccci_aed_md_exception_api(NULL, 0, NULL, 0,
+			aed_md_exception_api(NULL, 0, NULL, 0,
 				"Try to load all md image failed!",
 				DB_OPT_DEFAULT);
 #endif
@@ -1102,13 +1154,17 @@ TRY_LOAD_IMG:
 
 	/* Construct image information string */
 	if (img->type == IMG_MD) {
-		snprintf(img_str, sizeof(md_img_info_str[md_id]),
+		val = snprintf(img_str, sizeof(md_img_info_str[md_id]),
 			"MD:%s*%s*%s*%s*%s\nAP:%s*%s*%08x (MD)%08x\n",
 			img->img_info.image_type, img->img_info.platform,
 			img->img_info.build_ver, img->img_info.build_time,
 			img->img_info.product_ver, img->ap_info.image_type,
 			img->ap_info.platform, img->ap_info.mem_size,
 			img->img_info.mem_size);
+		if (val < 0 || val >= sizeof(md_img_info_str[md_id]))
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"%s-%d:snprintf fail,val=%d,ret=%d\n",
+				__func__, __LINE__, val, ret);
 	}
 
  out:
@@ -1124,22 +1180,26 @@ TRY_LOAD_IMG:
 	/* Prepare error string if needed */
 	if (img_err_str != NULL) {
 		if (ret == -CCCI_ERR_LOAD_IMG_SIGN_FAIL) {
-			snprintf(img_err_str, IMG_ERR_STR_LEN,
+			val = snprintf(img_err_str, IMG_ERR_STR_LEN,
 				"%s Signature check fail\n", img->file_name);
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
 				"signature check fail!\n");
 		} else if (ret == -CCCI_ERR_LOAD_IMG_CIPHER_FAIL) {
-			snprintf(img_err_str, IMG_ERR_STR_LEN,
+			val = snprintf(img_err_str, IMG_ERR_STR_LEN,
 				"%s Cipher chekc fail\n", img->file_name);
 			CCCI_UTIL_INF_MSG_WITH_ID(md_id,
 				"cipher check fail!\n");
 		} else if (ret == -CCCI_ERR_LOAD_IMG_FILE_OPEN) {
-			snprintf(img_err_str, IMG_ERR_STR_LEN,
+			val = snprintf(img_err_str, IMG_ERR_STR_LEN,
 				"Modem image not exist\n");
 		} else if (ret == -CCCI_ERR_LOAD_IMG_MD_CHECK) {
-			snprintf(img_err_str, IMG_ERR_STR_LEN,
+			val = snprintf(img_err_str, IMG_ERR_STR_LEN,
 				"Modem mismatch to AP\n");
 		}
+		if (val < 0 || val >= IMG_ERR_STR_LEN)
+			CCCI_UTIL_ERR_MSG_WITH_ID(md_id,
+				"%s-%d:snprintf fail,val=%d\n",
+				__func__, __LINE__, val);
 	}
 
 	return ret;
@@ -1155,6 +1215,7 @@ int ccci_init_security(void)
 #endif
 	return ret;
 }
+EXPORT_SYMBOL(ccci_init_security);
 
 #define IMG_MAGIC		0x58881688
 #define EXT_MAGIC		0x58891689
@@ -1216,7 +1277,6 @@ int ccci_get_md_check_hdr_inf(int md_id, void *img_inf, char post_fix[])
 			"fail to allocate memor for chk_hdr\n");
 		return -1;
 	}
-
 	img_str = md_img_info_str[md_id];
 
 	ret = get_raw_check_hdr(md_id, buf, 1024);
@@ -1226,7 +1286,6 @@ int ccci_get_md_check_hdr_inf(int md_id, void *img_inf, char post_fix[])
 		kfree(buf);
 		return -1;
 	}
-
 	img_ptr->size = get_md_img_raw_size(md_id);
 	ret = check_md_header(md_id, buf+ret, img_ptr);
 	if (ret < 0) {
@@ -1267,6 +1326,7 @@ int ccci_get_md_check_hdr_inf(int md_id, void *img_inf, char post_fix[])
 
 	return 0;
 }
+EXPORT_SYMBOL(ccci_get_md_check_hdr_inf);
 
 int check_if_bypass_header(void *buf, int *img_size)
 {

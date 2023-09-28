@@ -1,20 +1,12 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #ifndef __DPMAIF_REG_H__
 #define __DPMAIF_REG_H__
 
-#include <mt-plat/sync_write.h>
+#include <linux/io.h>
 
 /* #define DPMAIF_NOT_ACCESS_HW  */
 #ifndef DPMAIF_NOT_ACCESS_HW
@@ -229,9 +221,23 @@ extern struct hif_dpmaif_ctrl *dpmaif_ctrl;
 #define DPMA_WRITE_PD_DL(a, v)
 #define DPMA_WRITE_AO_DL(a, v)
 #else
-#define dpmaif_write32(b, a, v)	mt_reg_sync_writel(v, (b)+(a))
-#define dpmaif_write16(b, a, v)	mt_reg_sync_writew(v, (b)+(a))
-#define dpmaif_write8(b, a, v)		mt_reg_sync_writeb(v, (b)+(a))
+#define dpmaif_write32(b, a, v)	\
+do { \
+	writel(v, (b) + (a)); \
+	mb(); /* make sure register access in order */ \
+} while (0)
+
+#define dpmaif_write16(b, a, v)	\
+do { \
+	writew(v, (b) + (a)); \
+	mb(); /* make sure register access in order */ \
+} while (0)
+
+#define dpmaif_write8(b, a, v) \
+do { \
+	writeb(v, (b) + (a)); \
+	mb(); /* make sure register access in order */ \
+} while (0)
 
 #define dpmaif_read32(b, a)		ioread32((void __iomem *)((b)+(a)))
 #define dpmaif_read16(b, a)		ioread16((void __iomem *)((b)+(a)))

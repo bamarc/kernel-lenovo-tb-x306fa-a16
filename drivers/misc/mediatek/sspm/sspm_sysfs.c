@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/types.h>
@@ -21,7 +13,6 @@
 #include <linux/poll.h>         /* needed by poll */
 #include <linux/mutex.h>
 #include <linux/atomic.h>
-#include <mt-plat/sync_write.h>
 #include "sspm_define.h"
 #include "sspm_sysfs.h"
 #include "sspm_logger.h"
@@ -43,8 +34,6 @@ static ssize_t sspm_log_if_read(struct file *file, char __user *data,
 {
 	ssize_t ret;
 
-	/* pr_debug("[SSPM] sspm_log_if_read\n"); */
-
 	ret = 0;
 
 	if (access_ok(VERIFY_WRITE, data, len))
@@ -55,15 +44,12 @@ static ssize_t sspm_log_if_read(struct file *file, char __user *data,
 
 static int sspm_log_if_open(struct inode *inode, struct file *file)
 {
-	/* pr_debug("[SSPM] sspm_log_if_open\n"); */
 	return nonseekable_open(inode, file);
 }
 
 static unsigned int sspm_log_if_poll(struct file *file, poll_table *wait)
 {
 	unsigned int ret = 0;
-
-	/* pr_debug("[SSPM] sspm_log_if_poll\n"); */
 
 	if (!(file->f_mode & FMODE_READ))
 		return ret;
@@ -101,7 +87,7 @@ int __init sspm_sysfs_init(void)
 
 	ret = misc_register(&sspm_log_device);
 
-	if (unlikely(ret != 0))
+	if (ret)
 		return ret;
 
 	return 0;
@@ -110,9 +96,4 @@ int __init sspm_sysfs_init(void)
 int sspm_sysfs_create_file(const struct device_attribute *attr)
 {
 	return device_create_file(sspm_log_device.this_device, attr);
-}
-
-int sspm_sysfs_create_bin_file(const struct bin_attribute *attr)
-{
-	return device_create_bin_file(sspm_log_device.this_device, attr);
 }

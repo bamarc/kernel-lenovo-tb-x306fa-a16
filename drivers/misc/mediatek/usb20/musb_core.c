@@ -1,76 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * MUSB OTG driver core code
- *
- * Copyright 2005 Mentor Graphics Corporation
- * Copyright (C) 2005-2006 by Texas Instruments
- * Copyright (C) 2006-2007 Nokia Corporation
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- *
- */
-
-/*
- * Inventra (Multipoint) Dual-Role Controller Driver for Linux.
- *
- * This consists of a Host Controller Driver (HCD) and a peripheral
- * controller driver implementing the "Gadget" API; OTG support is
- * in the works.  These are normal Linux-USB controller drivers which
- * use IRQs and have no dedicated thread.
- *
- * This version of the driver has only been used with products from
- * Texas Instruments.  Those products integrate the Inventra logic
- * with other DMA, IRQ, and bus modules, as well as other logic that
- * needs to be reflected in this driver.
- *
- *
- * NOTE:  the original Mentor code here was pretty much a collection
- * of mechanisms that don't seem to have been fully integrated/working
- * for *any* Linux kernel version.  This version aims at Linux 2.6.now,
- * Key open issues include:
- *
- *  - Lack of host-side transaction scheduling, for all transfer types.
- *    The hardware doesn't do it; instead, software must.
- *
- *    This is not an issue for OTG devices that don't support external
- *    hubs, but for more "normal" USB hosts it's a user issue that the
- *    "multipoint" support doesn't scale in the expected ways.  That
- *    includes DaVinci EVM in a common non-OTG mode.
- *
- *      * Control and bulk use dedicated endpoints, and there's as
- *        yet no mechanism to either (a) reclaim the hardware when
- *        peripherals are NAKing, which gets complicated with bulk
- *        endpoints, or (b) use more than a single bulk endpoint in
- *        each direction.
- *
- *        RESULT:  one device may be perceived as blocking another one.
- *
- *      * Interrupt and isochronous will dynamically allocate endpoint
- *        hardware, but (a) there's no record keeping for bandwidth;
- *        (b) in the common case that few endpoints are available, there
- *        is no mechanism to reuse endpoints to talk to multiple devices.
- *
- *        RESULT:  At one extreme, bandwidth can be overcommitted in
- *        some hardware configurations, no faults will be reported.
- *        At the other extreme, the bandwidth capabilities which do
- *        exist tend to be severely undercommitted.  You can't yet hook
- *        up both a keyboard and a mouse to an external USB hub.
- */
-
-/*
- * This gets many kinds of configuration information:
- *	- Kconfig for everything user-configurable
- *	- platform_device for addressing, irq, and platform_data
- *	- platform_data is mostly for board-specific informarion
- *	  (plus recentrly, SOC or family details)
- *
- * Most of the conditional compilation will (someday) vanish.
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -226,7 +156,6 @@ module_param_named(dbg_uart, musb_uart_debug, uint, 0644);
 
 #define MUSB_DRIVER_NAME "musb-hdrc"
 const char musb_driver_name[] = MUSB_DRIVER_NAME;
-
 static DEFINE_IDA(musb_ida);
 
 MODULE_DESCRIPTION(DRIVER_INFO);
@@ -269,8 +198,8 @@ int musb_otg_send_event(struct usb_otg *otg, enum usb_otg_event event)
 
 	snprintf(module_name, 16, "MODULE=%s", DRIVER_NAME);
 	snprintf(udev_event, 128, "EVENT=%s", event_string(event));
-	DBG(0, "musb_otg_send_event - sending %s event - %s in %s\n",
-		event_string(event),
+	DBG(0, "%s - sending %s event - %s in %s\n",
+		__func__, event_string(event),
 	    module_name, kobject_get_path(&otg->phy->dev->kobj, GFP_KERNEL));
 	ret = kobject_uevent_env(&otg->phy->dev->kobj, KOBJ_CHANGE, envp);
 	if (ret < 0)
@@ -300,7 +229,7 @@ void musb_bug(void)
 
 void dumpTime(enum writeFunc_enum func, int epnum)
 {
-#if 0
+#ifdef NEVER
 	struct timeval tv;
 	int diffWrite = 0;
 	int diffInterrupt = 0;
@@ -335,37 +264,28 @@ static inline struct musb *dev_to_musb(struct device *dev)
 }
 
 /*-------------------------------------------------------------------------*/
-
 int musb_get_id(struct device *dev, gfp_t gfp_mask)
 {
 	int ret;
-	int id;
 
-	ret = ida_pre_get(&musb_ida, gfp_mask);
-	if (!ret) {
-		dev_err(dev, "failed to reserve resource for id\n");
-		return -ENOMEM;
-	}
-
-	ret = ida_get_new(&musb_ida, &id);
+	ret = ida_alloc(&musb_ida, gfp_mask);
 	if (ret < 0) {
-		dev_err(dev, "failed to allocate a new id\n");
+		dev_notice(dev, "failed to allocate a new id\n");
 		return ret;
 	}
 
-	return id;
+	return ret;
 }
 EXPORT_SYMBOL_GPL(musb_get_id);
 
 void musb_put_id(struct device *dev, int id)
 {
-
 	dev_dbg(dev, "removing id %d\n", id);
-	ida_remove(&musb_ida, id);
+	ida_free(&musb_ida, id);
 }
 EXPORT_SYMBOL_GPL(musb_put_id);
 
-#if 0				/* #ifndef CONFIG_BLACKFIN */
+#ifdef NEVER				/* #ifndef CONFIG_BLACKFIN */
 static int musb_ulpi_read(struct usb_phy *phy, u32 offset)
 {
 	void __iomem *addr = phy->io_priv;
@@ -597,9 +517,9 @@ void musb_load_testpacket(struct musb *musb)
 /*
  * Handles OTG hnp timeouts, such as b_ase0_brst
  */
-static void musb_otg_timer_func(unsigned long data)
+static void musb_otg_timer_func(struct timer_list *t)
 {
-	struct musb *musb = (struct musb *)data;
+	struct musb	*musb = from_timer(musb, t, otg_timer);
 	unsigned long flags;
 	bool vbus_off = false;
 
@@ -649,7 +569,7 @@ EXPORT_SYMBOL_GPL(musb_set_host_request_flag);
 #endif
 
 #if defined(CONFIG_USBIF_COMPLIANCE)	/* used for musb */
-#if 0
+#ifdef NEVER
 void musb_handle_disconnect(struct musb *musb)
 {
 	int epnum, i;
@@ -712,7 +632,7 @@ void musb_hnp_stop(struct musb *musb)
 		reg = musb_readb(mbase, MUSB_POWER);
 		reg |= MUSB_POWER_SUSPENDM;
 		musb_writeb(mbase, MUSB_POWER, reg);
-		DBG(2, "musb_hnp_stop - power: 0x%x\n", reg);
+		DBG(2, "%s - power: 0x%x\n", __func__, reg);
 
 		/* Enable OTG 2.0 Function for signal and interrupt */
 		musb_writeb(musb->mregs, OTG20_CSRL, OTG20_EN);
@@ -810,7 +730,7 @@ static irqreturn_t musb_stage0_irq(struct musb *musb, u8 int_usb, u8 devctl)
 				MUSB_DEV_MODE(musb);
 				break;
 			default:
-				pr_warn("bogus %s RESUME (%s)\n", "host",
+				pr_notice("bogus %s RESUME (%s)\n", "host",
 					otg_state_string
 						(musb->xceiv->otg->state));
 			}
@@ -839,8 +759,8 @@ static irqreturn_t musb_stage0_irq(struct musb *musb, u8 int_usb, u8 devctl)
 				musb->int_usb &= ~MUSB_INTR_SUSPEND;
 				break;
 			default:
-				pr_warn("bogus %s RESUME (%s)\n", "peripheral",
-					otg_state_string
+				pr_notice("bogus %s RESUME (%s)\n",
+					"peripheral", otg_state_string
 					(musb->xceiv->otg->state));
 			}
 		}
@@ -923,9 +843,8 @@ static irqreturn_t musb_stage0_irq(struct musb *musb, u8 int_usb, u8 devctl)
 				  * matching waiting forever for
 				  * VBUS dropping below 0.2V
 				  */
-#if 1
 				musb_session_restart(musb);
-#else
+#ifdef NEVER
 				devctl |= MUSB_DEVCTL_SESSION;
 				musb_writeb(mbase, MUSB_DEVCTL, devctl);
 #endif
@@ -960,15 +879,8 @@ static irqreturn_t musb_stage0_irq(struct musb *musb, u8 int_usb, u8 devctl)
 
 		/* go through A_WAIT_VFALL then start a new session */
 		if (!ignore) {
-			if (is_switch_charger()) {
-				DBG(0,
-					"too many VBUS error, restart power on sequence for switching charger!\n");
-					schedule_delayed_work(&musb->id_pin_work
-						, 400 * HZ / 1000);
-			} else {
-				musb_platform_set_vbus(musb, 0);
-				DBG(0, "too many VBUS error, turn it off!\n");
-			}
+			musb_platform_set_vbus(musb, 0);
+			DBG(0, "too many VBUS error, turn it off!\n");
 		}
 		handled = IRQ_HANDLED;
 	}
@@ -1081,7 +993,7 @@ static irqreturn_t musb_stage0_irq(struct musb *musb, u8 int_usb, u8 devctl)
 			/* REVISIT HNP; just force disconnect */
 			DBG(0, "REVISIT HNP\n");
 		}
-#if 0
+#ifdef NEVER
 		musb->intrtxe = musb->epmask;
 		musb_writew(musb->mregs, MUSB_INTRTXE, musb->intrtxe);
 		musb->intrrxe = musb->epmask & 0xfffe;
@@ -1276,7 +1188,7 @@ b_host:
 			}
 		}
 	}
-#if 0
+#ifdef NEVER
 /* REVISIT ... this would be for multiplexing periodic endpoints, or
  * supporting transfer phasing to prevent exceeding ISO bandwidth
  * limits of a given frame or microframe.
@@ -1340,14 +1252,13 @@ void musb_start(struct musb *musb)
 			musb->is_host, musb->is_active);
 
 	musb_platform_enable(musb);
+	musb_platform_reset(musb);
 	musb_generic_disable(musb);
 
 	intrusbe = musb_readb(regs, MUSB_INTRUSBE);
 	if (musb->is_host) {
 		musb->intrtxe = 0xffff;
-		musb_writew(regs, MUSB_INTRTXE, musb->intrtxe);
 		musb->intrrxe = 0xfffe;
-		musb_writew(regs, MUSB_INTRRXE, musb->intrrxe);
 		intrusbe = 0xf7;
 
 		while (!musb_platform_get_vbus_status(musb)) {
@@ -1359,6 +1270,9 @@ void musb_start(struct musb *musb)
 		}
 
 	} else if (!musb->is_host) {
+		/* enable ep0 interrupt */
+		musb->intrtxe = 0x1;
+		musb->intrrxe = 0;
 		/* device mode enable reset interrupt */
 		intrusbe |= MUSB_INTR_RESET;
 #if defined(CONFIG_USBIF_COMPLIANCE)
@@ -1367,6 +1281,8 @@ void musb_start(struct musb *musb)
 #endif
 	}
 
+	musb_writew(regs, MUSB_INTRTXE, musb->intrtxe);
+	musb_writew(regs, MUSB_INTRRXE, musb->intrrxe);
 	musb_writeb(regs, MUSB_INTRUSBE, intrusbe);
 
 	/* In U2 host mode, USB bus will issue
@@ -1402,9 +1318,7 @@ void musb_start(struct musb *musb)
 		musb->is_active = 1;
 
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	mt_usb_dual_role_changed(musb);
-#endif
 #endif
 }
 
@@ -1476,10 +1390,12 @@ void musb_flush_dma_transcation(struct musb *musb)
 	 * TQCSR0(0xA00) ~ TQCSR7(0xA70)
 	 * RQCSR0(0x810) ~ RQCSR7(0x880)
 	 */
+#ifdef CONFIG_MTK_MUSB_QMU_SUPPORT
 	for (i = 1; i < musb->nr_endpoints; i++) {
 		mtk_qmu_stop(i, 0);
 		mtk_qmu_stop(i, 1);
 	}
+#endif
 
 	/* 2. Set DMA_CNTL = 0, DMA_CNT = 0, DMA_ADDRESS = 0
 	 * DMA_CNTL_0(0x204) ~ DMA_CNTL_7(0x274)
@@ -1568,9 +1484,7 @@ void musb_stop(struct musb *musb)
 	musb_platform_try_idle(musb, 0);
 
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	mt_usb_dual_role_changed(musb);
-#endif
 #endif
 }
 
@@ -1635,7 +1549,7 @@ static int fifo_setup(struct musb *musb, struct musb_hw_ep *hw_ep,
 	maxpacket = 1 << size;
 
 	c_size = size - 3;
-#if 0
+#ifdef NEVER
 	if (cfg->mode == MUSB_BUF_DOUBLE) {
 		if ((offset + (maxpacket << 1)) > (musb->fifo_size))
 			return -EMSGSIZE;
@@ -1929,6 +1843,7 @@ static int musb_core_init(u16 musb_type, struct musb *musb)
 	void __iomem *mbase = musb->mregs;
 	int status = 0;
 	int i;
+	int ret;
 
 	/* log core options (read using indexed model) */
 	reg = musb_read_configdata(mbase);
@@ -1975,9 +1890,13 @@ static int musb_core_init(u16 musb_type, struct musb *musb)
 
 	/* log release info */
 	musb->hwvers = musb_read_hwvers(mbase);
-	snprintf(aRevision, 32, "%d.%d%s", MUSB_HWVERS_MAJOR(musb->hwvers),
+	ret = snprintf(aRevision, 32, "%d.%d%s", MUSB_HWVERS_MAJOR(musb->hwvers),
 		 MUSB_HWVERS_MINOR(musb->hwvers),
 		 (musb->hwvers & MUSB_HWVERS_RC) ? "RC" : "");
+
+	if (ret < 0)
+		return -EINVAL;
+
 	pr_debug("%s: %sHDRC RTL version %s %s\n"
 		, musb_driver_name, type, aRevision, aDate);
 
@@ -2095,7 +2014,6 @@ irqreturn_t musb_interrupt(struct musb *musb)
 #endif
 
 	/* FIXME, workaround for device_qmu + host_dma */
-#if 1
 /* #ifndef MUSB_QMU_SUPPORT */
 	/* RX on endpoints 1-15 */
 	reg = musb->int_rx >> 1;
@@ -2128,18 +2046,19 @@ irqreturn_t musb_interrupt(struct musb *musb)
 				static DEFINE_RATELIMIT_STATE(rlmt, HZ, 2);
 				static int skip_cnt;
 
-				if (host_tx_refcnt_dec(ep_num) < 0) {
+				if (musb_host_db_enable && host_tx_refcnt_dec(ep_num) < 0) {
 					int ref_cnt;
 
 					musb_host_db_workaround_cnt++;
 					ref_cnt = host_tx_refcnt_inc(ep_num);
 
 					if (__ratelimit(&rlmt)) {
-					DBG(0, "unexpect TX<%d,%d,%d>\n",
+						DBG(0,
+							"unexpect TX <%d,%d,%d>\n",
 							ep_num, ref_cnt,
 							skip_cnt);
-					dump_tx_ops(ep_num);
-					skip_cnt = 0;
+						dump_tx_ops(ep_num);
+						skip_cnt = 0;
 					} else
 						skip_cnt++;
 
@@ -2154,7 +2073,6 @@ irqreturn_t musb_interrupt(struct musb *musb)
 		reg >>= 1;
 		ep_num++;
 	}
-#endif
 
 	return retval;
 }
@@ -2171,7 +2089,7 @@ void musb_dma_completion(struct musb *musb, u8 epnum, u8 transmit)
 {
 	u8 devctl = musb_readb(musb->mregs, MUSB_DEVCTL);
 
-	DBG(1, "musb_dma_completion %d   tx %d\n", epnum, transmit);
+	DBG(1, "%s %d   tx %d\n", __func__, epnum, transmit);
 
 	/* called with controller lock already held */
 
@@ -2207,7 +2125,7 @@ EXPORT_SYMBOL_GPL(musb_dma_completion);
 #undef CONFIG_SYSFS
 #ifdef CONFIG_SYSFS
 
-static ssize_t musb_mode_show
+static ssize_t mode_show
 	(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct musb *musb = dev_to_musb(dev);
@@ -2221,7 +2139,7 @@ static ssize_t musb_mode_show
 	return ret;
 }
 
-static ssize_t musb_mode_store
+static ssize_t mode_store
 	(struct device *dev, struct device_attribute *attr
 		, const char *buf, size_t n)
 {
@@ -2243,9 +2161,9 @@ static ssize_t musb_mode_store
 	return (status == 0) ? n : status;
 }
 
-static DEVICE_ATTR(mode, 0644, musb_mode_show, musb_mode_store);
+DEVICE_ATTR_RW(mode);
 
-static ssize_t musb_vbus_store
+static ssize_t vbus_store
 	(struct device *dev, struct device_attribute *attr
 		, const char *buf, size_t n)
 {
@@ -2273,7 +2191,7 @@ static ssize_t musb_vbus_store
 	return n;
 }
 
-static ssize_t musb_vbus_show
+static ssize_t vbus_show
 	(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct musb *musb = dev_to_musb(dev);
@@ -2293,12 +2211,12 @@ static ssize_t musb_vbus_show
 		, vbus ? "on" : "off", val);
 }
 
-static DEVICE_ATTR(vbus, 0644, musb_vbus_show, musb_vbus_store);
+DEVICE_ATTR_RW(vbus);
 
 /* Gadget drivers can't know that a host is connected so they might want
  * to start SRP, but users can.  This allows userspace to trigger SRP.
  */
-static ssize_t musb_srp_store
+static ssize_t srp_store
 (struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
 {
 	struct musb *musb = dev_to_musb(dev);
@@ -2319,7 +2237,7 @@ static ssize_t musb_srp_store
 	return n;
 }
 
-static DEVICE_ATTR(srp, 0644, NULL, musb_srp_store);
+DEVICE_ATTR_RW(srp);
 
 static struct attribute *musb_attributes[] = {
 	&dev_attr_mode.attr,
@@ -2390,7 +2308,7 @@ static struct musb *allocate_instance(struct device *dev,
 
 	/*BUG_ON(musb->config->num_eps > MUSB_C_NUM_EPS);*/
 	if (musb->config->num_eps > MUSB_C_NUM_EPS) {
-		pr_warn("[MUSB]EPS ERROR HERE\n");
+		pr_notice("[MUSB]EPS ERROR HERE\n");
 		return NULL;
 	}
 
@@ -2561,9 +2479,7 @@ static int musb_init_controller
 			? MUSB_CONTROLLER_MHDRC : MUSB_CONTROLLER_HDRC, musb);
 	if (status < 0)
 		goto fail3;
-
-	setup_timer(&musb->otg_timer, musb_otg_timer_func, (unsigned long)musb);
-
+	timer_setup(&musb->otg_timer, musb_otg_timer_func, 0);
 #if defined(CONFIG_USBIF_COMPLIANCE)
 	vbus_polling_tsk =
 		kthread_create(polling_vbus_value, NULL, "polling_vbus_thread");
@@ -2585,12 +2501,12 @@ static int musb_init_controller
 
 	/* attach to the IRQ */
 	if (request_irq(musb->nIrq, musb->isr
-			, IRQF_TRIGGER_LOW, dev_name(dev), musb)) {
+			, IRQF_TRIGGER_NONE, dev_name(dev), musb)) {
 		DBG(0, "request_irq %d failed!\n", musb->nIrq);
 		status = -ENODEV;
 		goto fail3;
 	}
-#if 0
+#ifdef NEVER
 	musb->nIrq = nIrq;
 	/* FIXME this handles wakeup irqs wrong */
 	if (enable_irq_wake(nIrq) == 0) {
@@ -2633,9 +2549,7 @@ static int musb_init_controller
 	/* only enable on iddig mode */
 #ifndef CONFIG_MTK_USB_TYPEC
 #ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
 	mt_usb_dual_role_init(musb);
-#endif
 #endif
 #endif
 
@@ -2646,9 +2560,11 @@ static int musb_init_controller
 	if (status < 0)
 		goto fail3;
 
+#ifdef CONFIG_DEBUG_FS
 	status = musb_init_debugfs(musb);
 	if (status < 0)
 		goto fail4;
+#endif
 
 #ifdef CONFIG_SYSFS
 	status = sysfs_create_group(&musb->controller->kobj, &musb_attr_group);
@@ -2660,12 +2576,14 @@ static int musb_init_controller
 
 	return 0;
 
+#ifdef CONFIG_DEBUG_FS
 #ifdef CONFIG_SYSFS
 fail5:
 	musb_exit_debugfs(musb);
 #endif
 
 fail4:
+#endif
 	musb_gadget_cleanup(musb);
 
 fail3:
@@ -2700,6 +2618,7 @@ static int musb_probe(struct platform_device *pdev)
 	void __iomem *base;
 	void __iomem *pbase;
 	struct resource *iomem;
+	static struct device *efuse_dev;
 
 	iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	base = devm_ioremap(dev, iomem->start, resource_size(iomem));
@@ -2719,6 +2638,12 @@ static int musb_probe(struct platform_device *pdev)
 		, __func__, (unsigned long)base, (unsigned long)pbase, irq);
 	status = musb_init_controller(dev, irq, base, pbase);
 
+	if (!status) {
+		efuse_dev = &pdev->dev;
+		/* get phy efuse val */
+		mtk_musb->efuse_val = usb_phy_get_efuse_val(efuse_dev);
+	}
+
 	return status;
 }
 
@@ -2733,7 +2658,9 @@ static int musb_remove(struct platform_device *pdev)
 	 *  - Peripheral mode: peripheral is deactivated (or never-activated)
 	 *  - OTG mode: both roles are deactivated (or never-activated)
 	 */
+#ifdef CONFIG_DEBUG_FS
 	musb_exit_debugfs(musb);
+#endif
 	musb_shutdown(pdev);
 
 	musb_free(musb);
@@ -2978,7 +2905,7 @@ static void __exit musb_cleanup(void)
 module_exit(musb_cleanup);
 
 static int usb_test_wakelock_inited;
-static struct wakeup_source usb_test_wakelock;
+static struct wakeup_source *usb_test_wakelock;
 static int option;
 static int set_option(const char *val, const struct kernel_param *kp)
 {
@@ -3002,14 +2929,15 @@ static int set_option(const char *val, const struct kernel_param *kp)
 		DBG(0, "wake_lock usb_test_wakelock\n");
 		if (!usb_test_wakelock_inited) {
 			DBG(0, "%s wake_lock_init\n", __func__);
-			wakeup_source_init(&usb_test_wakelock, "usb.test.lock");
+			usb_test_wakelock =
+				wakeup_source_register(NULL, "usb.test.lock");
 			usb_test_wakelock_inited = 1;
 		}
-		__pm_stay_awake(&usb_test_wakelock);
+		__pm_stay_awake(usb_test_wakelock);
 		break;
 	case 1:
 		DBG(0, "wake_unlock usb_test_wakelock\n");
-		__pm_relax(&usb_test_wakelock);
+		__pm_relax(usb_test_wakelock);
 		break;
 	default:
 		break;

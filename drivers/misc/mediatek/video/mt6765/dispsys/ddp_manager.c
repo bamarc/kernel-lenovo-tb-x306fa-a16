@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "ddp_manager"
@@ -1231,7 +1223,11 @@ struct disp_ddp_path_config *dpmgr_path_get_last_config(
 {
 	struct ddp_path_handle *handle = (struct ddp_path_handle *)dp_handle;
 
-	ASSERT(dp_handle != NULL);
+	if (!dp_handle) {
+		ASSERT(0);
+		return NULL;
+	}
+
 	handle->last_config.ovl_dirty = 0;
 	handle->last_config.rdma_dirty = 0;
 	handle->last_config.wdma_dirty = 0;
@@ -1533,6 +1529,7 @@ int dpmgr_path_user_cmd(disp_path_handle dp_handle, unsigned int msg,
 	case DISP_IOCTL_AAL_GET_HIST:
 	case DISP_IOCTL_AAL_INIT_REG:
 	case DISP_IOCTL_AAL_SET_PARAM:
+	case DISP_IOCTL_AAL_GET_SIZE:
 	case DISP_IOCTL_SET_SMARTBACKLIGHT:
 		/* TODO: just for verify rootcause, will be removed soon */
 #ifndef CONFIG_FOR_SOURCE_PQ
@@ -1720,11 +1717,6 @@ int dpmgr_map_event_to_irq(disp_path_handle dp_handle,
 
 	handle = (struct ddp_path_handle *)dp_handle;
 	irq_table = handle->irq_event_map;
-
-	if (!irq_table) {
-		ASSERT(0);
-		return -1;
-	}
 
 	if (event < DISP_PATH_EVENT_NUM) {
 		DDPDBG("map event %s to irq 0x%x on scenario %s\n",

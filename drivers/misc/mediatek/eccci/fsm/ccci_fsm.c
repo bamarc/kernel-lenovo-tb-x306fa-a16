@@ -1,23 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 /*
  * Author: Xiao Wang <xiao.wang@mediatek.com>
  */
+#include <linux/platform_device.h>
+#include <linux/device.h>
+#include <linux/module.h>
+#include <linux/interrupt.h>
+#ifdef CONFIG_OF
+#include <linux/of.h>
+#include <linux/of_fdt.h>
+#include <linux/of_irq.h>
+#include <linux/of_address.h>
+#endif
 
 #include "ccci_fsm_internal.h"
-#include "port_t.h"
-#include "modem_sys.h"
+#include "ccci_platform.h"
 
 static struct ccci_fsm_ctl *ccci_fsm_entries[MAX_MD_NUM];
 
@@ -26,15 +27,21 @@ static void fsm_finish_command(struct ccci_fsm_ctl *ctl,
 static void fsm_finish_event(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_event *event);
 
+static int needforcestop;
 
 
 int force_md_stop(struct ccci_fsm_monitor *monitor_ctl)
 {
 	int ret = -1;
 	struct ccci_fsm_ctl *ctl = fsm_get_entity_by_md_id(monitor_ctl->md_id);
-	struct ccci_modem *md = ccci_md_get_modem_by_id(monitor_ctl->md_id);
 
-	md->needforcestop = 1;
+	if (!ctl) {
+		CCCI_ERROR_LOG(-1, FSM,
+			"%s:fsm_get_entity_by_md_id fail\n",
+			__func__);
+		return -1;
+	}
+	needforcestop = 1;
 	ret = fsm_append_command(ctl, CCCI_COMMAND_STOP, 0);
 	CCCI_NORMAL_LOG(monitor_ctl->md_id, FSM,
 			"force md stop\n");
@@ -51,6 +58,12 @@ void mdee_set_ex_time_str(unsigned char md_id, unsigned int type, char *str)
 {
 	struct ccci_fsm_ctl *ctl = fsm_get_entity_by_md_id(md_id);
 
+	if (!ctl) {
+		CCCI_ERROR_LOG(-1, FSM,
+			"%s:fsm_get_entity_by_md_id fail\n",
+			__func__);
+		return;
+	}
 	mdee_set_ex_start_str(&ctl->ee_ctl, type, str);
 }
 
@@ -127,15 +140,12 @@ static void fsm_routine_zombie(struct ccci_fsm_ctl *ctl)
 		fsm_finish_event(ctl, event);
 	}
 	spin_unlock_irqrestore(&ctl->event_lock, flags);
-#if 0
-	while (1)
-		msleep(5000);
-#endif
+
 }
 
 /* cmd is not NULL only when reason is ordinary EE */
 static void fsm_routine_exception(struct ccci_fsm_ctl *ctl,
-	struct ccci_fsm_command *cmd, CCCI_EE_REASON reason)
+	struct ccci_fsm_command *cmd, enum CCCI_EE_REASON reason)
 {
 	int count = 0, ex_got = 0;
 	int rec_ok_got = 0, pass_got = 0;
@@ -233,6 +243,8 @@ static void fsm_routine_exception(struct ccci_fsm_ctl *ctl,
 			msleep(EVENT_POLL_INTEVAL);
 		}
 		fsm_md_exception_stage(&ctl->ee_ctl, 2);
+		/*wait until modem memory dump done*/
+		fsm_check_ee_done(&ctl->ee_ctl, EE_DONE_TIMEOUT);
 		break;
 	default:
 		break;
@@ -249,7 +261,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
 	struct ccci_fsm_event *event, *next;
 	unsigned long flags;
-	struct ccci_modem *md = ccci_md_get_modem_by_id(ctl->md_id);
 
 	/* 1. state sanity check */
 	if (ctl->curr_state == CCCI_FSM_READY)
@@ -261,9 +272,9 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	}
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_STARTING;
-	__pm_stay_awake(&ctl->wakelock);
+	__pm_stay_awake(ctl->wakelock);
 	/* 2. poll for critical users exit */
-	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !md->needforcestop) {
+	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !needforcestop) {
 		if (ccci_port_check_critical_user(ctl->md_id) == 0) {
 			user_exit = 1;
 			break;
@@ -297,7 +308,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		goto fail;
 	ctl->boot_count++;
 	count = 0;
-	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !md->needforcestop) {
+	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL) {
 		spin_lock_irqsave(&ctl->event_lock, flags);
 		if (!list_empty(&ctl->event_queue)) {
 			event = list_first_entry(&ctl->event_queue,
@@ -320,7 +331,8 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 						"invalid MD_QUERY_MSG %d\n",
 						event->length);
 #ifdef SET_EMI_STEP_BY_STAGE
-				ccci_set_mem_access_protection_second_stage(ctl->md_id);
+				ccci_set_mem_access_protection_second_stage(
+					ctl->md_id);
 #endif
 				ccci_md_dump_info(ctl->md_id,
 					DUMP_MD_BOOTUP_STATUS, NULL, 0);
@@ -355,10 +367,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 			count++;
 		msleep(EVENT_POLL_INTEVAL);
 	}
-	if (md->needforcestop) {
-		fsm_finish_command(ctl, cmd, -1);
-		return;
-	}
 	/* 4. check result, finish command */
 fail:
 	if (hs1_got)
@@ -366,7 +374,7 @@ fail:
 	else
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
 	fsm_finish_command(ctl, cmd, -1);
-	__pm_relax(&ctl->wakelock);
+	__pm_relax(ctl->wakelock);
 	return;
 
 fail_ee:
@@ -374,7 +382,7 @@ fail_ee:
 	 * let md_init have chance to start MD logger service
 	 */
 	fsm_finish_command(ctl, cmd, -1);
-	__pm_relax(&ctl->wakelock);
+	__pm_relax(ctl->wakelock);
 	return;
 
 success:
@@ -382,8 +390,8 @@ success:
 	ctl->curr_state = CCCI_FSM_READY;
 	ccci_md_post_start(ctl->md_id);
 	fsm_finish_command(ctl, cmd, 1);
-	__pm_relax(&ctl->wakelock);
-	__pm_wakeup_event(&ctl->wakelock, jiffies_to_msecs(10 * HZ));
+	__pm_relax(ctl->wakelock);
+	__pm_wakeup_event(ctl->wakelock, jiffies_to_msecs(10 * HZ));
 }
 
 static void fsm_routine_stop(struct ccci_fsm_ctl *ctl,
@@ -392,20 +400,16 @@ static void fsm_routine_stop(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_event *event, *next;
 	struct ccci_fsm_command *ee_cmd = NULL;
 	unsigned long flags;
-	struct port_t *port = NULL;
-	struct sk_buff *skb = NULL;
-	struct ccci_modem *md = ccci_md_get_modem_by_id(ctl->md_id);
 
 	/* 1. state sanity check */
 	if (ctl->curr_state == CCCI_FSM_GATED)
 		goto success;
-	if (ctl->curr_state != CCCI_FSM_READY && !md->needforcestop
+	if (ctl->curr_state != CCCI_FSM_READY
 			&& ctl->curr_state != CCCI_FSM_EXCEPTION) {
 		fsm_finish_command(ctl, cmd, -1);
 		fsm_routine_zombie(ctl);
 		return;
 	}
-	__pm_stay_awake(&ctl->wakelock);
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_STOPPING;
 	/* 2. pre-stop: polling MD for infinit sleep mode */
@@ -443,28 +447,8 @@ static void fsm_routine_stop(struct ccci_fsm_ctl *ctl,
 		fsm_finish_event(ctl, event);
 	}
 	spin_unlock_irqrestore(&ctl->event_lock, flags);
-	__pm_relax(&ctl->wakelock);
 	/* 6. always end in stopped state */
 success:
-	md->needforcestop = 0;
-
-	/* when MD is stopped, the skb list of ccci_fs should be clean */
-	port = port_get_by_channel(ctl->md_id, CCCI_FS_RX);
-	if (port && (port->flags & PORT_F_CLEAN)) {
-		CCCI_NORMAL_LOG(ctl->md_id, FSM,
-			"clear port:%s skb list data. qlen: %d\n",
-			port->name, port->rx_skb_list.qlen);
-
-		spin_lock_irqsave(&port->rx_skb_list.lock, flags);
-		while ((skb = __skb_dequeue(&port->rx_skb_list)) != NULL)
-			ccci_free_skb(skb);
-		spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
-
-	} else if (!port)
-		CCCI_NORMAL_LOG(ctl->md_id, FSM,
-			"find port fail: md_id:%d, ch:CCCI_FS_RX\n",
-			ctl->md_id);
-
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_GATED;
 	fsm_broadcast_state(ctl, GATED);
@@ -476,14 +460,31 @@ static void fsm_routine_wdt(struct ccci_fsm_ctl *ctl,
 {
 	int reset_md = 0;
 	int is_epon_set = 0;
+	struct device_node *node;
+	unsigned int offset_apon_md1 = 0;
 	struct ccci_smem_region *mdss_dbg
 		= ccci_md_get_smem_by_user_id(ctl->md_id,
 			SMEM_USER_RAW_MDSS_DBG);
+	int ret;
+
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+	if (node) {
+		ret = of_property_read_u32(node,
+				"mediatek,offset_apon_md1", &offset_apon_md1);
+		if (ret < 0)
+			CCCI_ERROR_LOG(ctl->md_id, FSM,
+				"[%s] not found: mediatek,offset_apon_md1\n",
+				__func__);
+
+	} else
+		CCCI_ERROR_LOG(ctl->md_id, FSM,
+			"[%s] error: not found the mediatek,mddriver\n",
+			__func__);
 
 	if (ctl->md_id == MD_SYS1)
 		is_epon_set =
 			*((int *)(mdss_dbg->base_ap_view_vir
-				+ CCCI_EE_OFFSET_EPON_MD1)) == 0xBAEBAE10;
+				+ offset_apon_md1)) == 0xBAEBAE10;
 	else if (ctl->md_id == MD_SYS3)
 		is_epon_set = *((int *)(mdss_dbg->base_ap_view_vir
 			+ CCCI_EE_OFFSET_EPON_MD3))
@@ -560,7 +561,7 @@ static int fsm_main_thread(void *data)
 
 
 int fsm_append_command(struct ccci_fsm_ctl *ctl,
-	CCCI_FSM_COMMAND cmd_id, unsigned int flag)
+	enum CCCI_FSM_COMMAND cmd_id, unsigned int flag)
 {
 	struct ccci_fsm_command *cmd = NULL;
 	int result = 0;
@@ -636,7 +637,7 @@ static void fsm_finish_command(struct ccci_fsm_ctl *ctl,
 	}
 }
 
-int fsm_append_event(struct ccci_fsm_ctl *ctl, CCCI_FSM_EVENT event_id,
+int fsm_append_event(struct ccci_fsm_ctl *ctl, enum CCCI_FSM_EVENT event_id,
 	unsigned char *data, unsigned int length)
 {
 	struct ccci_fsm_event *event = NULL;
@@ -716,6 +717,7 @@ struct ccci_fsm_ctl *fsm_get_entity_by_md_id(int md_id)
 int ccci_fsm_init(int md_id)
 {
 	struct ccci_fsm_ctl *ctl;
+	int ret = 0;
 
 	if (md_id < 0 || md_id >= ARRAY_SIZE(ccci_fsm_entries))
 		return -CCCI_ERR_INVALID_PARAM;
@@ -731,10 +733,20 @@ int ccci_fsm_init(int md_id)
 	spin_lock_init(&ctl->command_lock);
 	spin_lock_init(&ctl->cmd_complete_lock);
 	atomic_set(&ctl->fs_ongoing, 0);
-	snprintf(ctl->wakelock_name, sizeof(ctl->wakelock_name),
+	ret = snprintf(ctl->wakelock_name, sizeof(ctl->wakelock_name),
 		"md%d_wakelock", ctl->md_id + 1);
-	wakeup_source_init(&ctl->wakelock, ctl->wakelock_name);
-
+	if (ret < 0 || ret >= sizeof(ctl->wakelock_name)) {
+		CCCI_ERROR_LOG(ctl->md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d\n", __func__, __LINE__, ret);
+		return -1;
+	}
+	ctl->wakelock = wakeup_source_register(NULL, ctl->wakelock_name);
+	if (!ctl->wakelock) {
+		CCCI_ERROR_LOG(ctl->md_id, FSM,
+			"%s %d: init wakeup source fail",
+			__func__, __LINE__);
+		return -1;
+	}
 	ctl->fsm_thread = kthread_run(fsm_main_thread, ctl,
 		"ccci_fsm%d", md_id + 1);
 #ifdef FEATURE_SCP_CCCI_SUPPORT
@@ -758,6 +770,7 @@ enum MD_STATE ccci_fsm_get_md_state(int md_id)
 	else
 		return INVALID;
 }
+EXPORT_SYMBOL(ccci_fsm_get_md_state);
 
 enum MD_STATE_FOR_USER ccci_fsm_get_md_state_for_user(int md_id)
 {
@@ -785,17 +798,17 @@ enum MD_STATE_FOR_USER ccci_fsm_get_md_state_for_user(int md_id)
 		return MD_STATE_INVALID;
 	}
 }
+EXPORT_SYMBOL(ccci_fsm_get_md_state_for_user);
 
 
-
-int ccci_fsm_recv_md_interrupt(int md_id, MD_IRQ_TYPE type)
+int ccci_fsm_recv_md_interrupt(int md_id, enum MD_IRQ_TYPE type)
 {
 	struct ccci_fsm_ctl *ctl = fsm_get_entity_by_md_id(md_id);
 
 	if (!ctl)
 		return -CCCI_ERR_INVALID_PARAM;
 
-	__pm_wakeup_event(&ctl->wakelock, jiffies_to_msecs(10 * HZ));
+	__pm_wakeup_event(ctl->wakelock, jiffies_to_msecs(10 * HZ));
 
 	if (type == MD_IRQ_WDT) {
 		fsm_append_command(ctl, CCCI_COMMAND_WDT, 0);

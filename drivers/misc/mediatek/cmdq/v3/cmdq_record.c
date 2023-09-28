@@ -1,24 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
-#include <mt-plat/mtk_lpae.h>
+#include <linux/sched/clock.h>
 
 #include "cmdq_record.h"
 #include "cmdq_reg.h"
 #include "cmdq_virtual.h"
 #include "cmdq_helper_ext.h"
 #include "cmdq_device.h"
+#if IS_ENABLED(CONFIG_MMPROFILE)
 #include "cmdq_mmp.h"
+#endif
 #include "cmdq_sec.h"
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
@@ -106,17 +100,12 @@ s32 cmdq_op_condition_find_op_type(const struct cmdq_stack_node *top_node,
 	const struct cmdq_stack_node *temp_node = top_node;
 	u32 got_position = position;
 
-	if (temp_node->stack_type < 0) {
-		CMDQ_ERR("stack_type is invalid:%d\n", temp_node->stack_type);
-		return -EINVAL;
-	}
-
 	/* get the value of the top */
 	do {
 		if (!temp_node)
 			break;
 
-		if ((1 << (u32)temp_node->stack_type) & op_type_bit) {
+		if ((1 << temp_node->stack_type) & op_type_bit) {
 			got_position = temp_node->position;
 			if (op_node)
 				*op_node = temp_node;
@@ -140,14 +129,17 @@ static bool cmdq_is_cpr(u32 argument, u32 arg_type)
 	return false;
 }
 
-static s32 cmdq_save_op_variable_position(
+static void cmdq_save_op_variable_position(
 	struct cmdqRecStruct *handle, u32 index)
 {
 	u32 *p_new_buffer = NULL;
 	u32 *p_instr_position = NULL;
 	u32 array_num = 0;
-	u64 *inst = NULL, *logic_inst = NULL;
+	u64 *inst, *logic_inst;
 	u32 offset;
+
+	if (!handle)
+		return;
 
 	/* Exceed max number of SPR, use CPR */
 	if ((handle->replace_instr.number %
@@ -157,8 +149,11 @@ static s32 cmdq_save_op_variable_position(
 			sizeof(u32);
 
 		p_new_buffer = kzalloc(array_num, GFP_KERNEL);
-		if (!p_new_buffer)
-			return -ENOMEM;
+		if (!p_new_buffer) {
+			CMDQ_ERR("buffer allocate failed, handle:%p index:%d\n",
+				handle, index);
+			return;
+		}
 
 		/* copy and release old buffer */
 		if (handle->replace_instr.position) {
@@ -182,12 +177,20 @@ static s32 cmdq_save_op_variable_position(
 	inst = cmdq_pkt_get_va_by_offset(handle->pkt, offset);
 	logic_inst = cmdq_pkt_get_va_by_offset(handle->pkt,
 		offset - CMDQ_INST_SIZE);
-	CMDQ_MSG(
-		"Add replace_instr: index:%u (real offset:%u) position:%u number:%u inst:0x%016llx logic:0x%016llx scenario:%d thread:%d\n",
-		index, offset, p_instr_position[handle->replace_instr.number-1],
-		handle->replace_instr.number, inst ? *inst : 0,
-		logic_inst ? *logic_inst : 0, handle->scenario, handle->thread);
-	return 0;
+	if (!inst || !logic_inst)
+		CMDQ_MSG(
+			"Add replace_instr: index:%u (real offset:%u) position:%u number:%u scenario:%d thread:%d\n",
+			index, offset,
+			p_instr_position[handle->replace_instr.number-1],
+			handle->replace_instr.number,
+			handle->scenario, handle->thread);
+	else
+		CMDQ_MSG(
+			"Add replace_instr: index:%u (real offset:%u) position:%u number:%u inst:0x%016llx logic:0x%016llx scenario:%d thread:%d\n",
+			index, offset,
+			p_instr_position[handle->replace_instr.number-1],
+			handle->replace_instr.number, *inst, *logic_inst,
+			handle->scenario, handle->thread);
 }
 
 static s32 cmdq_var_data_type(CMDQ_VARIABLE arg_in, u32 *arg_out,
@@ -222,6 +225,9 @@ static s32 cmdq_create_variable_if_need(struct cmdqRecStruct *handle,
 {
 	s32 status = 0;
 	u32 arg_value = 0, arg_type = 0;
+
+	if (!handle)
+		return -EINVAL;
 
 	do {
 		status = cmdq_var_data_type(*arg, &arg_value, &arg_type);
@@ -269,9 +275,8 @@ s32 cmdq_reset_v3_struct(struct cmdqRecStruct *handle)
 			break;
 
 		/* pop all if-else stack out */
-		if (cmdq_op_condition_pop(&handle->if_stack_node,
-			&destroy_position, &destroy_stack_type) < 0)
-			CMDQ_ERR("%s if-else pop condition fail\n", __func__);
+		cmdq_op_condition_pop(&handle->if_stack_node,
+			&destroy_position, &destroy_stack_type);
 	} while (1);
 
 	do {
@@ -280,9 +285,8 @@ s32 cmdq_reset_v3_struct(struct cmdqRecStruct *handle)
 			break;
 
 		/* pop all while stack out */
-		if (cmdq_op_condition_pop(&handle->while_stack_node,
-			&destroy_position, &destroy_stack_type) < 0)
-			CMDQ_ERR("%s while pop condition fail\n", __func__);
+		cmdq_op_condition_pop(&handle->while_stack_node,
+			&destroy_position, &destroy_stack_type);
 	} while (1);
 	return 0;
 }
@@ -291,10 +295,17 @@ s32 cmdq_rec_realloc_addr_metadata_buffer(struct cmdqRecStruct *handle,
 	const u32 size)
 {
 	void *pNewBuf = NULL;
-	void *pOriginalBuf = (void *)CMDQ_U32_PTR(
-		handle->secData.addrMetadatas);
-	const u32 originalSize = sizeof(struct cmdqSecAddrMetadataStruct) *
-		handle->secData.addrMetadataMaxCount;
+	void *pOriginalBuf;
+	u32 originalSize;
+
+	if (!handle)
+		return -EINVAL;
+
+	pOriginalBuf = (void *)CMDQ_U32_PTR(
+			handle->secData.addrMetadatas);
+
+	originalSize = sizeof(struct cmdqSecAddrMetadataStruct) *
+			handle->secData.addrMetadataMaxCount;
 
 	if (size <= originalSize)
 		return 0;
@@ -323,6 +334,9 @@ s32 cmdq_rec_realloc_addr_metadata_buffer(struct cmdqRecStruct *handle,
 
 static void cmdq_task_reset_thread(struct cmdqRecStruct *handle)
 {
+	if (!handle)
+		return;
+
 	/*
 	 * for dynamic dispatch scenario (MDP) no need acquire at create
 	 * static dispath in secure path
@@ -426,7 +440,6 @@ s32 cmdq_task_create(enum CMDQ_SCENARIO_ENUM scenario,
 	handle->submit = sched_clock();
 	CMDQ_PROF_MMP(cmdq_mmp_get_event()->alloc_task, MMPROFILE_FLAG_END,
 		current->pid, scenario);
-
 	return 0;
 }
 
@@ -434,9 +447,13 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 	struct cmdqRecStruct **handle_out)
 {
 	s32 status;
-	struct cmdqRecStruct *handle_new = NULL;
+	struct cmdqRecStruct *handle_new;
 	struct cmdq_pkt_buffer *buf, *new_buf, *last_buf = NULL;
 	u32 *va;
+	u32 profile_size = 0, task_size, copy_size;
+
+	if (!handle)
+		return -EINVAL;
 
 	*handle_out = NULL;
 
@@ -444,28 +461,55 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 	if (status < 0)
 		return status;
 
+	handle_new->ctrl = handle->ctrl;
+
+	task_size = handle->pkt->cmd_buf_size;
+	if (handle_new->profile_exec) {
+		profile_size = handle_new->pkt->cmd_buf_size;
+		if (handle->finalized)
+			task_size -= 4 * CMDQ_INST_SIZE;
+	}
+
 	CMDQ_MSG("duplicate handle:0x%p to 0x%p\n",
 		handle, handle_new);
 
 	/* copy command buffer */
 	list_for_each_entry(buf, &handle->pkt->buf, list_entry) {
-		u32 copy_size;
-
-		if (list_is_last(&buf->list_entry, &handle->pkt->buf))
-			copy_size = CMDQ_CMD_BUFFER_SIZE -
-				handle->pkt->avail_buf_size;
-		else
+		if (task_size > CMDQ_CMD_BUFFER_SIZE)
 			copy_size = CMDQ_CMD_BUFFER_SIZE;
+		else
+			copy_size = task_size;
 
-		new_buf = cmdq_pkt_alloc_buf(handle_new->pkt);
-		if (IS_ERR(new_buf)) {
-			status = PTR_ERR(new_buf);
-			CMDQ_ERR("alloc buf in duplicate fail:%d\n",
-				status);
-			return status;
+		if (likely(!profile_size)) {
+			new_buf = cmdq_pkt_alloc_buf(handle_new->pkt);
+			if (IS_ERR(new_buf)) {
+				status = PTR_ERR(new_buf);
+				CMDQ_ERR("alloc buf in duplicate fail:%d\n",
+					status);
+				return status;
+			}
+
+			memcpy(new_buf->va_base, buf->va_base, copy_size);
+		} else {
+			void *copy_begin;
+
+			new_buf = list_first_entry(&handle_new->pkt->buf,
+				typeof(*new_buf), list_entry);
+			copy_begin = buf->va_base;
+			if (handle->profile_exec) {
+				copy_begin += profile_size;
+				copy_size -= profile_size;
+				task_size -= profile_size;
+			}
+			memcpy(new_buf->va_base + profile_size, copy_begin,
+				copy_size);
+
+			profile_size = 0;
 		}
+		handle_new->pkt->avail_buf_size -= copy_size;
+		handle_new->pkt->cmd_buf_size += copy_size;
+		task_size -= copy_size;
 
-		memcpy(new_buf->va_base, buf->va_base, copy_size);
 		if (last_buf) {
 			va = (u32 *)(last_buf->va_base + CMDQ_CMD_BUFFER_SIZE -
 				CMDQ_INST_SIZE);
@@ -473,21 +517,19 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 		}
 		last_buf = new_buf;
 	}
-	if (last_buf)
+
+	if (likely(last_buf))
 		handle_new->cmd_end = (u32 *)(last_buf->va_base +
-			CMDQ_CMD_BUFFER_SIZE - handle->pkt->avail_buf_size -
-			CMDQ_INST_SIZE);
+			CMDQ_CMD_BUFFER_SIZE -
+			handle_new->pkt->avail_buf_size - CMDQ_INST_SIZE);
 	else
 		handle_new->cmd_end = NULL;
-	handle_new->pkt->avail_buf_size = handle->pkt->avail_buf_size;
-	handle_new->pkt->cmd_buf_size = handle->pkt->cmd_buf_size;
+
 	handle_new->pkt->priority = handle->pkt->priority;
-	handle_new->pkt->loop = handle->pkt->loop;
 
 	/* copy metadata */
 	handle_new->engineFlag = handle->engineFlag;
 	handle_new->jump_replace = handle->jump_replace;
-	handle_new->finalized = handle->finalized;
 	handle_new->loop_cb = handle->loop_cb;
 	handle_new->loop_user_data = handle->loop_user_data;
 	handle_new->async_callback = handle->async_callback;
@@ -501,7 +543,6 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 	handle_new->engine_clk = handle->engine_clk;
 	handle_new->res_flag_acquire = handle->res_flag_acquire;
 	handle_new->res_flag_release = handle->res_flag_release;
-	handle_new->ctrl = handle->ctrl;
 
 	if (handle->prop_addr)
 		cmdq_task_update_property(handle_new, handle->prop_addr,
@@ -545,10 +586,6 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 
 		/* alloc and copy buffer */
 		p_new_buffer = kzalloc(array_size, GFP_KERNEL);
-		if (!p_new_buffer) {
-			CMDQ_ERR("p_new_buffer allocate failed\n");
-			return -ENOMEM;
-		}
 		memcpy(p_new_buffer,
 			CMDQ_U32_PTR(handle->replace_instr.position),
 			handle->replace_instr.number * sizeof(u32));
@@ -556,14 +593,19 @@ s32 cmdq_task_duplicate(struct cmdqRecStruct *handle,
 			(unsigned long)p_new_buffer;
 	}
 
-	/* TODO: design secure part copy */
-
 	*handle_out = handle_new;
 
 	return 0;
 }
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
+void cmdq_task_set_mtee(struct cmdqRecStruct *handle, const bool enable)
+{
+	handle->secData.mtee = enable;
+	CMDQ_LOG("%s handle:%p mtee:%d\n",
+		__func__, handle, handle->secData.mtee);
+}
+
 s32 cmdq_append_addr_metadata(struct cmdqRecStruct *handle,
 	const struct cmdqSecAddrMetadataStruct *pMetadata)
 {
@@ -571,10 +613,15 @@ s32 cmdq_append_addr_metadata(struct cmdqRecStruct *handle,
 	s32 status;
 	u32 size;
 	/* element index of the New appended addr metadat */
-	const u32 index = handle->secData.addrMetadataCount;
+	u32 index;
 
 	pAddrs = NULL;
 	status = 0;
+
+	if (!handle)
+		return -EINVAL;
+
+	index = handle->secData.addrMetadataCount;
 
 	if (handle->secData.addrMetadataMaxCount <= 0) {
 		/* not init yet, initialize to allow max 8 addr metadata */
@@ -625,6 +672,9 @@ s32 cmdq_append_addr_metadata(struct cmdqRecStruct *handle,
 
 s32 cmdq_task_check_available(struct cmdqRecStruct *handle)
 {
+	if (!handle || !handle->pkt)
+		return -EFAULT;
+
 	if (unlikely(!handle->pkt->avail_buf_size))
 		return cmdq_pkt_add_cmd_buffer(handle->pkt);
 	return 0;
@@ -632,7 +682,7 @@ s32 cmdq_task_check_available(struct cmdqRecStruct *handle)
 
 s32 cmdq_check_before_append(struct cmdqRecStruct *handle)
 {
-	if (!handle)
+	if (!handle || !handle->pkt)
 		return -EFAULT;
 
 	if (handle->finalized) {
@@ -653,8 +703,6 @@ static s32 cmdq_append_command_pkt(struct cmdq_pkt *pkt, enum cmdq_code code,
 		if (cmdq_pkt_add_cmd_buffer(pkt) < 0)
 			return -ENOMEM;
 	}
-	if (pkt->avail_buf_size < CMDQ_INST_SIZE)
-		return -ENOMEM;
 	buf = list_last_entry(&pkt->buf, typeof(*buf), list_entry);
 	va = (u64 *)(buf->va_base + CMDQ_CMD_BUFFER_SIZE -
 		pkt->avail_buf_size);
@@ -690,6 +738,9 @@ static s32 cmdq_append_wpr_command(
 	 * is different among platforms
 	 */
 	const u32 subsys_bit = cmdq_get_func()->getSubsysLSBArgA();
+
+	if (!handle)
+		return -EFAULT;
 
 	if (code != CMDQ_CODE_READ && code != CMDQ_CODE_WRITE &&
 		code != CMDQ_CODE_POLL) {
@@ -800,6 +851,9 @@ static s32 cmdq_append_rw_s_command(struct cmdqRecStruct *handle,
 	 */
 	const u32 subsys_bit = cmdq_get_func()->getSubsysLSBArgA();
 
+	if (!handle)
+		return -EFAULT;
+
 	if (code == CMDQ_CODE_WRITE_S || code == CMDQ_CODE_WRITE_S_W_MASK) {
 		/* For write_s command */
 		arg_addr = arg_a;
@@ -896,12 +950,10 @@ static s32 cmdq_append_rw_s_command(struct cmdqRecStruct *handle,
 	 */
 	cmdq_append_command_pkt(handle->pkt, code,
 		new_arg_a | (arg_type << 21), new_arg_b);
-	if (save_op) {
-		status = cmdq_save_op_variable_position(handle,
-			cmdq_task_get_instruction_count(handle) - 1);
-		if (status < 0)
-			return status;
-	}
+	if (save_op)
+		cmdq_save_op_variable_position(handle,
+			cmdq_task_get_inst_cnt(handle) - 1);
+
 	return 0;
 }
 
@@ -1053,17 +1105,15 @@ s32 cmdq_append_command(struct cmdqRecStruct *handle,
 		u32 jump_idx;
 
 		if (handle->pkt->cmd_buf_size % CMDQ_CMD_BUFFER_SIZE == 0) {
-			jump_idx = cmdq_task_get_instruction_count(handle);
+			jump_idx = cmdq_task_get_inst_cnt(handle);
 			CMDQ_MSG(
 				"%s handle:0x%p jump is last cmd in buffer, change idx to 0x%x\n",
 				__func__, handle, jump_idx);
 		} else {
-			jump_idx = cmdq_task_get_instruction_count(handle) - 1;
+			jump_idx = cmdq_task_get_inst_cnt(handle) - 1;
 		}
 
-		status = cmdq_save_op_variable_position(handle, jump_idx);
-		if (status < 0)
-			return status;
+		cmdq_save_op_variable_position(handle, jump_idx);
 	}
 
 	return 0;
@@ -1083,6 +1133,9 @@ s32 cmdq_task_set_engine(struct cmdqRecStruct *handle, u64 engineFlag)
 static void cmdq_task_release_buffer(struct cmdqRecStruct *handle)
 {
 	u32 i;
+
+	if (!handle)
+		return;
 
 	if (handle->pkt)
 		cmdq_pkt_destroy(handle->pkt);
@@ -1127,8 +1180,6 @@ static void cmdq_task_release_buffer(struct cmdqRecStruct *handle)
 
 s32 cmdq_task_reset(struct cmdqRecStruct *handle)
 {
-	s32 err;
-
 	if (!handle)
 		return -EFAULT;
 
@@ -1162,7 +1213,6 @@ s32 cmdq_task_reset(struct cmdqRecStruct *handle)
 	handle->durRelease = 0;
 	handle->prepare = cmdq_task_prepare;
 	handle->unprepare = cmdq_task_unprepare;
-	handle->check_list_del = 0;
 
 	/* store caller info for debug */
 	if (current) {
@@ -1174,42 +1224,15 @@ s32 cmdq_task_reset(struct cmdqRecStruct *handle)
 	/* we should have new buffers for new commands */
 	cmdq_task_release_buffer(handle);
 
-	/* TODO: support user space buffer */
-#if 0
-	if (cmdq_core_is_request_from_user_space(handle->scenario)) {
-		/* for user space command will copy from desc directly */
-		handle->pkt = NULL;
-		handle->user_req = kzalloc(sizeof(*handle->user_req),
-			GFP_KERNEL);
-		if (!handle->user_req)
-			return -ENOMEM;
-	} else {
-		handle->user_req = NULL;
-		err = cmdq_pkt_create(&handle->pkt);
-		if (err < 0) {
-			handle->pkt = NULL;
-			return err;
-		}
-	}
-#else
-	err = cmdq_pkt_create(&handle->pkt);
-	if (err < 0) {
-		handle->pkt = NULL;
-		return err;
-	}
-
-	if (handle->thread != CMDQ_INVALID_THREAD) {
-		struct cmdq_client *cl =
-			cmdq_helper_mbox_client(handle->thread);
-
-		if (cl)
-			cmdq_pkt_set_client(handle->pkt, cl);
-	}
+	if (handle->thread != CMDQ_INVALID_THREAD)
+		handle->pkt = cmdq_pkt_create(
+			cmdq_helper_mbox_client(handle->thread));
+	else
+		handle->pkt = cmdq_pkt_create(NULL);
 
 	/* assign client or dev fail, assign cmdq dev directly */
 	if (!handle->pkt->dev)
 		handle->pkt->dev = cmdq_dev_get();
-#endif
 
 	/* assign handle to pkt */
 	handle->pkt->user_data = (void *)handle;
@@ -1223,21 +1246,13 @@ s32 cmdq_task_reset(struct cmdqRecStruct *handle)
 		handle->secData.enginesNeedPortSecurity = 0LL;
 	}
 
-	if (handle->timeout_info) {
-		struct cmdq_thread_task_info *task_info = NULL, *tmp = NULL;
-
-		list_for_each_entry_safe(task_info, tmp,
-			&handle->timeout_info->task_list, list_entry) {
-			list_del(&task_info->list_entry);
-			kfree(task_info->pkt);
-			kfree(task_info);
-		}
-
-		list_del_init(&handle->timeout_info->task_list);
+	/* performance debug begin */
+	if (cmdq_core_profile_exec_enabled()) {
+		cmdq_pkt_write(handle->pkt, NULL, CMDQ_TPR_MASK_PA,
+			0xffffffff, 0x8000000);
+		cmdq_pkt_perf_begin(handle->pkt);
+		handle->profile_exec = true;
 	}
-
-	kfree(handle->timeout_info);
-	handle->timeout_info = NULL;
 
 	return 0;
 }
@@ -1248,6 +1263,11 @@ s32 cmdq_task_set_secure(struct cmdqRecStruct *handle, const bool is_secure)
 		return -EFAULT;
 
 	handle->secData.is_secure = is_secure;
+
+	if (handle->finalized) {
+		CMDQ_ERR("config secure after finalized\n");
+		dump_stack();
+	}
 
 	if (handle->pkt->cmd_buf_size > 0)
 		CMDQ_MSG("[warn]set secure after record size:%zu\n",
@@ -1277,6 +1297,18 @@ s32 cmdq_task_is_secure(struct cmdqRecStruct *handle)
 
 	return handle->secData.is_secure;
 }
+
+#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+s32 cmdq_task_set_secure_mode(struct cmdqRecStruct *handle,
+	enum CMDQ_DISP_MODE mode)
+{
+	if (handle == NULL)
+		return -EFAULT;
+
+	handle->secData.secMode = mode;
+	return 0;
+}
+#endif
 
 s32 cmdq_task_secure_enable_dapc(struct cmdqRecStruct *handle,
 	const u64 engineFlag)
@@ -1416,6 +1448,9 @@ s32 cmdq_op_poll_v3(struct cmdqRecStruct *handle, u32 addr, u32 value,
 	CMDQ_VARIABLE arg_loop_debug = CMDQ_TASK_LOOP_DEBUG_VAR;
 	u32 condition_value = value & mask;
 
+	if (!handle)
+		return -EINVAL;
+
 	cmdq_op_assign(handle, &handle->arg_value, condition_value);
 	cmdq_op_assign(handle, &arg_loop_debug, 0);
 	cmdq_op_do_while(handle);
@@ -1451,7 +1486,7 @@ s32 cmdq_op_wait(struct cmdqRecStruct *handle, enum cmdq_event event)
 {
 	s32 arg_a = cmdq_get_event_op_id(event);
 
-	if (arg_a < 0)
+	if (arg_a < 0 || !handle)
 		return -EINVAL;
 
 	return cmdq_pkt_wfe(handle->pkt, arg_a);
@@ -1462,7 +1497,7 @@ s32 cmdq_op_wait_no_clear(struct cmdqRecStruct *handle,
 {
 	s32 arg_a = cmdq_get_event_op_id(event);
 
-	if (arg_a < 0)
+	if (arg_a < 0 || !handle)
 		return -EINVAL;
 
 	return cmdq_pkt_wait_no_clear(handle->pkt, arg_a);
@@ -1473,7 +1508,7 @@ s32 cmdq_op_clear_event(struct cmdqRecStruct *handle,
 {
 	s32 arg_a = cmdq_get_event_op_id(event);
 
-	if (arg_a < 0)
+	if (arg_a < 0 || !handle)
 		return -EINVAL;
 
 	return cmdq_pkt_clear_event(handle->pkt, arg_a);
@@ -1483,7 +1518,7 @@ s32 cmdq_op_set_event(struct cmdqRecStruct *handle, enum cmdq_event event)
 {
 	s32 arg_a = cmdq_get_event_op_id(event);
 
-	if (arg_a < 0)
+	if (arg_a < 0 || !handle)
 		return -EINVAL;
 
 	return cmdq_pkt_set_event(handle->pkt, arg_a);
@@ -1493,7 +1528,7 @@ s32 cmdq_op_replace_overwrite_cpr(struct cmdqRecStruct *handle, u32 index,
 	s32 new_arg_a, s32 new_arg_b, s32 new_arg_c)
 {
 	/* check instruction is wait or not */
-	u32 *va = NULL;
+	u32 *va;
 	u32 offset = index * CMDQ_INST_SIZE;
 
 	if (!handle)
@@ -1507,7 +1542,8 @@ s32 cmdq_op_replace_overwrite_cpr(struct cmdqRecStruct *handle, u32 index,
 
 	va = (u32 *)cmdq_pkt_get_va_by_offset(handle->pkt, offset);
 	if (!va) {
-		CMDQ_ERR("%s get va with offset:%d failed\n", __func__, offset);
+		CMDQ_LOG("Cannot find va, handle:%p pkt:%p offset:%u\n",
+			handle, handle->pkt, offset);
 		return -EINVAL;
 	}
 	if (new_arg_a >= 0)
@@ -1574,6 +1610,379 @@ s32 cmdq_op_write_from_data_register(struct cmdqRecStruct *handle,
 	CMDQ_ERR("func:%s failed since CMDQ doesn't support GPR\n", __func__);
 	return -EFAULT;
 #endif				/* CMDQ_GPR_SUPPORT */
+}
+
+struct cmdq_instr {
+	u16 arg_c:16;
+	u16 arg_b:16;
+	u16 arg_a:16;
+	u8 s_op:5;
+	u8 arg_c_type:1;
+	u8 arg_b_type:1;
+	u8 arg_a_type:1;
+	u8 op:8;
+};
+
+#define CMDQ_GET_ARG_B(arg)	(((arg) & GENMASK(31, 16)) >> 16)
+#define CMDQ_GET_ARG_C(arg)	((arg) & GENMASK(15, 0))
+#define CMDQ_GET_REG_OFFSET(addr)	((addr) & GENMASK(15, 0))
+#define CMDQ_GET_ADDR_H(addr)		(sizeof(addr) > 32 ? (addr >> 32) : 0)
+#define CMDQ_GET_ADDR_HIGH(addr)	((u32)((addr >> 16) & GENMASK(31, 0)))
+#define CMDQ_ADDR_LOW_BIT		BIT(1)
+#define CMDQ_GET_ADDR_LOW(addr)		((u16)(addr & GENMASK(15, 0)) | \
+					CMDQ_ADDR_LOW_BIT)
+#define CMDQ_IMMEDIATE_VALUE		0
+#define CMDQ_REG_TYPE			1
+
+static s32 cmdq_instr_encoder(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf,
+	u16 arg_c, u16 arg_b, u16 arg_a, u8 s_op,
+	u8 arg_c_type, u8 arg_b_type, u8 arg_a_type, u8 op)
+{
+	struct cmdq_instr *cmdq_inst;
+	void *va;
+
+	if (unlikely(!cmd_buf->avail_buf_size)) {
+		/* flush to pkt */
+		if (cmdq_handle_flush_cmd_buf(handle, cmd_buf))
+			return -EFAULT;
+	}
+
+	va = cmd_buf->va_base + PAGE_SIZE - cmd_buf->avail_buf_size;
+
+	cmdq_inst = va;
+	cmdq_inst->op = op;
+	cmdq_inst->arg_a_type = arg_a_type;
+	cmdq_inst->arg_b_type = arg_b_type;
+	cmdq_inst->arg_c_type = arg_c_type;
+	cmdq_inst->s_op = s_op;
+	cmdq_inst->arg_a = arg_a;
+	cmdq_inst->arg_b = arg_b;
+	cmdq_inst->arg_c = arg_c;
+
+	cmd_buf->avail_buf_size -= CMDQ_INST_SIZE;
+	return 0;
+}
+
+s32 cmdq_handle_flush_cmd_buf(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf)
+{
+	if (cmdq_pkt_copy_cmd(handle, cmd_buf->va_base,
+		PAGE_SIZE - cmd_buf->avail_buf_size, false)) {
+		CMDQ_ERR("copy_cmd fail\n");
+		return -EFAULT;
+	}
+	cmd_buf->avail_buf_size = PAGE_SIZE;
+	return 0;
+}
+
+#define CMDQ_CHECK_ERR(err)	\
+{					\
+if (unlikely(err)) {				\
+	CMDQ_ERR("%s-%u: %d\n", __func__, __LINE__, err);	\
+}					\
+}
+
+static s8 cmdq_op_get_subsys(struct cmdqRecStruct *handle, u32 addr)
+{
+	return CMDQ_SPECIAL_SUBSYS_ADDR;
+}
+
+s32 cmdq_op_poll_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, u32 addr,
+	CMDQ_VARIABLE value, u32 mask)
+{
+	s8 subsys;
+	s32 err;
+	bool use_gpr = false;
+	u16 arg_a;
+	u8 s_op, arg_a_type;
+
+	if (mask != 0xffffffff) {
+		err = cmdq_instr_encoder(handle, cmd_buf,
+			CMDQ_GET_ARG_C(~mask), CMDQ_GET_ARG_B(~mask),
+			0, 0, 0, 0, 0, CMDQ_CODE_MASK);
+		CMDQ_CHECK_ERR(err);
+		addr = addr | 0x1;
+	}
+
+	subsys = cmdq_op_get_subsys(handle, addr);
+	if (subsys < 0 || subsys == CMDQ_SPECIAL_SUBSYS_ADDR) {
+		use_gpr = true;
+		err = cmdq_op_wait_ex(handle, cmd_buf,
+			CMDQ_SYNC_TOKEN_GPR_SET_4);
+		CMDQ_CHECK_ERR(err);
+		/* Move extra handle APB address to GPR */
+		err = cmdq_instr_encoder(handle, cmd_buf, CMDQ_GET_ARG_C(addr),
+			CMDQ_GET_ARG_B(addr), 0, CMDQ_DATA_REG_DEBUG,
+			0, 0, 1, CMDQ_CODE_MOVE);
+		CMDQ_CHECK_ERR(err);
+		arg_a = addr & 0x1;
+		s_op = CMDQ_DATA_REG_DEBUG;
+		arg_a_type = 1;
+	} else {
+		arg_a = CMDQ_GET_REG_OFFSET(addr);
+		s_op = subsys;
+		arg_a_type = 0;
+	}
+
+	err = cmdq_instr_encoder(handle, cmd_buf,
+		CMDQ_GET_ARG_C(value), CMDQ_GET_ARG_B(value),
+		arg_a, s_op, 0, 0, arg_a_type, CMDQ_CODE_POLL);
+	CMDQ_CHECK_ERR(err);
+
+	if (use_gpr)
+		err = cmdq_op_set_event_ex(handle, cmd_buf,
+			CMDQ_SYNC_TOKEN_GPR_SET_4);
+
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_read_reg_to_mem_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf,
+	cmdqBackupSlotHandle h_backup_slot, u32 slot_index, u32 addr)
+{
+	const dma_addr_t dram_addr = h_backup_slot + slot_index * sizeof(u32);
+	s32 err;
+	s8 subsys;
+	u32 value;
+	u16 arg_b;
+	u8 s_op;
+
+	if (!handle || !cmd_buf)
+		return -EINVAL;
+
+	subsys = cmdq_op_get_subsys(handle, addr);
+	if (subsys < 0 || subsys == CMDQ_SPECIAL_SUBSYS_ADDR) {
+		value = CMDQ_GET_ADDR_HIGH(addr);
+
+		err = cmdq_instr_encoder(handle, cmd_buf,
+			CMDQ_GET_ARG_C(value), CMDQ_GET_ARG_B(value),
+			CMDQ_SPR_FOR_TEMP, CMDQ_LOGIC_ASSIGN,
+			CMDQ_IMMEDIATE_VALUE, CMDQ_IMMEDIATE_VALUE,
+			CMDQ_REG_TYPE, CMDQ_CODE_LOGIC);
+		CMDQ_CHECK_ERR(err);
+		arg_b = CMDQ_GET_ADDR_LOW(addr);
+		s_op = CMDQ_SPR_FOR_TEMP;
+	} else {
+		arg_b = CMDQ_GET_REG_OFFSET(addr);
+		s_op = subsys;
+	}
+	err = cmdq_instr_encoder(handle, cmd_buf,
+		0, arg_b, CMDQ_THR_SPR_IDX1, s_op, CMDQ_IMMEDIATE_VALUE,
+		CMDQ_IMMEDIATE_VALUE, CMDQ_REG_TYPE, CMDQ_CODE_READ_S);
+	CMDQ_CHECK_ERR(err);
+
+	value = CMDQ_GET_ADDR_HIGH(dram_addr);
+	err = cmdq_instr_encoder(handle, cmd_buf,
+		CMDQ_GET_ARG_C(value), CMDQ_GET_ARG_B(value),
+		CMDQ_SPR_FOR_TEMP, CMDQ_LOGIC_ASSIGN,
+		CMDQ_IMMEDIATE_VALUE, CMDQ_IMMEDIATE_VALUE, CMDQ_REG_TYPE,
+		CMDQ_CODE_LOGIC);
+	CMDQ_CHECK_ERR(err);
+
+	err = cmdq_instr_encoder(handle, cmd_buf, 0, CMDQ_THR_SPR_IDX1,
+		CMDQ_GET_ADDR_LOW(dram_addr), CMDQ_SPR_FOR_TEMP,
+		CMDQ_IMMEDIATE_VALUE, CMDQ_REG_TYPE,
+		CMDQ_IMMEDIATE_VALUE, CMDQ_CODE_WRITE_S);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_write_reg_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, u32 addr,
+	CMDQ_VARIABLE value, u32 mask)
+{
+	s32 subsys;
+	s32 err;
+	u16 arg_a;
+	u8 s_op;
+	enum cmdq_code op = CMDQ_CODE_WRITE_S;
+
+	subsys = cmdq_op_get_subsys(handle, addr);
+	if (subsys < 0 || subsys == CMDQ_SPECIAL_SUBSYS_ADDR) {
+		u32 high_addr = CMDQ_GET_ADDR_HIGH(addr);
+
+		/* assign bit 47:16 to spr temp */
+		err = cmdq_instr_encoder(handle, cmd_buf,
+			CMDQ_GET_ARG_C(high_addr), CMDQ_GET_ARG_B(high_addr),
+			CMDQ_SPR_FOR_TEMP, CMDQ_LOGIC_ASSIGN,
+			CMDQ_IMMEDIATE_VALUE, CMDQ_IMMEDIATE_VALUE,
+			CMDQ_REG_TYPE, CMDQ_CODE_LOGIC);
+		CMDQ_CHECK_ERR(err);
+		arg_a = CMDQ_GET_ADDR_LOW(addr);
+		s_op = CMDQ_SPR_FOR_TEMP;
+	} else {
+		arg_a = CMDQ_GET_REG_OFFSET(addr);
+		s_op = subsys;
+	}
+
+	if (mask != 0xffffffff) {
+		err = cmdq_instr_encoder(handle, cmd_buf,
+			CMDQ_GET_ARG_C(~mask), CMDQ_GET_ARG_B(~mask),
+			0, 0, 0, 0, 0, CMDQ_CODE_MASK);
+		CMDQ_CHECK_ERR(err);
+		op = CMDQ_CODE_WRITE_S_W_MASK;
+	}
+
+	err = cmdq_instr_encoder(handle, cmd_buf,
+		CMDQ_GET_ARG_C(value), CMDQ_GET_ARG_B(value),
+		arg_a, s_op, CMDQ_IMMEDIATE_VALUE, CMDQ_IMMEDIATE_VALUE,
+		CMDQ_IMMEDIATE_VALUE, op);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+#define CMDQ_WFE_UPDATE		BIT(31)
+#define CMDQ_WFE_UPDATE_VALUE	BIT(16)
+#define CMDQ_WFE_WAIT		BIT(15)
+#define CMDQ_WFE_WAIT_VALUE	0x1
+
+s32 cmdq_op_wait_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, enum cmdq_event event)
+{
+	s32 arg_a = cmdq_get_event_op_id(event);
+	u32 arg_b;
+	s32 err;
+
+	if (arg_a < 0 || arg_a >= CMDQ_EVENT_MAX || !cmd_buf || !handle)
+		return -EINVAL;
+
+	/*
+	 * WFE arg_b
+	 * bit 0-11: wait value
+	 * bit 15: 1 - wait, 0 - no wait
+	 * bit 16-27: update value
+	 * bit 31: 1 - update, 0 - no update
+	 */
+	arg_b = CMDQ_WFE_UPDATE | CMDQ_WFE_WAIT | CMDQ_WFE_WAIT_VALUE;
+
+	err = cmdq_instr_encoder(handle, cmd_buf, CMDQ_GET_ARG_C(arg_b),
+			CMDQ_GET_ARG_B(arg_b), arg_a,
+			0, 0, 0, 0, CMDQ_CODE_WFE);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_wait_no_clear_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, enum cmdq_event event)
+{
+	s32 arg_a = cmdq_get_event_op_id(event);
+	u32 arg_b;
+	s32 err;
+
+	if (arg_a < 0 || arg_a >= CMDQ_EVENT_MAX || !cmd_buf || !handle)
+		return -EINVAL;
+
+	/*
+	 * WFE arg_b
+	 * bit 0-11: wait value
+	 * bit 15: 1 - wait, 0 - no wait
+	 * bit 16-27: update value
+	 * bit 31: 1 - update, 0 - no update
+	 */
+	arg_b = CMDQ_WFE_WAIT | CMDQ_WFE_WAIT_VALUE;
+	err = cmdq_instr_encoder(handle, cmd_buf, CMDQ_GET_ARG_C(arg_b),
+		CMDQ_GET_ARG_B(arg_b), arg_a,
+		0, 0, 0, 0, CMDQ_CODE_WFE);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_clear_event_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, enum cmdq_event event)
+{
+	s32 arg_a = cmdq_get_event_op_id(event);
+	s32 err;
+
+	if (arg_a < 0 || arg_a >= CMDQ_EVENT_MAX || !cmd_buf || !handle)
+		return -EINVAL;
+
+	err = cmdq_instr_encoder(handle, cmd_buf,
+		CMDQ_GET_ARG_C(CMDQ_WFE_UPDATE),
+		CMDQ_GET_ARG_B(CMDQ_WFE_UPDATE), arg_a,
+		0, 0, 0, 0, CMDQ_CODE_WFE);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_set_event_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, enum cmdq_event event)
+{
+	s32 arg_a = cmdq_get_event_op_id(event);
+	u32 arg_b;
+	s32 err;
+
+	if (arg_a < 0 || arg_a >= CMDQ_EVENT_MAX || !cmd_buf || !handle)
+		return -EINVAL;
+
+	arg_b = CMDQ_WFE_UPDATE | CMDQ_WFE_UPDATE_VALUE;
+	err = cmdq_instr_encoder(handle, cmd_buf, CMDQ_GET_ARG_C(arg_b),
+		CMDQ_GET_ARG_B(arg_b), arg_a,
+		0, 0, 0, 0, CMDQ_CODE_WFE);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_acquire_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, enum cmdq_event event)
+{
+	s32 arg_a = cmdq_get_event_op_id(event);
+	u32 arg_b;
+	s32 err;
+
+	if (arg_a < 0 || arg_a >= CMDQ_EVENT_MAX || !cmd_buf || !handle)
+		return -EINVAL;
+
+	/*
+	 * WFE arg_b
+	 * bit 0-11: wait value
+	 * bit 15: 1 - wait, 0 - no wait
+	 * bit 16-27: update value
+	 * bit 31: 1 - update, 0 - no update
+	 */
+	arg_b = CMDQ_WFE_UPDATE | CMDQ_WFE_UPDATE_VALUE | CMDQ_WFE_WAIT;
+	err = cmdq_instr_encoder(handle, cmd_buf, CMDQ_GET_ARG_C(arg_b),
+		CMDQ_GET_ARG_B(arg_b), arg_a,
+		0, 0, 0, 0, CMDQ_CODE_WFE);
+	CMDQ_CHECK_ERR(err);
+	return err;
+}
+
+s32 cmdq_op_write_from_reg_ex(struct cmdqRecStruct *handle,
+	struct cmdq_command_buffer *cmd_buf, u32 write_reg, u32 from_reg)
+{
+	s32 status;
+
+	if (!handle)
+		return -EINVAL;
+
+	do {
+		status = cmdq_op_read_reg(handle, from_reg,
+			&handle->arg_value, ~0);
+		CMDQ_CHECK_AND_BREAK_STATUS(status);
+
+		status = cmdq_op_write_reg(handle, write_reg,
+			handle->arg_value, ~0);
+	} while (0);
+
+	return status;
+}
+
+s32 cmdq_alloc_write_addr(u32 count, dma_addr_t *paStart, u32 clt, void *fp)
+{
+	return cmdqCoreAllocWriteAddress(count, paStart, clt);
+}
+
+s32 cmdq_free_write_addr(dma_addr_t paStart, u32 clt)
+{
+	return cmdqCoreFreeWriteAddress(paStart, clt);
+}
+
+s32 cmdq_free_write_addr_by_node(u32 clt, void *fp)
+{
+	return 0;
 }
 
 /* Allocate 32-bit register backup slot */
@@ -1666,6 +2075,14 @@ s32 cmdq_op_read_reg_to_mem(struct cmdqRecStruct *handle,
 	CMDQ_VARIABLE var_mem_addr = CMDQ_TASK_TEMP_CPR_VAR;
 	s32 status;
 
+	if (!handle)
+		return -EINVAL;
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+	if (cmdq_task_is_secure(handle)) {
+		CMDQ_ERR("%s secure handle\n", __func__);
+		return -EINVAL;
+	}
+#endif
 	do {
 		status = cmdq_op_read_reg(handle, addr,
 			&handle->arg_value, ~0);
@@ -1689,6 +2106,9 @@ s32 cmdq_op_read_mem_to_reg(struct cmdqRecStruct *handle,
 	const dma_addr_t dram_addr = h_backup_slot + slot_index * sizeof(u32);
 	CMDQ_VARIABLE var_mem_addr = CMDQ_TASK_TEMP_CPR_VAR;
 	s32 status;
+
+	if (!handle)
+		return -EINVAL;
 
 	do {
 		status = cmdq_create_variable_if_need(handle,
@@ -1715,21 +2135,10 @@ s32 cmdq_op_write_mem(struct cmdqRecStruct *handle,
 	cmdqBackupSlotHandle h_backup_slot, u32 slot_index, u32 value)
 {
 	const dma_addr_t dram_addr = h_backup_slot + slot_index * sizeof(u32);
-	CMDQ_VARIABLE var_mem_addr = CMDQ_TASK_TEMP_CPR_VAR;
-	s32 status;
 
-	do {
-		status = cmdq_op_assign(handle, &handle->arg_value, value);
-		CMDQ_CHECK_AND_BREAK_STATUS(status);
-
-		status = cmdq_op_assign(handle, &var_mem_addr, (u32)dram_addr);
-		CMDQ_CHECK_AND_BREAK_STATUS(status);
-
-		status = cmdq_append_command(handle, CMDQ_CODE_WRITE_S,
-			var_mem_addr, handle->arg_value, 1, 1);
-	} while (0);
-
-	return status;
+	if (!handle)
+		return -EINVAL;
+	return cmdq_pkt_write_value_addr(handle->pkt, dram_addr, value, ~0);
 }
 
 s32 cmdq_op_finalize_command(struct cmdqRecStruct *handle, bool loop)
@@ -1757,13 +2166,19 @@ s32 cmdq_op_finalize_command(struct cmdqRecStruct *handle, bool loop)
 			cmdq_get_func()->shouldEnablePrefetch(
 			handle->scenario)) {
 			CMDQ_ERR(
-				"not insert prefetch disble marker when prefetch enabled, prefetchCount:%d\n",
+				"not insert prefetch disable marker when prefetch enabled, prefetchCount:%d\n",
 				handle->prefetchCount);
 			cmdq_pkt_dump_command(handle);
 
 			status = -EFAULT;
 			return status;
 		}
+
+		/* performance debug end before finalize */
+		if (loop)
+			handle->profile_exec = false;
+		else if (handle->profile_exec)
+			cmdq_pkt_perf_end(handle->pkt);
 
 		/* insert EOF instruction */
 		arg_b = 0x1;	/* generate IRQ for each command iteration */
@@ -1820,6 +2235,9 @@ s32 cmdq_op_finalize_command(struct cmdqRecStruct *handle, bool loop)
 s32 cmdq_setup_sec_data_of_command_desc_by_rec_handle(
 	struct cmdqCommandStruct *pDesc, struct cmdqRecStruct *handle)
 {
+	if (!handle || !pDesc)
+		return -EINVAL;
+
 	/* fill field from user's request */
 	pDesc->secData.is_secure = handle->secData.is_secure;
 	pDesc->secData.enginesNeedDAPC = handle->secData.enginesNeedDAPC;
@@ -1841,6 +2259,9 @@ s32 cmdq_setup_sec_data_of_command_desc_by_rec_handle(
 s32 cmdq_setup_replace_of_command_desc_by_rec_handle(
 	struct cmdqCommandStruct *pDesc, struct cmdqRecStruct *handle)
 {
+	if (!handle || !pDesc)
+		return -EINVAL;
+
 	/* fill field from user's request */
 	pDesc->replace_instr.number = handle->replace_instr.number;
 	pDesc->replace_instr.position = handle->replace_instr.position;
@@ -1853,6 +2274,9 @@ s32 cmdq_rec_setup_profile_marker_data(
 {
 	u32 i;
 
+	if (!handle || !pDesc)
+		return -EINVAL;
+
 	pDesc->profileMarker.count = handle->profileMarker.count;
 	pDesc->profileMarker.hSlot = handle->profileMarker.hSlot;
 
@@ -1864,6 +2288,9 @@ s32 cmdq_rec_setup_profile_marker_data(
 
 void cmdq_task_prepare(struct cmdqRecStruct *handle)
 {
+	if (!handle)
+		return;
+
 	/* enable resource clock for display task */
 	if (handle->res_flag_acquire)
 		cmdq_mdp_enable_res(handle->res_flag_acquire, true);
@@ -1871,6 +2298,9 @@ void cmdq_task_prepare(struct cmdqRecStruct *handle)
 
 void cmdq_task_unprepare(struct cmdqRecStruct *handle)
 {
+	if (!handle)
+		return;
+
 	/* disable resource clock for display task */
 	if (handle->res_flag_release)
 		cmdq_mdp_enable_res(handle->res_flag_release, false);
@@ -1925,6 +2355,9 @@ s32 cmdq_task_append_backup_reg(struct cmdqRecStruct *handle,
 	u32 reg_count, u32 *addrs)
 {
 	u32 i;
+
+	if (!handle)
+		return -EINVAL;
 
 	if (handle->reg_count) {
 		CMDQ_ERR("task already has backup regs count:%u\n",
@@ -2007,7 +2440,7 @@ s32 cmdq_task_flush_async_callback(struct cmdqRecStruct *handle,
 		return status;
 	}
 
-	status = cmdq_op_finalize_command(flush_handle, false);
+	status = cmdq_op_finalize_command(flush_handle, handle->pkt->loop);
 	if (status < 0) {
 		kfree(async);
 		return status;
@@ -2059,11 +2492,12 @@ s32 _cmdq_task_start_loop_callback(struct cmdqRecStruct *handle,
 {
 	s32 status;
 
-	CMDQ_MSG("%s handle:0x%p state:%d\n",
-		__func__, handle, handle->state);
 	status = cmdq_op_finalize_command(handle, true);
 	if (status < 0)
 		return status;
+
+	CMDQ_MSG("%s handle:0x%p state:%d\n",
+		__func__, handle, handle->state);
 
 	handle->loop_cb = cb;
 	handle->loop_user_data = user_data;
@@ -2102,7 +2536,7 @@ s32 cmdq_task_stop_loop(struct cmdqRecStruct *handle)
 
 s32 cmdq_task_copy_to_sram(dma_addr_t pa_src, u32 sram_dest, size_t size)
 {
-	struct cmdqRecStruct *handle = NULL;
+	struct cmdqRecStruct *handle;
 	u32 i;
 	s32 status;
 	unsigned long long duration;
@@ -2114,8 +2548,8 @@ s32 cmdq_task_copy_to_sram(dma_addr_t pa_src, u32 sram_dest, size_t size)
 	cmdq_op_init_variable(&pa_cpr);
 	cmdq_task_create(CMDQ_SCENARIO_MOVE, &handle);
 	status = cmdq_task_reset(handle);
-	if (status != 0) {
-		CMDQ_ERR("handle:%p reset fail\n", handle);
+	if (status < 0) {
+		cmdq_task_destroy(handle);
 		return status;
 	}
 	handle->pkt->priority = CMDQ_REC_MAX_PRIORITY;
@@ -2140,20 +2574,20 @@ s32 cmdq_task_copy_to_sram(dma_addr_t pa_src, u32 sram_dest, size_t size)
 
 s32 cmdq_task_copy_from_sram(dma_addr_t pa_dest, u32 sram_src, size_t size)
 {
-	struct cmdqRecStruct *handle = NULL;
+	struct cmdqRecStruct *handle;
 	u32 i;
 	unsigned long long duration;
 	CMDQ_VARIABLE pa_cpr, sram_cpr;
-	s32 ret = 0;
+	s32 status;
 
 	CMDQ_MSG("%s DRAM addr:0x%pa SRAM addr:%d\n",
 		__func__, &pa_dest, sram_src);
 	cmdq_op_init_variable(&pa_cpr);
 	cmdq_task_create(CMDQ_SCENARIO_MOVE, &handle);
-	ret = cmdq_task_reset(handle);
-	if (ret != 0) {
-		CMDQ_ERR("%s reset handle:%p failed\n", __func__, handle);
-		return ret;
+	status = cmdq_task_reset(handle);
+	if (status < 0) {
+		cmdq_task_destroy(handle);
+		return status;
 	}
 
 	for (i = 0; i < size / sizeof(u32); i++) {
@@ -2174,7 +2608,7 @@ s32 cmdq_task_copy_from_sram(dma_addr_t pa_dest, u32 sram_src, size_t size)
 	return 0;
 }
 
-s32 cmdq_task_get_instruction_count(struct cmdqRecStruct *handle)
+s32 cmdq_task_get_inst_cnt(struct cmdqRecStruct *handle)
 {
 	if (!handle)
 		return 0;
@@ -2187,6 +2621,9 @@ s32 cmdq_op_profile_marker(struct cmdqRecStruct *handle, const char *tag)
 	s32 index;
 	cmdqBackupSlotHandle hSlot;
 	dma_addr_t allocatedStartPA;
+
+	if (!handle)
+		return -EINVAL;
 
 	do {
 		allocatedStartPA = 0;
@@ -2270,33 +2707,8 @@ s32 cmdq_task_destroy(struct cmdqRecStruct *handle)
 		handle->thd_dispatch = CMDQ_THREAD_NOTSET;
 	}
 
-	/* Free command handle */
-	if (handle->timeout_info) {
-		struct cmdq_thread_task_info *task_info = NULL, *tmp = NULL;
-
-		list_for_each_entry_safe(task_info, tmp,
-			&handle->timeout_info->task_list, list_entry) {
-			list_del(&task_info->list_entry);
-			kfree(task_info->pkt);
-			kfree(task_info);
-		}
-
-		list_del_init(&handle->timeout_info->task_list);
-	}
-	kfree(handle->timeout_info);
-	handle->timeout_info = NULL;
-
 	cmdq_task_release_property(handle);
 
-	if (handle->check_list_del != 2 && handle->trigger != 0) {
-		CMDQ_ERR(
-			"handle:%p scen:%d thd:%d removed without list_del!! check_list_del:%d\n",
-			handle, handle->scenario, handle->thread,
-			handle->check_list_del);
-		CMDQ_ERR("trigger:%llx beginwait:%llx wakeup:%llx\n",
-			handle->trigger, handle->beginWait, handle->wakedUp);
-		dump_stack();
-	}
 	kfree(handle);
 
 	CMDQ_SYSTRACE_END();
@@ -2432,6 +2844,9 @@ s32 cmdq_resource_acquire(struct cmdqRecStruct *handle,
 {
 	bool result = false;
 
+	if (!handle)
+		return -EINVAL;
+
 	result = cmdq_mdp_acquire_resource(resourceEvent,
 		&handle->res_flag_acquire);
 	if (!result) {
@@ -2458,6 +2873,9 @@ s32 cmdq_resource_acquire_and_write(struct cmdqRecStruct *handle,
 s32 cmdq_resource_release(struct cmdqRecStruct *handle,
 	enum cmdq_event resourceEvent)
 {
+	if (!handle)
+		return -EINVAL;
+
 	cmdq_mdp_release_resource(resourceEvent,
 		&handle->res_flag_release);
 	return cmdq_op_set_event(handle, resourceEvent);
@@ -2467,6 +2885,9 @@ s32 cmdq_resource_release_and_write(struct cmdqRecStruct *handle,
 	enum cmdq_event resourceEvent, u32 addr, u32 value, u32 mask)
 {
 	s32 result;
+
+	if (!handle)
+		return -EINVAL;
 
 	cmdq_mdp_release_resource(resourceEvent,
 		&handle->res_flag_release);
@@ -2480,250 +2901,6 @@ s32 cmdq_resource_release_and_write(struct cmdqRecStruct *handle,
 	return result;
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-s32 cmdq_task_create_delay_thread_dram(void **pp_delay_thread_buffer,
-	u32 *buffer_size)
-{
-	struct cmdqRecStruct *handle;
-	void *p_new_buffer = NULL;
-	u32 i;
-	CMDQ_VARIABLE arg_delay_cpr_start, arg_delay_set_cpr_start;
-	CMDQ_VARIABLE arg_delay_set_start, arg_delay_set_duration,
-		arg_delay_set_result;
-	CMDQ_VARIABLE temp_cpr = CMDQ_ARG_CPR_START +
-		CMDQ_DELAY_THREAD_ID * CMDQ_THR_CPR_MAX;
-	CMDQ_VARIABLE arg_tpr = CMDQ_TASK_TPR_VAR;
-	CMDQ_VARIABLE spr0 = CMDQ_TASK_TEMP_CPR_VAR,
-		spr1 = CMDQ_TASK_TEMP_CPR_VAR + 1,
-		spr2 = CMDQ_TASK_TEMP_CPR_VAR + 2,
-		spr3 = CMDQ_TASK_TEMP_CPR_VAR + 3;
-	struct cmdq_pkt_buffer *buf;
-
-	cmdq_task_create(CMDQ_SCENARIO_TIMER_LOOP, &handle);
-	cmdq_task_reset(handle);
-	arg_delay_cpr_start = CMDQ_ARG_CPR_START +
-		cmdq_core_get_delay_start_cpr();
-
-	cmdq_op_wait(handle, CMDQ_SYNC_TOKEN_TIMER);
-	cmdq_op_write_reg(handle, CMDQ_TPR_MASK_PA, CMDQ_DELAY_TPR_MASK_VALUE,
-		CMDQ_DELAY_TPR_MASK_VALUE);
-
-	cmdq_op_wait(handle, CMDQ_EVENT_TIMER_00 + CMDQ_DELAY_TPR_MASK_BIT);
-	for (i = 0; i < CMDQ_DELAY_MAX_SET; i++) {
-		arg_delay_set_cpr_start = arg_delay_cpr_start +
-			CMDQ_DELAY_SET_MAX_CPR * i;
-		arg_delay_set_start = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_START_CPR;
-		arg_delay_set_duration = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_DURATION_CPR;
-		arg_delay_set_result = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_RESULT_CPR;
-
-		cmdq_op_if(handle, arg_delay_set_duration,
-			CMDQ_GREATER_THAN, 0);
-		cmdq_op_subtract(handle, &temp_cpr, arg_tpr,
-			arg_delay_set_start);
-		cmdq_op_add(handle, &spr0, arg_delay_set_start, 0);
-		cmdq_op_add(handle, &spr1, arg_delay_set_duration, 0);
-		cmdq_op_add(handle, &spr2, arg_tpr, 0);
-		cmdq_op_add(handle, &spr3, temp_cpr, 0);
-		cmdq_op_if(handle, temp_cpr, CMDQ_GREATER_THAN_AND_EQUAL,
-			arg_delay_set_duration);
-		cmdq_op_set_event(handle, CMDQ_SYNC_TOKEN_DELAY_SET0+i);
-		cmdq_op_assign(handle, &arg_delay_set_duration, 0);
-		cmdq_op_add(handle, &arg_delay_set_result, temp_cpr, 0);
-		cmdq_op_end_if(handle);
-		cmdq_op_end_if(handle);
-	}
-
-	cmdq_op_finalize_command(handle, true);
-
-	if (handle->pkt->cmd_buf_size <= 0 || list_empty(&handle->pkt->buf) ||
-		handle->pkt->cmd_buf_size >= CMDQ_CMD_BUFFER_SIZE) {
-		CMDQ_ERR("REC: create delay thread fail, block_size = %zu\n",
-			handle->pkt->cmd_buf_size);
-		cmdq_task_destroy(handle);
-		return -EINVAL;
-	}
-
-	p_new_buffer = kzalloc(handle->pkt->cmd_buf_size, GFP_KERNEL);
-	if (!p_new_buffer) {
-		CMDQ_ERR("REC: kzalloc %zu bytes delay_thread_buffer failed\n",
-			handle->pkt->cmd_buf_size);
-		cmdq_task_destroy(handle);
-		return -ENOMEM;
-	}
-
-	buf = list_first_entry(&handle->pkt->buf, typeof(*buf), list_entry);
-	memcpy(p_new_buffer, buf->va_base, handle->pkt->cmd_buf_size);
-
-	if (*pp_delay_thread_buffer)
-		kfree(*pp_delay_thread_buffer);
-	*pp_delay_thread_buffer = p_new_buffer;
-	*buffer_size = handle->pkt->cmd_buf_size;
-
-	cmdq_task_destroy(handle);
-
-	return 0;
-}
-
-s32 cmdq_task_create_delay_thread_sram(void **pp_delay_thread_buffer,
-	u32 *buffer_size, u32 *cpr_offset)
-{
-#define INIT_MIN_DELAY (0xffffffff)
-	struct cmdqRecStruct *handle;
-	void *p_new_buffer = NULL;
-	u32 i;
-	u32 wait_tpr_index = 0;
-	u32 wait_tpr_arg_a = 0;
-	u32 replace_overwrite_index[2] = {0};
-	u32 replace_overwrite_debug = 0;
-	CMDQ_VARIABLE arg_delay_cpr_start, arg_delay_set_cpr_start;
-	CMDQ_VARIABLE arg_delay_set_start, arg_delay_set_duration,
-		arg_delay_set_result;
-	CMDQ_VARIABLE temp_cpr = CMDQ_ARG_CPR_START + CMDQ_DELAY_THREAD_ID *
-		CMDQ_THR_CPR_MAX;
-	CMDQ_VARIABLE arg_tpr = CMDQ_TASK_TPR_VAR;
-	CMDQ_VARIABLE spr_delay = CMDQ_TASK_TEMP_CPR_VAR,
-		spr_temp = CMDQ_TASK_TEMP_CPR_VAR + 1,
-		spr_min_delay = CMDQ_TASK_TEMP_CPR_VAR + 2,
-		spr_debug = CMDQ_TASK_TEMP_CPR_VAR + 3;
-	struct cmdq_pkt_buffer *buf;
-	u32 free_size = cmdq_core_get_free_sram_size();
-
-	if (!pp_delay_thread_buffer || !buffer_size || !cpr_offset)
-		return -EINVAL;
-
-	cmdq_task_create(CMDQ_SCENARIO_TIMER_LOOP, &handle);
-	cmdq_task_reset(handle);
-
-	arg_delay_cpr_start = CMDQ_ARG_CPR_START +
-		cmdq_core_get_delay_start_cpr();
-
-	cmdq_op_wait(handle, CMDQ_SYNC_TOKEN_TIMER);
-	wait_tpr_index = cmdq_task_get_instruction_count(handle) - 1;
-	wait_tpr_arg_a = wait_tpr_index * 2 + 1;
-	cmdq_op_write_reg(handle, CMDQ_TPR_MASK_PA, CMDQ_DELAY_TPR_MASK_VALUE,
-		CMDQ_DELAY_TPR_MASK_VALUE);
-	cmdq_op_assign(handle, &spr_min_delay, INIT_MIN_DELAY);
-	cmdq_op_assign(handle, &temp_cpr, INIT_MIN_DELAY);
-
-	for (i = 0; i < CMDQ_DELAY_MAX_SET; i++) {
-		/* check and update min delay */
-		arg_delay_set_cpr_start = arg_delay_cpr_start +
-			CMDQ_DELAY_SET_MAX_CPR * i;
-		arg_delay_set_start = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_START_CPR;
-		arg_delay_set_duration = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_DURATION_CPR;
-		arg_delay_set_result = arg_delay_set_cpr_start +
-			CMDQ_DELAY_SET_RESULT_CPR;
-
-		cmdq_op_if(handle, arg_delay_set_duration, CMDQ_GREATER_THAN,
-			0);
-			cmdq_op_subtract(handle, &spr_temp, arg_tpr,
-				arg_delay_set_start);
-			cmdq_op_if(handle, spr_temp,
-				CMDQ_GREATER_THAN_AND_EQUAL,
-				arg_delay_set_duration);
-				cmdq_op_set_event(handle,
-					CMDQ_SYNC_TOKEN_DELAY_SET0 + i);
-				cmdq_op_assign(handle, &arg_delay_set_duration,
-					0);
-				cmdq_op_add(handle, &arg_delay_set_result,
-					temp_cpr, 0);
-			cmdq_op_else(handle);
-				cmdq_op_subtract(handle, &spr_delay,
-					arg_delay_set_duration, spr_temp);
-				cmdq_op_if(handle, spr_delay, CMDQ_LESS_THAN,
-					spr_min_delay);
-					cmdq_op_add(handle, &spr_min_delay,
-						spr_delay, 0);
-				cmdq_op_end_if(handle);
-			cmdq_op_end_if(handle);
-		cmdq_op_end_if(handle);
-	}
-
-	cmdq_op_if(handle, spr_min_delay, CMDQ_EQUAL, temp_cpr);
-		/* no one is waiting, reset wait event value */
-		cmdq_op_write_reg(handle, CMDQ_TPR_MASK_PA, 0,
-			CMDQ_DELAY_TPR_MASK_VALUE);
-		cmdq_op_assign(handle, &spr_temp,
-			CMDQ_EVENT_ARGA(CMDQ_SYNC_TOKEN_TIMER));
-		replace_overwrite_index[0] =
-			cmdq_task_get_instruction_count(handle) - 1;
-	cmdq_op_else(handle);
-		/* wait precisely */
-		cmdq_op_assign(handle, &spr_temp,
-			CMDQ_EVENT_ARGA(CMDQ_EVENT_TIMER_11));
-		replace_overwrite_index[1] =
-			cmdq_task_get_instruction_count(handle) - 1;
-	cmdq_op_end_if(handle);
-
-	cmdq_op_add(handle, &spr_debug, spr_temp, 0);
-	replace_overwrite_debug = cmdq_task_get_instruction_count(handle) - 1;
-
-	cmdq_op_finalize_command(handle, true);
-
-	*buffer_size = handle->pkt->cmd_buf_size;
-	if (handle->pkt->cmd_buf_size <= 0 || list_empty(&handle->pkt->buf) ||
-		handle->pkt->cmd_buf_size > CMDQ_CMD_BUFFER_SIZE) {
-		CMDQ_ERR("REC: create delay thread fail block_size:%zu\n",
-			handle->pkt->cmd_buf_size);
-		cmdq_task_destroy(handle);
-		return -EINVAL;
-	}
-
-	if (handle->pkt->cmd_buf_size > free_size) {
-		CMDQ_LOG("REC: not enough SRAM:%u to create delay:%zu\n",
-			free_size, handle->pkt->cmd_buf_size);
-		return -ENOMEM;
-	}
-
-	if (cmdq_core_alloc_sram_buffer(handle->pkt->cmd_buf_size,
-		"DELAY_THREAD", cpr_offset) < 0) {
-		CMDQ_ERR("REC: create SRAM fail block_size:%zu\n",
-			handle->pkt->cmd_buf_size);
-		return -EFAULT;
-	}
-
-	CMDQ_LOG("overwrite delay function with cpr_offset = %u\n",
-		*cpr_offset);
-	for (i = 0; i < ARRAY_SIZE(replace_overwrite_index); i++) {
-		cmdq_op_replace_overwrite_cpr(handle,
-			replace_overwrite_index[i],
-			CMDQ_CPR_STRAT_ID + *cpr_offset + wait_tpr_arg_a,
-			-1, -1);
-	}
-
-	if (replace_overwrite_debug > 0) {
-		cmdq_op_replace_overwrite_cpr(handle, replace_overwrite_debug,
-			-1, CMDQ_CPR_STRAT_ID + *cpr_offset + wait_tpr_arg_a,
-			-1);
-	}
-
-	cmdq_pkt_dump_command(handle);
-
-	p_new_buffer = kzalloc(handle->pkt->cmd_buf_size, GFP_KERNEL);
-	if (!p_new_buffer) {
-		CMDQ_ERR("REC: kzalloc %zu bytes delay_thread_buffer failed\n",
-			handle->pkt->cmd_buf_size);
-		cmdq_task_destroy(handle);
-		return -ENOMEM;
-	}
-
-	buf = list_first_entry(&handle->pkt->buf, typeof(*buf), list_entry);
-	memcpy(p_new_buffer, buf->va_base, handle->pkt->cmd_buf_size);
-
-	if (*pp_delay_thread_buffer != NULL)
-		kfree(*pp_delay_thread_buffer);
-	*pp_delay_thread_buffer = p_new_buffer;
-
-	cmdq_task_destroy(handle);
-	return 0;
-}
-#endif
-
 static s32 cmdq_append_logic_command(struct cmdqRecStruct *handle,
 	CMDQ_VARIABLE *arg_a, CMDQ_VARIABLE arg_b, enum CMDQ_LOGIC_ENUM s_op,
 	CMDQ_VARIABLE arg_c)
@@ -2731,11 +2908,6 @@ static s32 cmdq_append_logic_command(struct cmdqRecStruct *handle,
 	s32 status = 0;
 	u32 arg_a_i, arg_b_i, arg_c_i;
 	u32 arg_a_type, arg_b_type, arg_c_type, arg_abc_type;
-
-#if 0
-	if (handle->thread == CMDQ_INVALID_THREAD)
-		return -EINVAL;
-#endif
 
 	status = cmdq_check_before_append(handle);
 	if (status < 0) {
@@ -2796,14 +2968,12 @@ static s32 cmdq_append_logic_command(struct cmdqRecStruct *handle,
 			if (cmdq_is_cpr(arg_a_i, arg_a_type) ||
 				cmdq_is_cpr(arg_b_i, arg_b_type) ||
 				cmdq_is_cpr(arg_c_i, arg_c_type)) {
-			CMDQ_MSG(
-				"save logic: sop:%d arg_a:0x%08x arg_b:0x%08x arg_c:0x%08x arg_abc_type:%d\n",
-				 s_op, arg_a_i, arg_b_i, arg_c_i,
-				 arg_abc_type);
-			status = cmdq_save_op_variable_position(handle,
-				cmdq_task_get_instruction_count(handle) - 1);
-			if (status < 0)
-				break;
+				CMDQ_MSG(
+					"save logic: sop:%d arg_a:0x%08x arg_b:0x%08x arg_c:0x%08x arg_abc_type:%d\n",
+					 s_op, arg_a_i, arg_b_i, arg_c_i,
+					 arg_abc_type);
+				cmdq_save_op_variable_position(handle,
+					cmdq_task_get_inst_cnt(handle) - 1);
 			}
 		}
 	} while (0);
@@ -2834,7 +3004,6 @@ s32 cmdq_op_assign(struct cmdqRecStruct *handle,
 		CMDQ_ERR("Assign only use value, can not append new command");
 		return -EFAULT;
 	}
-
 	return cmdq_append_logic_command(handle, arg_out, arg_b,
 		CMDQ_LOGIC_ASSIGN, arg_c);
 }
@@ -2901,52 +3070,6 @@ s32 cmdq_op_right_shift(struct cmdqRecStruct *handle, CMDQ_VARIABLE *arg_out,
 	return cmdq_append_logic_command(handle, arg_out, arg_b,
 		CMDQ_LOGIC_RIGHT_SHIFT, arg_c);
 }
-
-#ifdef CMDQ_TIMER_ENABLE
-s32 cmdq_op_delay_us(struct cmdqRecStruct *handle, u32 delay_time)
-{
-
-	s32 status = 0;
-	const CMDQ_VARIABLE arg_tpr = CMDQ_TASK_TPR_VAR;
-	CMDQ_VARIABLE arg_delay_cpr_start = CMDQ_ARG_CPR_START +
-		cmdq_core_get_delay_start_cpr();
-	CMDQ_VARIABLE delay_set_start_cpr, delay_set_duration_cpr;
-	u32 delay_TPR_value = delay_time*26;
-	s32 delay_id = cmdq_delay_get_id_by_scenario(handle->scenario);
-
-	if (delay_id < 0) {
-		CMDQ_ERR("Handle scenario does not support delay.");
-		return -EINVAL;
-	}
-
-	if (delay_time > 80000000) {
-		CMDQ_ERR("delay time should not over 80s");
-		return -EINVAL;
-	}
-
-	CMDQ_MSG("Delay:%u TPR value:0x%x\n", delay_time, delay_TPR_value);
-	delay_set_start_cpr = arg_delay_cpr_start +
-		CMDQ_DELAY_SET_MAX_CPR * delay_id + CMDQ_DELAY_SET_START_CPR;
-	delay_set_duration_cpr = arg_delay_cpr_start +
-		CMDQ_DELAY_SET_MAX_CPR * delay_id +
-		CMDQ_DELAY_SET_DURATION_CPR;
-
-	do {
-		/* Insert TPR addition instruction */
-		status = cmdq_op_add(handle, &delay_set_start_cpr, arg_tpr, 0);
-		status = cmdq_op_clear_event(handle,
-			CMDQ_SYNC_TOKEN_DELAY_SET0 + delay_id);
-		status = cmdq_op_assign(handle, &delay_set_duration_cpr,
-			delay_TPR_value);
-		status = cmdq_op_set_event(handle, CMDQ_SYNC_TOKEN_TIMER);
-		/* Insert dummy wait event */
-		status = cmdq_op_wait(handle, CMDQ_SYNC_TOKEN_DELAY_SET0 +
-			delay_id);
-	} while (0);
-
-	return status;
-}
-#endif
 
 s32 cmdq_op_backup_CPR(struct cmdqRecStruct *handle, CMDQ_VARIABLE cpr,
 	cmdqBackupSlotHandle h_backup_slot, u32 slot_index)
@@ -3022,8 +3145,13 @@ s32 cmdq_append_jump_c_command(struct cmdqRecStruct *handle,
 	u32 arg_a_i, arg_b_i, arg_c_i;
 	u32 arg_a_type, arg_b_type, arg_c_type, arg_abc_type;
 	CMDQ_VARIABLE arg_temp_cpr = CMDQ_TASK_TEMP_CPR_VAR;
-	bool always_jump_abs = handle->scenario != CMDQ_SCENARIO_TIMER_LOOP;
+	bool always_jump_abs;
 	u32 jump_c_idx;
+
+	if (!handle)
+		return -EINVAL;
+
+	always_jump_abs = handle->scenario != CMDQ_SCENARIO_TIMER_LOOP;
 
 	if (likely(always_jump_abs)) {
 		/* Insert write_s to write address to SPR1,
@@ -3096,13 +3224,11 @@ s32 cmdq_append_jump_c_command(struct cmdqRecStruct *handle,
 		 * and cpu use in jump_c
 		 */
 		if (handle->pkt->cmd_buf_size % CMDQ_CMD_BUFFER_SIZE == 0)
-			jump_c_idx = cmdq_task_get_instruction_count(handle);
+			jump_c_idx = cmdq_task_get_inst_cnt(handle);
 		else
 			jump_c_idx =
-				cmdq_task_get_instruction_count(handle) - 1;
-		status = cmdq_save_op_variable_position(handle, jump_c_idx);
-		if (status < 0)
-			break;
+				cmdq_task_get_inst_cnt(handle) - 1;
+		cmdq_save_op_variable_position(handle, jump_c_idx);
 	} while (0);
 
 	return status;
@@ -3121,6 +3247,11 @@ s32 cmdq_op_rewrite_jump_c(struct cmdqRecStruct *handle,
 	if (likely(handle->scenario != CMDQ_SCENARIO_TIMER_LOOP)) {
 		va_logic = (u32 *)cmdq_pkt_get_va_by_offset(handle->pkt,
 			logic_pos);
+		if (!va_logic) {
+			CMDQ_LOG("Cannot find va, handle:%p pkt:%p pos:%u\n",
+				handle, handle->pkt, logic_pos);
+			return -EINVAL;
+		}
 		if (((logic_pos + CMDQ_INST_SIZE * 2) %
 			CMDQ_CMD_BUFFER_SIZE) == 0)
 			jump_pos = logic_pos + CMDQ_INST_SIZE * 2;
@@ -3129,9 +3260,9 @@ s32 cmdq_op_rewrite_jump_c(struct cmdqRecStruct *handle,
 
 		va_jump = (u32 *)cmdq_pkt_get_va_by_offset(handle->pkt,
 			jump_pos);
-		if (!va_jump || !va_logic) {
-			CMDQ_ERR("invalid parameter: va_jump:%p va_logic:%p\n",
-				va_jump, va_logic);
+		if (!va_jump) {
+			CMDQ_LOG("Cannot find va, handle:%p pkt:%p pos:%u\n",
+				handle, handle->pkt, jump_pos);
 			return -EINVAL;
 		}
 
@@ -3159,11 +3290,10 @@ s32 cmdq_op_rewrite_jump_c(struct cmdqRecStruct *handle,
 		va_jump = (u32 *)cmdq_pkt_get_va_by_offset(handle->pkt,
 			logic_pos);
 		if (!va_jump) {
-			CMDQ_ERR("invalid parameter: logic_pos:%u\n",
-				logic_pos);
+			CMDQ_LOG("Cannot find va, handle:%p pkt:%p pos:%u\n",
+				handle, handle->pkt, logic_pos);
 			return -EINVAL;
 		}
-
 		op = (va_jump[1] & 0xFF000000) >> 24;
 		if (op != CMDQ_CODE_JUMP_C_RELATIVE) {
 			CMDQ_ERR("fail to rewrite jump c handle:0x%p\n",
@@ -3233,8 +3363,6 @@ s32 cmdq_op_end_if(struct cmdqRecStruct *handle)
 
 	if (!handle)
 		return -EFAULT;
-
-	handle->engineFlag |= (1LL << 62);
 
 	do {
 		/* check if-else stack */
@@ -3662,58 +3790,6 @@ s32 cmdq_op_read_mem(struct cmdqRecStruct *handle,
 	return 0;
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-s32 cmdq_op_wait_event_timeout(struct cmdqRecStruct *handle,
-	CMDQ_VARIABLE *arg_out, enum cmdq_event wait_event,
-	u32 timeout_time)
-{
-	/*
-	 * Simulate Code
-	 * start = TPR;
-	 * while (true) {
-	 *   arg_out = TPR - start
-	 *   x = wait_event;
-	 *   if (x == 1) {
-	 *     break;
-	 *   } else if (arg_out > timeout_time) {
-	 *     arg_out = 0;
-	 *     break;
-	 *   } else {
-	 *     delay (100 us);
-	 *   }
-	 * }
-	 */
-
-	CMDQ_VARIABLE arg_loop_debug = CMDQ_TASK_LOOP_DEBUG_VAR;
-	const CMDQ_VARIABLE arg_tpr = CMDQ_TASK_TPR_VAR;
-	u32 timeout_TPR_value = timeout_time*26;
-	u32 wait_event_id = cmdq_core_get_event_value(wait_event);
-
-	cmdq_op_add(handle, &handle->arg_value, arg_tpr, 0);
-	cmdq_op_assign(handle, &handle->arg_timeout, timeout_TPR_value);
-	cmdq_op_assign(handle, &arg_loop_debug, 0);
-	cmdq_op_while(handle, 0, CMDQ_EQUAL, 0);
-		cmdq_op_add(handle, &arg_loop_debug, arg_loop_debug, 1);
-		cmdq_op_subtract(handle, arg_out, arg_tpr, handle->arg_value);
-		/* get event value by APB register write and read */
-		cmdq_op_write_reg(handle, CMDQ_SYNC_TOKEN_ID_PA,
-			wait_event_id, 0x3FF);
-		cmdq_op_read_reg(handle, CMDQ_SYNC_TOKEN_VAL_PA,
-			&handle->arg_source, ~0);
-		cmdq_op_if(handle, handle->arg_source, CMDQ_EQUAL, 1);
-			cmdq_op_break(handle);
-		cmdq_op_else_if(handle, *arg_out, CMDQ_GREATER_THAN_AND_EQUAL,
-			handle->arg_timeout);
-			cmdq_op_assign(handle, arg_out, 0);
-			cmdq_op_break(handle);
-		cmdq_op_else(handle);
-			cmdq_op_delay_us(handle, 100);
-		cmdq_op_end_if(handle);
-	cmdq_op_end_while(handle);
-	return 0;
-}
-#endif
-
 s32 cmdqRecCreate(enum CMDQ_SCENARIO_ENUM scenario,
 	struct cmdqRecStruct **pHandle)
 {
@@ -3739,6 +3815,14 @@ s32 cmdqRecIsSecure(struct cmdqRecStruct *handle)
 {
 	return cmdq_task_is_secure(handle);
 }
+
+/* tablet use */
+#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
+s32 cmdqRecSetSecureMode(struct cmdqRecStruct *handle, enum CMDQ_DISP_MODE mode)
+{
+	return cmdq_task_set_secure_mode(handle, mode);
+}
+#endif
 
 s32 cmdqRecSecureEnableDAPC(struct cmdqRecStruct *handle, const u64 engineFlag)
 {
@@ -3930,7 +4014,7 @@ s32 cmdqRecDisablePrefetch(struct cmdqRecStruct *handle)
 			return status;
 	}
 
-	CMDQ_MSG("cmdqRecDisablePrefetch, status:%d\n", status);
+	CMDQ_MSG("%s status:%d\n", __func__, status);
 	return status;
 }
 
@@ -3975,7 +4059,7 @@ s32 cmdqRecStopLoop(struct cmdqRecStruct *handle)
 
 s32 cmdqRecGetInstructionCount(struct cmdqRecStruct *handle)
 {
-	return cmdq_task_get_instruction_count(handle);
+	return cmdq_task_get_inst_cnt(handle);
 }
 
 s32 cmdqRecProfileMarker(struct cmdqRecStruct *handle, const char *tag)

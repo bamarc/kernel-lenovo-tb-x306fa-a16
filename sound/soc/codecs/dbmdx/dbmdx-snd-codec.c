@@ -245,8 +245,14 @@ bool dbmdx_not_ready;
 static int dbmdx_pcm_trigger(struct snd_pcm_substream *substream, int cmd,
 			     struct snd_soc_dai *dai)
 {
-	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = dai->component;
+		struct dbmdx_private *p = snd_soc_component_get_drvdata(component);
+#else
+		struct snd_soc_pcm_runtime *rtd = substream->private_data;
+		struct dbmdx_private *p = snd_soc_codec_get_drvdata(rtd->codec);
+#endif
+
 	struct snd_dbmdx_runtime_data *prtd = &g_runtime_data;
 	int ret = 0;
 	int num_of_active_cmds;
@@ -317,7 +323,11 @@ return dbmdx_not_ready;
 
 EXPORT_SYMBOL(check_dbmdx_status);
 
+#ifdef SND_SOC_COMPONENT
+static struct snd_soc_component_driver soc_component_dev_dbmdx = {
+#else
 static struct snd_soc_codec_driver soc_codec_dev_dbmdx = {
+#endif
 	.probe   = dbmdx_dev_probe,
 	.remove  = dbmdx_dev_remove,
 };
@@ -372,8 +382,14 @@ int dbmdx_snd_init(struct dbmdx_private *p)
 		return -EIO;
 	}
 
-	return snd_soc_register_codec(p->dev, &soc_codec_dev_dbmdx,
-			&dbmdx_codec_dai, 1);
+#ifdef SND_SOC_COMPONENT
+			/* register the component */
+		return snd_soc_register_component(p->dev, &soc_component_dev_dbmdx,
+				&dbmdx_codec_dai, 1);
+#else
+		return snd_soc_register_codec(p->dev, &soc_codec_dev_dbmdx,
+				&dbmdx_codec_dai, 1);
+#endif
 }
 
 void dbmdx_snd_deinit(struct dbmdx_private *p)
@@ -390,6 +406,11 @@ void dbmdx_snd_deinit(struct dbmdx_private *p)
 	usleep_range(10000, 11000);
 	destroy_workqueue(prtd->dbmdx_pcm_workq);
 
+#ifdef SND_SOC_COMPONENT
+	snd_soc_unregister_component(p->dev);
+#else
+	
 	/*DBMDX snd codec unregister */
 	snd_soc_unregister_codec(p->dev);
+#endif
 }

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/string.h>
@@ -17,7 +9,15 @@
 #include <linux/fb.h>
 #include <linux/vmalloc.h>
 #include <linux/sched.h>
+
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 #include <linux/debugfs.h>
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+#include <linux/proc_fs.h>
+#endif
+
 #include <linux/wait.h>
 #include <linux/time.h>
 #include <linux/delay.h>
@@ -64,7 +64,15 @@
 #include "layering_rule.h"
 #include "ddp_clkmgr.h"
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 static struct dentry *mtkfb_dbgfs;
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+static struct proc_dir_entry *mtkfb_procfs;
+static struct proc_dir_entry *disp_lowpower_proc;
+#endif
+
 unsigned int g_mobilelog;
 int bypass_blank;
 int lcm_mode_status;
@@ -411,8 +419,6 @@ static int alloc_buffer_from_ion(size_t size, struct test_buf_info *buf_info)
 	struct ion_client *client;
 	struct ion_mm_data mm_data;
 	struct ion_handle *handle;
-	size_t mva_size;
-	ion_phys_addr_t phy_addr;
 
 	client = ion_client_create(g_ion_device, "disp_test");
 	buf_info->ion_client = client;
@@ -433,8 +439,10 @@ static int alloc_buffer_from_ion(size_t size, struct test_buf_info *buf_info)
 		ion_client_destroy(client);
 		return -1;
 	}
-	mm_data.config_buffer_param.kernel_handle = handle;
-	mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
+
+	mm_data.get_phys_param.kernel_handle = handle;
+	mm_data.get_phys_param.module_id = DISP_M4U_PORT_DISP_OVL0;
+	mm_data.mm_cmd = ION_MM_GET_IOVA;
 	if (ion_kernel_ioctl(client, ION_CMD_MULTIMEDIA,
 		(unsigned long)&mm_data) < 0) {
 		DISPWARN("ion_test_drv: Config buffer failed.\n");
@@ -443,8 +451,7 @@ static int alloc_buffer_from_ion(size_t size, struct test_buf_info *buf_info)
 		return -1;
 	}
 
-	ion_phys(client, handle, &phy_addr, (size_t *)&mva_size);
-	buf_info->buf_mva = (unsigned int)phy_addr;
+	buf_info->buf_mva = (unsigned int)mm_data.get_phys_param.phy_addr;
 	if (buf_info->buf_mva == 0) {
 		DISPWARN("Fatal Error, get mva failed\n");
 		ion_free(client, handle);
@@ -461,8 +468,6 @@ static int alloc_buffer_from_dma(size_t size, struct test_buf_info *buf_info)
 {
 	int ret = 0;
 	unsigned long size_align;
-
-#ifndef CONFIG_MTK_IOMMU_V2
 	unsigned int mva = 0;
 
 	size_align = round_up(size, PAGE_SIZE);
@@ -500,39 +505,8 @@ static int alloc_buffer_from_dma(size_t size, struct test_buf_info *buf_info)
 	buf_info->buf_mva = mva;
 	DISPMSG("%s MVA is 0x%x PA is 0x%pa\n",
 		__func__, mva, &buf_info->buf_pa);
+
 	return ret;
-
-#else
-
-	struct ion_client *ion_display_client = NULL;
-	struct ion_handle *ion_display_handle = NULL;
-	unsigned long mva = 0;
-
-	size_align = round_up(size, PAGE_SIZE);
-	ion_display_client = disp_ion_create("disp_cap_ovl");
-	if (ion_display_client == NULL) {
-		DISPWARN("primary capture:Fail to create ion\n");
-		ret = -1;
-		goto out;
-	}
-
-	ion_display_handle = disp_ion_alloc(ion_display_client,
-		ION_HEAP_MULTIMEDIA_PA2MVA_MASK, buf_info->buf_pa,
-		size_align);
-	if (ret != 0) {
-		DISPWARN("primary capture:Fail to allocate buffer\n");
-		ret = -1;
-		goto out;
-	}
-	disp_ion_get_mva(ion_display_client, ion_display_handle,
-		&mva, DISP_M4U_PORT_DISP_WDMA0);
-
-out:
-	buf_info->buf_mva = mva;
-	DISPMSG("%s MVA is 0x%lx PA is 0x%pa\n",
-		__func__, mva, &buf_info->buf_pa);
-	return ret;
-#endif
 }
 
 static int release_test_buf(struct test_buf_info *buf_info)
@@ -1193,31 +1167,28 @@ static void process_dbg_opt(const char *opt)
 		set_esd_check_mode(mode);
 	} else if (strncmp(opt, "lcm0_reset", 10) == 0) {
 		DISPCHECK("lcm0_reset\n");
-#if 1
-		if (pgc->state == DISP_ALIVE) {
-			DISP_CPU_REG_SET(DISP_REG_CONFIG_MMSYS_LCM_RST_B, 1);
+		if (primary_display_is_video_mode()) {
+			if (pgc->state == DISP_ALIVE) {
+				DISP_CPU_REG_SET(
+					DISP_REG_CONFIG_MMSYS_LCM_RST_B, 1);
+				msleep(20);
+				DISP_CPU_REG_SET(
+					DISP_REG_CONFIG_MMSYS_LCM_RST_B, 0);
+				msleep(20);
+				DISP_CPU_REG_SET(
+					DISP_REG_CONFIG_MMSYS_LCM_RST_B, 1);
+			} else
+				DISPCHECK("lcm0_reset: DISP isn't alive\n");
+		} else {
+			ret = disp_dts_gpio_select_state(
+				DTS_GPIO_STATE_LCM_RST_OUT1);
 			msleep(20);
-			DISP_CPU_REG_SET(DISP_REG_CONFIG_MMSYS_LCM_RST_B, 0);
+			ret |= disp_dts_gpio_select_state(
+				DTS_GPIO_STATE_LCM_RST_OUT0);
 			msleep(20);
-			DISP_CPU_REG_SET(DISP_REG_CONFIG_MMSYS_LCM_RST_B, 1);
+			ret |= disp_dts_gpio_select_state(
+				DTS_GPIO_STATE_LCM_RST_OUT1);
 		}
-#else
-#ifdef CONFIG_MTK_LEGACY
-		mt_set_gpio_mode(GPIO106 | 0x80000000, GPIO_MODE_00);
-		mt_set_gpio_dir(GPIO106 | 0x80000000, GPIO_DIR_OUT);
-		mt_set_gpio_out(GPIO106 | 0x80000000, GPIO_OUT_ONE);
-		msleep(20);
-		mt_set_gpio_out(GPIO106 | 0x80000000, GPIO_OUT_ZERO);
-		msleep(20);
-		mt_set_gpio_out(GPIO106 | 0x80000000, GPIO_OUT_ONE);
-#else
-		ret = disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT1);
-		msleep(20);
-		ret |= disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT0);
-		msleep(20);
-		ret |= disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT1);
-#endif
-#endif
 	} else if (strncmp(opt, "lcm0_reset0", 11) == 0) {
 		DISP_CPU_REG_SET(DISP_REG_CONFIG_MMSYS_LCM_RST_B, 0);
 	} else if (strncmp(opt, "lcm0_reset1", 11) == 0) {
@@ -1399,6 +1370,38 @@ static void process_dbg_opt(const char *opt)
 		primary_display_basic_test(layer_num, layer_en_mask,
 			w, h, fmt, frame_num, vsync_num,
 			x, y, r, g, b, a, mode, cksum);
+	} else if (!strncmp(opt, "set_cfg_id:", 11)) {
+		char *p = (char *)opt + 11;
+		unsigned int cfg_id = 0;
+
+		ret = kstrtouint(p, 10, &cfg_id);
+		DDPMSG("debug:set_cfg_id:%d start\n", cfg_id);
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+		primary_display_dynfps_chg_fps(cfg_id);
+#endif
+		g_force_cfg_id = cfg_id;
+		DDPMSG("debug:set_cfg_id:%d end\n", cfg_id);
+	} else if (!strncmp(opt, "enable_force_fps:", 17)) {
+		char *p = (char *)opt + 17;
+		unsigned int enable_force_fps = 0;
+
+		ret = kstrtouint(p, 10, &enable_force_fps);
+		g_force_cfg = !!enable_force_fps;
+		DDPMSG("debug:g_force_cfg:%d\n", g_force_cfg);
+	} else if (!strncmp(opt, "get_multi_cfg", 13)) {
+		struct multi_configs cfgs;
+		unsigned int i = 0;
+		struct dyn_config_info *dyn_info = NULL;
+
+		memset(&cfgs, 0, sizeof(cfgs));
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+		primary_display_get_multi_configs(&cfgs);
+#endif
+		DISPMSG("debug:get_multi_cfg:=%d\n", cfgs.config_num);
+		for (i = 0; i < cfgs.config_num; i++) {
+			dyn_info = &(cfgs.dyn_cfgs[i]);
+			DISPMSG("debug:%d,%dfps\n", i, dyn_info->vsyncFPS);
+		}
 	}
 
 	if (strncmp(opt, "pan_disp_test:", 13) == 0) {
@@ -1754,6 +1757,7 @@ DEFINE_SIMPLE_ATTRIBUTE(idlevfp_fops, idlevfp_get, idlevfp_set, "%llu\n");
 
 void DBG_Init(void)
 {
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct dentry *d_folder;
 	struct dentry *d_file;
 
@@ -1771,9 +1775,73 @@ void DBG_Init(void)
 		d_file = debugfs_create_file("idlevfp",
 			S_IFREG | 0666, d_folder, NULL, &idlevfp_fops);
 	}
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+	mtkfb_procfs = proc_create("mtkfb", S_IFREG | 0444,
+				NULL,
+				&debug_fops);
+	if (!mtkfb_procfs) {
+		pr_info("[%s %d]failed to create mtkfb in /proc/disp_ddp\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+	disp_lowpower_proc = proc_mkdir("displowpower", NULL);
+	if (!disp_lowpower_proc) {
+		pr_info("[%s %d]failed to create dir: /proc/displowpower\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+	if (!proc_create("kickdump", S_IFREG | 0444,
+		disp_lowpower_proc, &kickidle_fops)) {
+		pr_info("[%s %d]failed to create kickdump in /proc/displowpower\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+	if (!proc_create("partial", S_IFREG | 0444,
+		disp_lowpower_proc, &partial_fops)) {
+		pr_info("[%s %d]failed to create partial in /proc/displowpower\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+	if (!proc_create("idletime", S_IFREG | 0444,
+		disp_lowpower_proc, &idletime_fops)) {
+		pr_info("[%s %d]failed to create idletime in /proc/displowpower\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+	if (!proc_create("idlevfp", S_IFREG | 0444,
+		disp_lowpower_proc, &idlevfp_fops)) {
+		pr_info("[%s %d]failed to create idlevfp in /proc/displowpower\n",
+			__func__, __LINE__);
+		goto out;
+	}
+
+out:
+	return;
+#endif
 }
 
 void DBG_Deinit(void)
 {
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 	debugfs_remove(mtkfb_dbgfs);
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+	if (mtkfb_procfs) {
+		proc_remove(mtkfb_procfs);
+		mtkfb_procfs = NULL;
+	}
+	if (disp_lowpower_proc) {
+		proc_remove(disp_lowpower_proc);
+		disp_lowpower_proc = NULL;
+	}
+#endif
+
 }

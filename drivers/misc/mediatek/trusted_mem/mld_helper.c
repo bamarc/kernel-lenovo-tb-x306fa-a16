@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define PR_FMT_HEADER_MUST_BE_INCLUDED_BEFORE_ALL_HDRS
@@ -81,8 +73,10 @@ static void mld_destroy(const void *mem_ptr)
 
 	MLD_LOCK();
 
-	list_for_each_entry_safe(mem_item, tmp, &g_mld_context.tcore_list.list,
-				 list) {
+	/* clang-format off */
+	list_for_each_entry_safe(mem_item, tmp,
+				 &g_mld_context.tcore_list.list, list) {
+		/* clang-format on */
 		if (mem_item->mem_ptr == mem_ptr) {
 			list_del(&mem_item->list);
 			if (g_mld_context.malloc_total_size
@@ -148,7 +142,7 @@ enum MLD_CHECK_STATUS mld_stamp_check(size_t previous_stamped_size)
 	pr_err("[MLD_CHECK] current: 0x%zx\n", current_size);
 	pr_err("[MLD_CHECK] diff: 0x%zx\n",
 	       (current_size - previous_stamped_size));
-	pr_err("[MLD_CHECK] memory leak is deteced!\n");
+	pr_err("[MLD_CHECK] memory leak is detected!\n");
 
 	return MLD_CHECK_FAIL;
 }

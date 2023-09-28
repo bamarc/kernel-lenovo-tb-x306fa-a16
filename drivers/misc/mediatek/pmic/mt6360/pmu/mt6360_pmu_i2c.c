@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- *  drivers/misc/mediatek/pmic/mt6360/mt6360_pmu_i2c.c
- *  Driver for MT6360 PMU part
- *
- *  Copyright (C) 2018 Mediatek Technology Inc.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -30,6 +18,7 @@ module_param(dbg_log_en, bool, 0644);
 
 static const struct mt6360_pmu_platform_data def_platform_data = {
 	.irq_gpio = -1,
+	.disable_lpsd = false,
 };
 
 static int mt6360_pmu_read_device(void *client, u32 addr, int len, void *dst)
@@ -199,6 +188,7 @@ static int mt6360_pmu_apply_pdata(struct mt6360_pmu_info *mpi,
 
 static const struct mt6360_val_prop mt6360_val_props[] = {
 	MT6360_DT_VALPROP(int_ret, struct mt6360_pmu_platform_data),
+	MT6360_DT_VALPROP(disable_lpsd, struct mt6360_pmu_platform_data),
 };
 
 static int mt6360_pmu_parse_dt_data(struct device *dev,
@@ -214,15 +204,15 @@ static int mt6360_pmu_parse_dt_data(struct device *dev,
 #if (!defined(CONFIG_MTK_GPIO) || defined(CONFIG_MTK_GPIOLIB_STAND))
 	ret = of_get_named_gpio(np, "mt6360,intr_gpio", 0);
 	if (ret < 0) {
-		dev_notice(dev, "%s of get named gpio fail\n", __func__);
+		dev_err(dev, "%s of get named gpio fail\n", __func__);
 		goto out_parse_dt;
 	}
 	pdata->irq_gpio = ret;
 #else
 	ret = of_property_read_u32(np, "mt6360,intr_gpio_num",
-				   &pdata->irq_gpio);
+				&pdata->irq_gpio);
 	if (ret < 0) {
-		dev_notice(dev, "%s of gpio num fail\n", __func__);
+		dev_err(dev, "%s of gpio num fail\n", __func__);
 		goto out_parse_dt;
 	}
 #endif /* (!defined(CONFIG_MTK_GPIO) || defined(CONFIG_MTK_GPIOLIB_STAND)) */
@@ -264,6 +254,7 @@ static int mt6360_pmu_i2c_probe(struct i2c_client *client,
 	bool use_dt = client->dev.of_node;
 	u8 chip_rev;
 	int ret;
+	uint8_t reg_data = 0x80, reg_mask = 0x80;
 
 	dev_dbg(&client->dev, "%s\n", __func__);
 	ret = mt6360_pmu_chip_id_check(client);
@@ -324,6 +315,12 @@ static int mt6360_pmu_i2c_probe(struct i2c_client *client,
 		dev_err(&client->dev, "subdev register fail\n");
 		goto out_irq;
 	}
+	if (pdata->disable_lpsd) {
+		ret = mt6360_pmu_reg_update_bits(mpi, MT6360_PMU_CHG_PUMP,
+						reg_mask, reg_data);
+		if (ret < 0)
+			dev_err(&client->dev, "%s: LPSD set fail\n", __func__);
+	}
 	pm_runtime_enable(mpi->dev);
 	dev_info(&client->dev, "%s: successfully probed\n", __func__);
 	return 0;
@@ -350,10 +347,13 @@ static int mt6360_pmu_i2c_remove(struct i2c_client *client)
 
 static int __maybe_unused mt6360_pmu_i2c_suspend(struct device *dev)
 {
+	int ret = 0;
 	struct mt6360_pmu_info *mpi = dev_get_drvdata(dev);
 
 	dev_dbg(dev, "%s\n", __func__);
-	return mt6360_pmu_irq_suspend(mpi);
+	ret = mt6360_pmu_irq_suspend(mpi);
+	disable_irq(mpi->irq);
+	return ret;
 }
 
 static int __maybe_unused mt6360_pmu_i2c_resume(struct device *dev)
@@ -361,6 +361,7 @@ static int __maybe_unused mt6360_pmu_i2c_resume(struct device *dev)
 	struct mt6360_pmu_info *mpi = dev_get_drvdata(dev);
 
 	dev_dbg(dev, "%s\n", __func__);
+	enable_irq(mpi->irq);
 	return mt6360_pmu_irq_resume(mpi);
 }
 
@@ -396,4 +397,4 @@ module_i2c_driver(mt6360_pmu_i2c_driver);
 MODULE_AUTHOR("CY_Huang <cy_huang@richtek.com>");
 MODULE_DESCRIPTION("MT6360 PMU I2C Driver");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("1.0.0");
+MODULE_VERSION("1.0.2");

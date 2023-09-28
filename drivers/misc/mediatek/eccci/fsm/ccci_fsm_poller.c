@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "ccci_fsm_internal.h"
@@ -115,7 +107,8 @@ static int fsm_poll_main(void *data)
 
 				count = 0;
 				while (count < FORCE_ASSERT_TIMEOUT / 200) {
-					if (ccci_fsm_get_md_state(poller_ctl->md_id)
+					if (ccci_fsm_get_md_state(
+						poller_ctl->md_id)
 							== EXCEPTION) {
 						count = 0;
 						break;
@@ -165,9 +158,9 @@ int ccci_fsm_recv_status_packet(int md_id, struct sk_buff *skb)
 	CCCI_NORMAL_LOG(poller_ctl->md_id, FSM,
 		"received MD status response %x\n", *(((u32 *)skb->data) + 2));
 	/*
-	ccci_util_cmpt_mem_dump(poller_ctl->md_id,
-		CCCI_DUMP_REPEAT, skb->data, skb->len);
-	*/
+	 * ccci_util_cmpt_mem_dump(poller_ctl->md_id,
+	 * CCCI_DUMP_REPEAT, skb->data, skb->len);
+	 */
 	poller_ctl->poller_state = FSM_POLLER_RECEIVED_RESPONSE;
 	wake_up(&poller_ctl->status_rx_wq);
 	ccci_free_skb(skb);

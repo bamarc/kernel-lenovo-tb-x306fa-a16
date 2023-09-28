@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "dump"
@@ -23,7 +15,9 @@
 #include "ddp_rdma_ex.h"
 #include "ddp_dsi.h"
 #include "ddp_rsz.h"
+#ifdef CONFIG_MTK_SMI_EXT
 #include "smi_public.h"
+#endif
 
 static char *ddp_signal_0(int bit)
 {
@@ -308,7 +302,7 @@ static char *ddp_clock_0(int bit)
 	}
 }
 
-/* cervino no need ddp_clock_1 */
+/* mt6765 no need ddp_clock_1 */
 /*
  *
  *	static char *ddp_clock_1(int bit)
@@ -809,7 +803,7 @@ static void mmsys_config_dump_analysis(void)
 		}
 	}
 
-/* cervino no need ddp_clock_1 */
+/* mt6765 no need ddp_clock_1 */
 /*
  *	reg = DISP_REG_GET(DISP_REG_CONFIG_MMSYS_CG_CON1);
  *	for (i = 0; i < 32; i++) {
@@ -885,11 +879,11 @@ static void mmsys_config_dump_analysis(void)
 		}
 	}
 	DDPDUMP("%s\n", clock_on);
-
+#ifdef CONFIG_MTK_SMI_EXT
 	/* dump SMI status, when maybe SMI hang */
 	if (greq)
-		smi_debug_bus_hang_detect(
-			SMI_PARAM_BUS_OPTIMIZATION, true, false, true);
+		smi_debug_bus_hang_detect(false, "DISP");
+#endif
 }
 
 static void gamma_dump_reg(enum DISP_MODULE_ENUM module)

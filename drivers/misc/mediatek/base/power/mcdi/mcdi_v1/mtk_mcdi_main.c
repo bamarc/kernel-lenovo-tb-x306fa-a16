@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 #include <linux/cpu.h>
 #include <linux/proc_fs.h>
@@ -42,8 +34,9 @@
 
 #include <mtk_mcdi_governor_hint.h>
 
+#define CREATE_TRACE_POINTS
 #include <trace/events/mtk_idle_event.h>
-#include <linux/irqchip/mtk-gic-extend.h>
+/* #include <linux/irqchip/mtk-gic-extend.h> */
 
 #define MCDI_DEBUG_INFO_MAGIC_NUM           0x1eef9487
 #define MCDI_DEBUG_INFO_NON_REPLACE_OFFSET  0x0008
@@ -541,7 +534,7 @@ static int mcdi_procfs_init(void)
 
 static void __go_to_wfi(int cpu)
 {
-	remove_cpu_from_prefer_schedule_domain(cpu);
+	/* remove_cpu_from_prefer_schedule_domain(cpu); */
 
 	trace_rgidle_rcuidle(cpu, 1);
 
@@ -552,7 +545,7 @@ static void __go_to_wfi(int cpu)
 
 	trace_rgidle_rcuidle(cpu, 0);
 
-	add_cpu_to_prefer_schedule_domain(cpu);
+	/* add_cpu_to_prefer_schedule_domain(cpu); */
 }
 
 void mcdi_heart_beat_log_dump(void)
@@ -632,7 +625,7 @@ void mcdi_heart_beat_log_dump(void)
 	mcdi_buf_append(buf, ", system_idle_hint = %08x",
 						system_idle_hint_result_raw());
 
-	pr_info("%s\n", get_mcdi_buf(buf));
+	printk_deferred("%s\n", get_mcdi_buf(buf));
 }
 
 int wfi_enter(int cpu)
@@ -811,58 +804,31 @@ void mcdi_avail_cpu_mask(unsigned int cpu_mask)
 	mcdi_mbox_write(MCDI_MBOX_AVAIL_CPU_MASK, cpu_mask);
 }
 
-/* Disable MCDI during cpu_up/cpu_down period */
-static int mcdi_cpu_callback(struct notifier_block *nfb,
-				   unsigned long action, void *hcpu)
+/* Disable MCDI before cpu up/cpu down */
+static int mcdi_cpuhp_notify_enter(unsigned int cpu)
 {
-	switch (action) {
-	case CPU_UP_PREPARE:
-	case CPU_UP_PREPARE_FROZEN:
-	case CPU_DOWN_PREPARE:
-	case CPU_DOWN_PREPARE_FROZEN:
-		__mcdi_pause(MCDI_PAUSE_BY_HOTPLUG, true);
-		break;
-	}
+	__mcdi_pause(MCDI_PAUSE_BY_HOTPLUG, true);
 
-	return NOTIFY_OK;
+	return 0;
 }
 
-static int mcdi_cpu_callback_leave_hotplug(struct notifier_block *nfb,
-				   unsigned long action, void *hcpu)
+/* Enable MCDI after cpu up/cpu down */
+static int mcdi_cpuhp_notify_leave(unsigned int cpu)
 {
-	switch (action) {
-	case CPU_ONLINE:
-	case CPU_ONLINE_FROZEN:
-	case CPU_UP_CANCELED:
-	case CPU_UP_CANCELED_FROZEN:
-	case CPU_DOWN_FAILED:
-	case CPU_DOWN_FAILED_FROZEN:
-	case CPU_DEAD:
-	case CPU_DEAD_FROZEN:
-		mcdi_avail_cpu_cluster_update();
+	mcdi_avail_cpu_cluster_update();
+	__mcdi_pause(MCDI_PAUSE_BY_HOTPLUG, false);
 
-		__mcdi_pause(MCDI_PAUSE_BY_HOTPLUG, false);
-
-		break;
-	}
-
-	return NOTIFY_OK;
+	return 0;
 }
-
-static struct notifier_block mcdi_cpu_notifier = {
-	.notifier_call = mcdi_cpu_callback,
-	.priority   = INT_MAX,
-};
-
-static struct notifier_block mcdi_cpu_notifier_leave_hotplug = {
-	.notifier_call = mcdi_cpu_callback_leave_hotplug,
-	.priority   = INT_MIN,
-};
 
 static int mcdi_hotplug_cb_init(void)
 {
-	register_cpu_notifier(&mcdi_cpu_notifier);
-	register_cpu_notifier(&mcdi_cpu_notifier_leave_hotplug);
+	cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN_END, "mcdi_cb",
+				mcdi_cpuhp_notify_enter,
+				mcdi_cpuhp_notify_leave);
+	cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN, "mcdi_cb",
+				mcdi_cpuhp_notify_leave,
+				mcdi_cpuhp_notify_enter);
 
 	return 0;
 }
@@ -892,7 +858,7 @@ subsys_initcall(mcdi_sysram_init);
 static int __init mcdi_init(void)
 {
 	/* Activate MCDI after SMP */
-	pr_info("mcdi_init\n");
+	pr_info("%s\n", __func__);
 
 	/* Register CPU up/down callbacks */
 	mcdi_hotplug_cb_init();

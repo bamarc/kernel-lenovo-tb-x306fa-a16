@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 #include <linux/cdev.h>
 #include <linux/device.h>
@@ -19,8 +11,9 @@
 #include <linux/kthread.h>
 #include <linux/poll.h>
 #include <linux/bitops.h>
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_core.h"
 #include "ccci_bm.h"
 #include "port_ipc.h"
@@ -100,7 +93,7 @@ int port_ipc_recv_match(struct port_t *port, struct sk_buff *skb)
 }
 
 static int send_new_time_to_md(int md_id, int tz);
-volatile int current_time_zone;
+int current_time_zone;
 
 long port_ipc_ioctl(struct file *file, unsigned int cmd,
 	unsigned long arg)
@@ -460,7 +453,7 @@ int port_ipc_init(struct port_t *port)
 
 			mtk_conn_md_bridge_reg(MD_MOD_EL1, &ccci_ipc_conn_ops);
 			mtk_conn_md_bridge_reg(MD_MOD_GMMGR,
-						&ccci_ipc_conn_ops);
+					&ccci_ipc_conn_ops);
 #endif
 		}
 	}
@@ -520,6 +513,11 @@ int ccci_get_emi_info(int md_id, struct ccci_emi_info *emi_info)
 	if (md_id < 0 || md_id > MAX_MD_NUM || !emi_info)
 		return -EINVAL;
 	mem_layout = ccci_md_get_mem(md_id);
+	if (!mem_layout) {
+		CCCI_ERROR_LOG(md_id, IPC, "%s:ccci_md_get_mem fail\n",
+		__func__);
+		return -1;
+	}
 
 	emi_info->ap_domain_id = 0;
 	emi_info->md_domain_id = 1;

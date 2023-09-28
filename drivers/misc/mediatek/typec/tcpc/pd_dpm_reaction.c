@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * PD Device Policy Manager Ready State reactions
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "inc/tcpci.h"
@@ -404,11 +394,6 @@ static uint8_t dpm_reaction_update_pe_ready(struct pd_port *pd_port)
 	if (!pd_port->pe_data.pe_ready) {
 		DPM_INFO("PE_READY\r\n");
 		pd_port->pe_data.pe_ready = true;
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
-		dual_role_instance_changed(pd_port->tcpc_dev->dr_usb);
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
 	}
 
 	state = dpm_get_pd_connect_state(pd_port);
@@ -539,6 +524,12 @@ static const struct dpm_ready_reaction dpm_reactions[] = {
 #endif	/* CONFIG_USB_PD_DPM_AUTO_GET_STATUS */
 #endif	/* CONFIG_USB_PD_REV30 */
 
+#ifdef CONFIG_USB_PD_DFP_FLOW_DELAY
+	DECL_DPM_REACTION_DFP(
+		DPM_REACTION_DFP_FLOW_DELAY,
+		dpm_reaction_dfp_flow_delay),
+#endif	/* CONFIG_USB_PD_DFP_FLOW_DELAY */
+
 #ifdef CONFIG_USB_PD_UFP_FLOW_DELAY
 	DECL_DPM_REACTION_UFP(
 		DPM_REACTION_UFP_FLOW_DELAY,
@@ -574,12 +565,6 @@ static const struct dpm_ready_reaction dpm_reactions[] = {
 		DPM_REACTION_REQUEST_DR_SWAP,
 		dpm_reaction_request_dr_swap),
 #endif	/* CONFIG_USB_PD_DR_SWAP */
-
-#ifdef CONFIG_USB_PD_DFP_FLOW_DELAY
-	DECL_DPM_REACTION_DFP(
-		DPM_REACTION_DFP_FLOW_DELAY,
-		dpm_reaction_dfp_flow_delay),
-#endif	/* CONFIG_USB_PD_DFP_FLOW_DELAY */
 
 #ifdef CONFIG_TCPC_VCONN_SUPPLY_MODE
 	DECL_DPM_REACTION_DFP_PD30_CHECK_ONCE(

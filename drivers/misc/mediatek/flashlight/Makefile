@@ -38,5 +38,6 @@ subdir-ccflags-y += \
 	-I$(MTK_CUSTOM_PATH)/include/mt-plat \
 	-I$(MTK_CUSTOM_PATH)/include/mt-plat/$(MTK_PLATFORM)/include/mach \
 	-I$(MTK_CUSTOM_PATH)/pmic/include \
-	-I$(MTK_CUSTOM_PATH)/pmic
+	-I$(MTK_CUSTOM_PATH)/pmic \
+	-I$(MTK_CUSTOM_PATH)/power_throttling
 

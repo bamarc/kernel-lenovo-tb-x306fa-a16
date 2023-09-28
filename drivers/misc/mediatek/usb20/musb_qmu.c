@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2018 MediaTek Inc.
  */
 
 #include <linux/delay.h>
@@ -27,17 +19,18 @@
 #include "mtk_musb.h"
 #include "musb_qmu.h"
 
-static unsigned int mtk_host_qmu_tx_max_active_isoc_gpd[MAX_QMU_EP + 1];
-static unsigned int mtk_host_qmu_tx_max_number_of_pkts[MAX_QMU_EP + 1];
-static unsigned int mtk_host_qmu_rx_max_active_isoc_gpd[MAX_QMU_EP + 1];
-static unsigned int mtk_host_qmu_rx_max_number_of_pkts[MAX_QMU_EP + 1];
-static u8 mtk_host_active_dev_table[128];
+static unsigned int host_qmu_tx_max_active_isoc_gpd[MAX_QMU_EP + 1];
+static unsigned int host_qmu_tx_max_number_of_pkts[MAX_QMU_EP + 1];
+static unsigned int host_qmu_rx_max_active_isoc_gpd[MAX_QMU_EP + 1];
+static unsigned int host_qmu_rx_max_number_of_pkts[MAX_QMU_EP + 1];
+#define MTK_HOST_ACTIVE_DEV_TABLE_SZ 128
+static u8 mtk_host_active_dev_table[MTK_HOST_ACTIVE_DEV_TABLE_SZ];
 #ifdef CONFIG_MTK_UAC_POWER_SAVING
 static struct workqueue_struct *low_power_timer_test_wq;
 static struct work_struct low_power_timer_test_work;
 static int low_power_timer_activate;
-static unsigned long int low_power_timer_total_sleep;
-static unsigned long int low_power_timer_total_wake;
+static unsigned long low_power_timer_total_sleep;
+static unsigned long low_power_timer_total_wake;
 static int low_power_timer_request_time;
 static unsigned int low_power_timer_trigger_cnt;
 static unsigned int low_power_timer_wake_cnt;
@@ -92,7 +85,7 @@ void low_power_timer_resource_reset(void)
 	low_power_timer_trigger_cnt = low_power_timer_wake_cnt = 0;
 }
 
-static void low_power_timer_wakeup_func(unsigned long data)
+static void low_power_timer_wakeup_func(struct timer_list *timer)
 {
 #ifdef TIMER_LOCK
 	unsigned long flags;
@@ -118,7 +111,9 @@ static void low_power_timer_wakeup_func(unsigned long data)
 		static DEFINE_RATELIMIT_STATE(ratelimit, HZ, 1);
 
 		if (__ratelimit(&ratelimit))
-		pr_debug("<ratelimit> avg sleep(%lu/%d, %lu)us, avg wake(%lu/%d, %lu)us, mode<%d,%d>, local balanced<%d,%d>\n"
+			pr_debug("<ratelimit> avg sleep(%lu/%d, %lu)us,
+			avg wake(%lu/%d, %lu)us, mode<%d,%d>,
+			local balanced<%d,%d>\n"
 				, low_power_timer_total_sleep,
 				low_power_timer_trigger_cnt,
 				low_power_timer_total_sleep/
@@ -165,9 +160,7 @@ void try_trigger_low_power_timer(signed int sleep_ms)
 			return;
 		}
 
-		init_timer(timer);
-		timer->function = low_power_timer_wakeup_func;
-		timer->data = (unsigned long)timer;
+		timer_setup(timer, low_power_timer_wakeup_func, 0);
 		timer->expires = jiffies + msecs_to_jiffies(sleep_ms);
 		add_timer(timer);
 	}
@@ -199,7 +192,7 @@ void do_low_power_timer_test_work(struct work_struct *work)
 {
 	unsigned long flags;
 	signed int set_time;
-	unsigned long int diff_time_ns;
+	unsigned long diff_time_ns;
 	int gpd_free_count_last, gpd_free_count;
 	int done = 0;
 
@@ -276,10 +269,12 @@ void mtk_host_active_dev_resource_reset(void)
 	mtk_host_active_dev_cnt = 0;
 }
 
-void musb_host_active_dev_add(int addr)
+void musb_host_active_dev_add(unsigned int addr)
 {
 	DBG(1, "devnum:%d\n", addr);
-	if (!mtk_host_active_dev_table[addr]) {
+
+	if (addr < MTK_HOST_ACTIVE_DEV_TABLE_SZ &&
+		!mtk_host_active_dev_table[addr]) {
 		mtk_host_active_dev_table[addr] = 1;
 		mtk_host_active_dev_cnt++;
 	}
@@ -341,16 +336,16 @@ void musb_disable_q_all(struct musb *musb)
 			mtk_disable_q(musb, ep_num, 1);
 
 		/* reset statistics */
-		mtk_host_qmu_rx_max_active_isoc_gpd[ep_num] = 0;
-		mtk_host_qmu_rx_max_number_of_pkts[ep_num] = 0;
+		host_qmu_rx_max_active_isoc_gpd[ep_num] = 0;
+		host_qmu_rx_max_number_of_pkts[ep_num] = 0;
 	}
 	for (ep_num = 1; ep_num <= TXQ_NUM; ep_num++) {
 		if (mtk_is_qmu_enabled(ep_num, TXQ))
 			mtk_disable_q(musb, ep_num, 0);
 
 		/* reset statistics */
-		mtk_host_qmu_tx_max_active_isoc_gpd[ep_num] = 0;
-		mtk_host_qmu_tx_max_number_of_pkts[ep_num] = 0;
+		host_qmu_tx_max_active_isoc_gpd[ep_num] = 0;
+		host_qmu_tx_max_number_of_pkts[ep_num] = 0;
 	}
 }
 
@@ -361,7 +356,7 @@ void musb_kick_D_CmdQ(struct musb *musb, struct musb_request *request)
 	isRx = request->tx ? 0 : 1;
 
 	/* enable qmu at musb_gadget_eanble */
-#if 0
+#ifdef NEVER
 	if (!mtk_is_qmu_enabled(request->epnum, isRx)) {
 		/* enable qmu */
 		mtk_qmu_enable(musb, request->epnum, isRx);
@@ -621,24 +616,24 @@ int mtk_kick_CmdQ(struct musb *musb,
 		gpd_used_count = qmu_used_gpd_count(isRx, hw_ep->epnum);
 
 		if (!isRx) {
-			if (mtk_host_qmu_tx_max_active_isoc_gpd[hw_ep->epnum]
+			if (host_qmu_tx_max_active_isoc_gpd[hw_ep->epnum]
 				< gpd_used_count)
 
-			mtk_host_qmu_tx_max_active_isoc_gpd[hw_ep->epnum]
+				host_qmu_tx_max_active_isoc_gpd[hw_ep->epnum]
 				= gpd_used_count;
 
-			if (mtk_host_qmu_tx_max_number_of_pkts[hw_ep->epnum]
+			if (host_qmu_tx_max_number_of_pkts[hw_ep->epnum]
 				< urb->number_of_packets)
 
-				mtk_host_qmu_tx_max_number_of_pkts[hw_ep->epnum]
+				host_qmu_tx_max_number_of_pkts[hw_ep->epnum]
 				= urb->number_of_packets;
 
 				DBG_LIMIT(1,
 					"TXQ[%d], max_isoc gpd:%d, max_pkts:%d, active_dev:%d\n",
 					hw_ep->epnum,
-					mtk_host_qmu_tx_max_active_isoc_gpd
+					host_qmu_tx_max_active_isoc_gpd
 					[hw_ep->epnum],
-					mtk_host_qmu_tx_max_number_of_pkts
+					host_qmu_tx_max_number_of_pkts
 					[hw_ep->epnum],
 					mtk_host_active_dev_cnt);
 
@@ -655,7 +650,7 @@ int mtk_kick_CmdQ(struct musb *musb,
 					&& hw_ep->epnum == ISOC_EP_START_IDX
 					&& usb_on_sram
 					&& audio_on_sram
-					&& (mtk_host_qmu_rx_max_active_isoc_gpd
+					&& (host_qmu_rx_max_active_isoc_gpd
 						[ISOC_EP_START_IDX] == 0)) {
 				if (urb->dev->speed == USB_SPEED_FULL)
 					low_power_timer_sleep
@@ -666,24 +661,24 @@ int mtk_kick_CmdQ(struct musb *musb,
 			}
 #endif
 		} else {
-			if (mtk_host_qmu_rx_max_active_isoc_gpd[hw_ep->epnum]
+			if (host_qmu_rx_max_active_isoc_gpd[hw_ep->epnum]
 				< gpd_used_count)
 
-			mtk_host_qmu_rx_max_active_isoc_gpd[hw_ep->epnum]
+				host_qmu_rx_max_active_isoc_gpd[hw_ep->epnum]
 				= gpd_used_count;
 
-			if (mtk_host_qmu_rx_max_number_of_pkts[hw_ep->epnum]
+			if (host_qmu_rx_max_number_of_pkts[hw_ep->epnum]
 				< urb->number_of_packets)
 
-			mtk_host_qmu_rx_max_number_of_pkts[hw_ep->epnum] =
-			urb->number_of_packets;
+				host_qmu_rx_max_number_of_pkts[hw_ep->epnum]
+				= urb->number_of_packets;
 
 			DBG_LIMIT(1,
 				"RXQ[%d], max_isoc gpd:%d, max_pkts:%d, active_dev:%d\n",
 				hw_ep->epnum,
-				mtk_host_qmu_rx_max_active_isoc_gpd
+				host_qmu_rx_max_active_isoc_gpd
 				[hw_ep->epnum],
-				mtk_host_qmu_rx_max_number_of_pkts
+				host_qmu_rx_max_number_of_pkts
 				[hw_ep->epnum],
 				mtk_host_active_dev_cnt);
 		}

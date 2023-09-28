@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2018 MediaTek Inc.
  */
+
 #include <linux/dma-mapping.h>
 #include <linux/dmapool.h>
 #include <linux/list.h>
@@ -144,7 +137,7 @@ static void *gpd_phys_to_virt(dma_addr_t paddr, u8 isRx, u32 num)
 }
 
 static void init_gpd_list(u8 isRx,
-	int num, struct TGPD *ptr, struct TGPD *io_ptr, u32 size)
+	u32 num, struct TGPD *ptr, struct TGPD *io_ptr, u32 size)
 {
 	if (isRx) {
 		Rx_gpd_List[num].pStart = ptr;
@@ -188,7 +181,6 @@ int qmu_init_gpd_pool(struct device *dev)
 	struct TGPD *ptr, *io_ptr;
 	dma_addr_t dma_handle;
 	u32 gpd_sz;
-	unsigned long addr;
 	u64 coherent_dma_mask;
 
 	/* make sure GPD address no longer than 32-bit */
@@ -231,9 +223,6 @@ int qmu_init_gpd_pool(struct device *dev)
 		if (!ptr)
 			return -ENOMEM;
 
-		/* covert to physical address  for check only */
-		addr = virt_to_phys(ptr);
-
 		memset_io(ptr, 0, size);
 		io_ptr = (struct TGPD *)(uintptr_t)(dma_handle);
 
@@ -243,12 +232,10 @@ int qmu_init_gpd_pool(struct device *dev)
 		Rx_gpd_free_count[i] = Rx_gpd_max_count[i] - 1;
 		TGPD_CLR_FLAGS_HWO(Rx_gpd_end[i]);
 		gpd_ptr_align(RXQ, i, Rx_gpd_end[i]);
-		QMU_DBG(
-				"RX GPD HEAD[%d], VIRT<%p>, DMA<%p>, PHY<%p>, RQSAR<%p>\n"
-				, i
-				, Rx_gpd_head[i], io_ptr, (void *)addr,
-				(void *)(uintptr_t)
-				gpd_virt_to_phys(Rx_gpd_end[i], RXQ, i));
+		QMU_DBG("RXGPD HEAD[%d] VIRT<0x%lx> DMA<0x%lx> RQSAR<0x%lx>\n",
+			i, Rx_gpd_head[i], io_ptr,
+			(void *)(uintptr_t) gpd_virt_to_phys(
+				Rx_gpd_end[i], RXQ, i));
 	}
 
 	for (i = 1; i <= TXQ_NUM; i++) {
@@ -260,9 +247,6 @@ int qmu_init_gpd_pool(struct device *dev)
 		if (!ptr)
 			return -ENOMEM;
 
-		/* covert to physical address  for check only */
-		addr = virt_to_phys(ptr);
-
 		memset_io(ptr, 0, size);
 		io_ptr = (struct TGPD *)(uintptr_t)(dma_handle);
 
@@ -272,12 +256,10 @@ int qmu_init_gpd_pool(struct device *dev)
 		Tx_gpd_free_count[i] = Tx_gpd_max_count[i] - 1;
 		TGPD_CLR_FLAGS_HWO(Tx_gpd_end[i]);
 		gpd_ptr_align(TXQ, i, Tx_gpd_end[i]);
-		QMU_DBG(
-				"TX GPD HEAD[%d], VIRT<%p>, DMA<%p>, PHY<%p>, TQSAR<%p>\n",
-				i,
-				Tx_gpd_head[i], io_ptr, (void *)addr,
-				(void *)(uintptr_t)gpd_virt_to_phys
-				(Tx_gpd_end[i], TXQ, i));
+		QMU_DBG("TXGPD HEAD[%d] VIRT<0x%lx> DMA<0x%lx> TQSAR<0x%lx>\n",
+			i, Tx_gpd_head[i], io_ptr,
+			(void *)(uintptr_t)gpd_virt_to_phys(
+				Tx_gpd_end[i], TXQ, i));
 	}
 
 #ifdef CONFIG_MTK_UAC_POWER_SAVING
@@ -395,10 +377,8 @@ void gpd_switch_to_dram(struct device *dev)
 				(void *)(uintptr_t)Tx_gpd_Offset[index],
 				(void *)(uintptr_t)Tx_gpd_Offset_dram);
 		QMU_ERR("%s\n", string);
-#if 0
 #ifdef CONFIG_MTK_AEE_FEATURE
 		aee_kernel_warning(string, string);
-#endif
 #endif
 	}
 
@@ -638,7 +618,7 @@ void mtk_qmu_enable(struct musb *musb, u8 ep_num, u8 isRx)
 		if (!musb->is_host) {
 			musb_ep = &musb->endpoints[ep_num].ep_out;
 			if (musb_ep->type == USB_ENDPOINT_XFER_ISOC)
-			csr |= MUSB_RXCSR_P_ISO;
+				csr |= MUSB_RXCSR_P_ISO;
 		}
 		musb_writew(epio, MUSB_RXCSR, csr);
 
@@ -834,7 +814,7 @@ static void mtk_qmu_disable(u8 ep_num, u8 isRx)
 		/* / clear Queue start address */
 		MGC_WriteQMU32(base, MGC_O_QMU_RQSAR(ep_num), 0);
 
-		/* KOBE, in denali,
+		/* KOBE, in MT6735,
 		 * different EP QMU
 		 * EN is separated in MGC_O_QUCS_USBGCSR ??
 		 */
@@ -865,7 +845,7 @@ static void mtk_qmu_disable(u8 ep_num, u8 isRx)
 		/* / clear Queue start address */
 		MGC_WriteQMU32(base, MGC_O_QMU_TQSAR(ep_num), 0);
 
-		/* KOBE, in denali,
+		/* KOBE, in MT6735,
 		 * different EP QMU EN is
 		 * separated in MGC_O_QUCS_USBGCSR ??
 		 */
@@ -898,8 +878,8 @@ void mtk_qmu_insert_task(u8 ep_num, u8 isRx
 	, dma_addr_t buf, u32 length, u8 zlp, u8 isioc)
 {
 	QMU_INFO(
-		"mtk_qmu_insert_task ep_num: %d, isRx: %d, buf: %p, length: %d zlp: %d isioc: %d\n",
-			ep_num, isRx, (void *)(uintptr_t)buf,
+		"%s ep_num: %d, isRx: %d, buf: %p, length: %d zlp: %d isioc: %d\n",
+			__func__, ep_num, isRx, (void *)(uintptr_t)buf,
 			length, zlp, isioc);
 	if (isRx) /* rx don't care zlp input */
 		prepare_rx_gpd(buf, length, ep_num, isioc);
@@ -1350,7 +1330,7 @@ void h_qmu_done_rx(struct musb *musb, u8 ep_num)
 			done =
 				(qh->iso_idx == urb->number_of_packets)
 								? true : false;
-			} else {
+		} else {
 			urb->actual_length = TGPD_GET_BUF_LEN(gpd);
 			qh->offset = TGPD_GET_BUF_LEN(gpd);
 			done = true;
@@ -1361,7 +1341,7 @@ void h_qmu_done_rx(struct musb *musb, u8 ep_num)
 		gpd = gpd_phys_to_virt((dma_addr_t)(uintptr_t)gpd, RXQ, ep_num);
 		DBG(4, "gpd = %p ep_num = %d\n", gpd, ep_num);
 		if (!gpd) {
-			pr_err("[RXD][ERROR]%s EP%d ,gpd=%p\n"
+			pr_notice("[RXD][ERROR]%s EP%d ,gpd=%p\n"
 					, __func__, ep_num, gpd);
 			return;
 		}
@@ -1643,11 +1623,10 @@ finished:
 			default:
 				break;
 			}
-#if 0
+
 #ifdef CONFIG_MTK_AEE_FEATURE
 			if (val && !skip_val)
 				aee_kernel_warning(string, string);
-#endif
 #endif
 		}
 #endif
@@ -1751,10 +1730,8 @@ finished:
 
 		sprintf(string, "USB20_HOST, TXQ<%d> ERR, CSR:%x", epnum, val);
 		QMU_ERR("%s\n", string);
-#if 0
 #ifdef CONFIG_MTK_AEE_FEATURE
 		aee_kernel_warning(string, string);
-#endif
 #endif
 	}
 
@@ -1822,7 +1799,7 @@ normal_handle:
 	else
 		mtk_qmu_host_tx_err(musb, ep_num);
 }
-void mtk_pr_err_recover(struct musb *musb, u8 ep_num, u8 isRx, bool is_len_err)
+void mtk_err_recover(struct musb *musb, u8 ep_num, u8 isRx, bool is_len_err)
 {
 	struct musb_ep *musb_ep;
 	struct musb_request *request;
@@ -2032,8 +2009,8 @@ void mtk_qmu_irq_err(struct musb *musb, u32 qisar)
 
 	/* QMU ERR RECOVER , only servie one ep error ? */
 	if (rx_err_ep_num)
-		mtk_pr_err_recover(musb, rx_err_ep_num, 1, is_len_err);
+		mtk_err_recover(musb, rx_err_ep_num, 1, is_len_err);
 
 	if (tx_err_ep_num)
-		mtk_pr_err_recover(musb, tx_err_ep_num, 0, is_len_err);
+		mtk_err_recover(musb, tx_err_ep_num, 0, is_len_err);
 }

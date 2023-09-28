@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/sched.h>
@@ -23,10 +15,8 @@
 #include <linux/uaccess.h>
 #include <linux/atomic.h>
 #include <linux/delay.h>
-#if defined(CONFIG_MACH_MT6758) || defined(CONFIG_MACH_MT6765) || \
-	defined(CONFIG_MACH_MT6761) || defined(CONFIG_MACH_MT3967) || \
-	defined(CONFIG_MACH_MT6779) || defined(CONFIG_MACH_MT6763) || \
-	defined(CONFIG_MACH_MT6757) || defined(CONFIG_MACH_KIBOPLUS)
+#if defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761) || \
+	defined(CONFIG_MACH_MT6580) || defined(CONFIG_MACH_MT6779)
 #include <mtk_leds_drv.h>
 #else
 #define backlight_brightness_set(x) do { } while (0)
@@ -64,7 +54,7 @@
 #include <ddp_color.h>
 
 #if defined(CONFIG_MACH_MT6799)
-#include "mt-plat/mtk_chip.h"
+/* #include "mt-plat/mtk_chip.h" */
 #endif
 
 #if defined(CONFIG_MACH_ELBRUS) || defined(CONFIG_MACH_MT6757) || \
@@ -104,6 +94,10 @@ int aal_dbg_en;
 #define AAL_DBG(fmt, arg...) \
 	do { if (aal_dbg_en) pr_debug("[AAL] %s: " fmt "\n", __func__, ##arg); \
 		} while (0)
+
+#ifndef AAL_SUPPORT_KERNEL_API
+#define AAL_SUPPORT_KERNEL_API
+#endif
 
 static int disp_aal_write_init_regs(enum DISP_MODULE_ENUM module, void *cmdq);
 static int disp_aal_write_param_to_reg(enum DISP_MODULE_ENUM module,
@@ -1305,7 +1299,9 @@ static void disp_aal_notify_backlight_log(int bl_1024)
 			pr_debug("disp_aal_notify_backlight_changed: %d/1023\n",
 				bl_1024);
 		} else {
-			sprintf(g_aal_log_buffer + strlen(g_aal_log_buffer),
+			scnprintf(g_aal_log_buffer + strlen(g_aal_log_buffer),
+				sizeof(g_aal_log_buffer) -
+				strlen(g_aal_log_buffer),
 				", %d/1023 %03lu.%03lu",
 				bl_1024, tsec, tusec);
 			pr_debug("%s\n", g_aal_log_buffer);
@@ -1313,12 +1309,14 @@ static void disp_aal_notify_backlight_log(int bl_1024)
 		}
 	} else {
 		if (g_aal_log_index == 0) {
-			sprintf(g_aal_log_buffer,
+			scnprintf(g_aal_log_buffer, sizeof(g_aal_log_buffer),
 			"disp_aal_notify_backlight_changed %d/1023 %03lu.%03lu",
 			bl_1024, tsec, tusec);
 			g_aal_log_index += 1;
 		} else {
-			sprintf(g_aal_log_buffer + strlen(g_aal_log_buffer),
+			scnprintf(g_aal_log_buffer + strlen(g_aal_log_buffer),
+				sizeof(g_aal_log_buffer) -
+				strlen(g_aal_log_buffer),
 				", %d/1023 %03lu.%03lu",
 				bl_1024, tsec, tusec);
 			g_aal_log_index += 1;
@@ -2160,9 +2158,8 @@ static void ddp_aal_restore(enum DISP_MODULE_ENUM module, void *cmq_handle)
 	ddp_aal_cabc_restore(module, cmq_handle);
 	ddp_aal_dre_restore(module, cmq_handle);
 
-	if (module == AAL0_MODULE_NAMING) {
+	if (module == AAL0_MODULE_NAMING)
 		ddp_aal_dre3_restore(cmq_handle);
-	}
 
 }
 
@@ -2803,16 +2800,10 @@ void aal_test(const char *cmd, char *debug_output)
 		int bypass = (cmd[7] == '1');
 
 		atomic_set(&g_aal_force_relay, bypass);
-#if 0
-		for (i = 0; i < config_module_num; i++) {
-			module += i;
-			aal_bypass(module, bypass);
-		}
-#else
 		disp_aal_trigger_refresh(AAL_REFRESH_17MS);
-#endif
 	} else if (strncmp(cmd, "getBypass:", 10) == 0) {
-		sprintf(debug_output, "AAL HW Relay: %d\n",
+		scnprintf(debug_output, 30,
+			"AAL HW Relay: %d\n",
 			atomic_read(&g_aal_force_relay));
 	} else if (strncmp(cmd, "ut:", 3) == 0) { /* debug command for UT */
 		aal_ut_cmd(cmd + 3);

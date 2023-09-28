@@ -1,21 +1,12 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
-* Copyright (c) 2016 MediaTek Inc.
-* Author: PC Chen <pc.chen@mediatek.com>
-*       Tiffany Lin <tiffany.lin@mediatek.com>
-*
-* This program is free software; you can redistribute it and/or modify
-* it under the terms of the GNU General Public License version 2 as
-* published by the Free Software Foundation.
-*
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-* GNU General Public License for more details.
-*/
+ * Copyright (c) 2019 MediaTek Inc.
+ */
 
 #ifndef _MTK_VCODEC_UTIL_H_
 #define _MTK_VCODEC_UTIL_H_
 
+#include <aee.h>
 #include <linux/types.h>
 #include <linux/dma-direction.h>
 
@@ -31,6 +22,7 @@ struct mtk_vcodec_mem {
 	struct dma_buf *dmabuf;
 	__u32 flags;
 	__u32 index;
+	__s64 buf_fd;
 };
 
 /**
@@ -109,6 +101,42 @@ extern bool mtk_vcodec_perf;
 
 #endif
 
+#ifdef CONFIG_MTK_AEE_FEATURE
+#define v4l2_aee_print(string, args...) do {\
+	char vcu_name[100];\
+	int ret;\
+	ret = snprintf(vcu_name, 100, "[MTK_V4L2] "string, ##args); \
+	if (ret > 0)\
+		aee_kernel_warning_api(__FILE__, __LINE__, \
+			DB_OPT_MMPROFILE_BUFFER | DB_OPT_NE_JBT_TRACES, \
+			vcu_name, "[MTK_V4L2] error:"string, ##args); \
+	pr_info("[MTK_V4L2] error:"string, ##args);  \
+	} while (0)
+#else
+#define v4l2_aee_print(string, args...) do {\
+		pr_info("[MTK_V4L2] error:"string, ##args);  \
+	} while (0)
+
+#endif
+
+static __attribute__((used)) unsigned int time_ms_s[2][2], time_ms_e[2][2];
+#define time_check_start(is_enc, id) {\
+		if (is_enc >= 0 && id >= 0) \
+			time_ms_s[is_enc][id] = jiffies_to_msecs(jiffies); \
+	}
+#define time_check_end(is_enc, id, timeout_ms) do { \
+		if (is_enc < 0 || id < 0) \
+			break; \
+		time_ms_e[is_enc][id]  = jiffies_to_msecs(jiffies); \
+		if ((time_ms_e[is_enc][id] - time_ms_s[is_enc][id]) \
+			> timeout_ms || \
+			mtk_vcodec_perf) \
+			pr_info("[V4L2][Info] %s L:%d take %u timeout %u ms", \
+				__func__, __LINE__, \
+				time_ms_e[is_enc][id] - time_ms_s[is_enc][id], \
+				timeout_ms); \
+	} while (0)
+
 void __iomem *mtk_vcodec_get_dec_reg_addr(struct mtk_vcodec_ctx *data,
 	unsigned int reg_idx);
 void __iomem *mtk_vcodec_get_enc_reg_addr(struct mtk_vcodec_ctx *data,
@@ -118,7 +146,13 @@ int mtk_vcodec_mem_alloc(struct mtk_vcodec_ctx *data,
 void mtk_vcodec_mem_free(struct mtk_vcodec_ctx *data,
 	struct mtk_vcodec_mem *mem);
 void mtk_vcodec_set_curr_ctx(struct mtk_vcodec_dev *dev,
-	struct mtk_vcodec_ctx *ctx);
-struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev);
+	struct mtk_vcodec_ctx *ctx, unsigned int hw_id);
+struct mtk_vcodec_ctx *mtk_vcodec_get_curr_ctx(struct mtk_vcodec_dev *dev,
+	unsigned int hw_id);
+struct vdec_fb *mtk_vcodec_get_fb(struct mtk_vcodec_ctx *ctx);
+int mtk_vdec_put_fb(struct mtk_vcodec_ctx *ctx, int type);
+void mtk_enc_put_buf(struct mtk_vcodec_ctx *ctx);
+void v4l2_m2m_buf_queue_check(struct v4l2_m2m_ctx *m2m_ctx,
+		void *vbuf);
 
 #endif /* _MTK_VCODEC_UTIL_H_ */

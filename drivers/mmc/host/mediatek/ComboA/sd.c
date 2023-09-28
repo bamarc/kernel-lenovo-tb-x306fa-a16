@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef pr_fmt
@@ -17,6 +9,7 @@
 
 #define pr_fmt(fmt) "["KBUILD_MODNAME"]" fmt
 
+#include <linux/sched.h>
 #include <generated/autoconf.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -37,17 +30,21 @@
 #include <asm/page.h>
 #include <linux/gpio.h>
 #include <mt-plat/mtk_boot.h>
-#include <mt-plat/mtk_lpae.h>
+//#include <mt-plat/mtk_lpae.h>
 #include <linux/seq_file.h>
 #include <linux/pm_runtime.h>
+#include <linux/arm-smccc.h>
+#include <linux/soc/mediatek/mtk_sip_svc.h>
 
 #include "mtk_sd.h"
 #include <mmc/core/core.h>
+#include <mmc/core/card.h>
 #include <mmc/core/host.h>
-#include <mmc/card/queue.h>
+#include <mmc/core/queue.h>
+#include <mmc/core/mmc_ops.h>
 
 #ifdef MTK_MSDC_BRINGUP_DEBUG
-#include <mach/mt_pmic_wrap.h>
+//#include <mach/mt_pmic_wrap.h>
 #endif
 #ifdef CONFIG_MTK_AEE_FEATURE
 #include <mt-plat/aee.h>
@@ -56,15 +53,7 @@
 #include <mtk_hibernate_dpm.h>
 #endif
 
-#ifdef CONFIG_HIE
-#include <linux/hie.h>
-#include <linux/blk_types.h>
-#endif
-
 #include "dbg.h"
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-#include "cmdq_hci.h"
-#endif
 
 #define CAPACITY_2G             (2 * 1024 * 1024 * 1024ULL)
 
@@ -151,8 +140,8 @@ int msdc_rsp[] = {
 			MSDC_WRITE32(MSDC_AES_SEL, 0x0); }
 #define MSDC_CHECK_FDE_ERR(mmc, mrq)    msdc_check_fde_err(mmc, mrq)
 
-#elif (defined(CONFIG_MTK_HW_FDE) || defined(CONFIG_HIE)) \
-		&& !defined(CONFIG_MTK_HW_FDE_AES)
+#elif defined(CONFIG_MTK_HW_FDE) && !defined(CONFIG_MTK_HW_FDE_AES) \
+	&& !defined(CONFIG_MMC_CRYPTO)
 #define msdc_dma_on()           { msdc_pre_crypto(mmc, mrq); \
 			MSDC_CLR_BIT32(MSDC_CFG, MSDC_CFG_PIO); }
 #define msdc_dma_off()          { MSDC_SET_BIT32(MSDC_CFG, MSDC_CFG_PIO); \
@@ -237,7 +226,7 @@ void msdc_dump_register_core(char **buff, unsigned long *size,
 skip_dump_dvfs_reg:
 
 	if (!host->base_top)
-		goto skip_dump_top_reg;
+		return;
 
 	MSDC_RST_REG_PRINT_BUF(msg_size,
 		PRINTF_REGISTER_BUFFER_SIZE, buffer, buffer_cur_ptr);
@@ -251,8 +240,6 @@ skip_dump_dvfs_reg:
 			PRINTF_REGISTER_BUFFER_SIZE, buffer, buffer_cur_ptr, m);
 	}
 	SPREAD_PRINTF(buff, size, m, "%s\n", buffer);
-
-skip_dump_top_reg:
 
 	if (host->use_hw_dvfs != 1)
 		return;
@@ -382,12 +369,9 @@ void msdc_dump_info(char **buff, unsigned long *size, struct seq_file *m,
 		mdelay(10);
 
 	msdc_dump_dbg_register(buff, size, m, host);
-
-	mmc_cmd_dump(NULL, NULL, NULL, mmc, 100);
+	mmc_cmd_dump(NULL, NULL, NULL, host->mmc, 100);
 }
 EXPORT_SYMBOL(msdc_dump_info);
-
-
 /***************************************************************
  * END register dump functions
  ***************************************************************/
@@ -426,12 +410,12 @@ void msdc_clr_fifo(unsigned int id)
 	if (MSDC_READ32(MSDC_DMA_CFG) & MSDC_DMA_CFG_STS) {
 		pr_notice("<<<WARN>>>: msdc%d, clear FIFO when DMA active, MSDC_DMA_CFG=0x%x\n",
 			id, MSDC_READ32(MSDC_DMA_CFG));
-		show_stack(current, NULL);
+		dump_stack();
 		MSDC_SET_FIELD(MSDC_DMA_CTRL, MSDC_DMA_CTRL_STOP, 1);
 		msdc_retry((MSDC_READ32(MSDC_DMA_CFG) & MSDC_DMA_CFG_STS),
 			retry, cnt, id);
 		if (retry == 0) {
-			pr_notice("<<<WARN>>>: msdc%d, faield to stop DMA before clear FIFO, MSDC_DMA_CFG=0x%x\n",
+			pr_notice("<<<WARN>>>: msdc%d, failed to stop DMA before clear FIFO, MSDC_DMA_CFG=0x%x\n",
 				id, MSDC_READ32(MSDC_DMA_CFG));
 			return;
 		}
@@ -453,12 +437,14 @@ int msdc_clk_stable(struct msdc_host *host, u32 mode, u32 div,
 
 	do {
 		retry = 3;
+
 		MSDC_SET_FIELD(MSDC_CFG,
 			MSDC_CFG_CKMOD_HS400 | MSDC_CFG_CKMOD | MSDC_CFG_CKDIV,
 			(hs400_div_dis << 14) | (mode << 12) |
 				((div + retry_cnt) % 0xfff));
 		msdc_retry(!(MSDC_READ32(MSDC_CFG) & MSDC_CFG_CKSTB), retry,
 			cnt, host->id);
+
 		if (retry == 0) {
 			pr_info("msdc%d on clock failed ===> retry twice\n",
 				host->id);
@@ -885,7 +871,7 @@ int msdc_get_card_status(struct mmc_host *mmc, struct msdc_host *host,
 	if (!lock)
 		spin_lock(&host->lock);
 
-	err = msdc_do_command(host, &cmd, CMD_TIMEOUT);
+	err = msdc_do_command(host, &cmd, CMD_CQ_TIMEOUT);
 
 	if (!lock)
 		spin_unlock(&host->lock);
@@ -1000,9 +986,11 @@ static void msdc_init_hw(struct msdc_host *host)
 	msdc_set_buswidth(host, MMC_BUS_WIDTH_1);
 
 	/* Configure support 64G */
+	#ifdef CODE_DEPEND_OK
 	if (enable_4G())
 		MSDC_CLR_BIT32(MSDC_PATCH_BIT2, MSDC_PB2_SUPPORT64G);
 	else
+	#endif
 		MSDC_SET_BIT32(MSDC_PATCH_BIT2, MSDC_PB2_SUPPORT64G);
 
 	host->need_tune = TUNE_NONE;
@@ -1011,17 +999,6 @@ static void msdc_init_hw(struct msdc_host *host)
 
 	/* Set default sample edge, use mode 0 for init */
 	msdc_set_smpl_all(host, 0);
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if ((host->hw->host_function == MSDC_EMMC)
-	&& (host->mmc->caps2 & MMC_CAP2_CQE)) {
-		MSDC_WRITE32(MSDC_INTEN, MSDC_INT_XFER_COMPL
-		| MSDC_INT_DATTMO | MSDC_INT_DATCRCERR
-		| MSDC_INT_CMDQ | MSDC_INT_CMDTMO
-		| MSDC_INT_CMDRDY | MSDC_INT_RSPCRCERR);
-	}
-#endif
-
 	N_MSG(FUC, "init hardware done!");
 }
 
@@ -1055,6 +1032,7 @@ static void msdc_card_reset(struct mmc_host *mmc)
 	msdc_ops_set_ios(mmc, &mmc->ios);
 
 	msdc_init_hw(host);
+
 }
 
 static int msdc_prepare_hs400_tuning(struct mmc_host *mmc, struct mmc_ios *ios)
@@ -1139,68 +1117,13 @@ int msdc_switch_part(struct msdc_host *host, char part_id)
 	return ret;
 }
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static int check_enable_cqe(void)
-{
-#if !defined(FPGA_PLATFORM)
-	enum boot_mode_t mode;
-
-	mode = get_boot_mode();
-	if ((mode == NORMAL_BOOT) || (mode == ALARM_BOOT)
-		|| (mode == SW_REBOOT))
-		return 1;
-
-	/*
-	 * Disable cqe in other mode, for bypass flush
-	 *
-	 * Device will return switch error if flush cache
-	 * with cache disabled.
-	 */
-	return 0;
-#else
-	return 1;
-#endif
-}
-#endif
-
 static int msdc_cache_onoff(struct mmc_data *data)
 {
-#if !defined(FPGA_PLATFORM)
-	u8 *ptr = (u8 *) sg_virt(data->sg);
-#if defined(MTK_MSDC_USE_CACHE)
-	int i;
-	enum boot_mode_t mode;
 
-	/*
-	 * Enable cache by boot mode
-	 * only enable emmc cache in normal boot up, alarm, and sw reboot,
-	 * disable cache in other modes
+	/* In the past, cache was opened only in normal boot up,
+	 * alarm, and sw reboot, disable cache in other modes.
+	 * Now, enable cache in all mode.
 	 */
-	mode = get_boot_mode();
-	if ((mode != NORMAL_BOOT) && (mode != ALARM_BOOT)
-		&& (mode != SW_REBOOT)) {
-		/* Set cache_size as 0 so that mmc layer won't enable cache */
-		*(ptr + 252) = *(ptr + 251) = *(ptr + 250) = *(ptr + 249) = 0;
-		return 0;
-	}
-	/*
-	 * Enable cache by eMMC vendor
-	 * disable emmc cache if eMMC vendor is in emmc_cache_quirk[]
-	 */
-
-	for (i = 0; g_emmc_cache_quirk[i] != 0 ; i++) {
-		if (g_emmc_cache_quirk[i] == g_emmc_id) {
-			/* Set cache_size as 0
-			 * so that mmc layer won't enable cache
-			 */
-			*(ptr + 252) = *(ptr + 251) = 0;
-			*(ptr + 250) = *(ptr + 249) = 0;
-		}
-	}
-#else
-	*(ptr + 252) = *(ptr + 251) = *(ptr + 250) = *(ptr + 249) = 0;
-#endif
-#endif
 
 	return 0;
 }
@@ -1257,8 +1180,8 @@ static void msdc_update_cache_flush_status(struct msdc_host *host,
 			& 0x1f]->mrq_que->sbc;
 	else
 #endif
-	if (check_mmc_cmd2425(cmd->opcode))
-		sbc = mrq->sbc;
+		if (check_mmc_cmd2425(cmd->opcode))
+			sbc = mrq->sbc;
 
 	if (sbc) {
 		if ((host->error == 0)
@@ -1532,10 +1455,10 @@ static unsigned int msdc_command_start(struct msdc_host   *host,
 		rawcmd |= ((1 << 11) | (1 << 13));
 		break;
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
-	case MMC_READ_REQUESTED_QUEUE:
+	case MMC_EXECUTE_READ_TASK:
 		rawcmd |= (2 << 11);
 		break;
-	case MMC_WRITE_REQUESTED_QUEUE:
+	case MMC_EXECUTE_WRITE_TASK:
 		rawcmd |= ((2 << 11) | (1 << 13));
 		break;
 	case MMC_CMDQ_TASK_MGMT:
@@ -1815,9 +1738,9 @@ skip_cmd_resp_polling:
 			MSDC_GET_FIELD(SDC_STS, SDC_STS_CMD_TMO_TYPE, tmo_type);
 			pr_notice("[%s]: msdc%d CMD<%d> Arg<0x%.8x> tmo: %dms (max %dms) type: %s\n",
 				__func__, host->id, cmd->opcode, cmd->arg,
-				host->busy_timeout_ms,
-				host->max_busy_timeout_ms,
-				tmo_type == 0x1 ? "dat0":"resp");
+			host->busy_timeout_ms,
+			host->max_busy_timeout_ms,
+			tmo_type == 0x1 ? "dat0" : "resp");
 			/* when r1b hw tmo, use cmd13 instead */
 			/*
 			 * Maybe need fixed in the future to adjust to the
@@ -1825,9 +1748,8 @@ skip_cmd_resp_polling:
 			 * maybe polling for a long time(even through 10min).
 			 */
 			if (tmo_type == 0x1)
-				/* dat0 busy tmo, fall back */
+				/* data0 busy tmo, fall back */
 				cmd->error = 0;
-
 			goto out;
 		}
 
@@ -1950,8 +1872,8 @@ static unsigned int msdc_cmdq_command_start(struct msdc_host *host,
 	unsigned long flags;
 
 	switch (cmd->opcode) {
-	case MMC_SET_QUEUE_CONTEXT:
-	case MMC_QUEUE_READ_ADDRESS:
+	case MMC_QUE_TASK_PARAMS:
+	case MMC_QUE_TASK_ADDR:
 	case MMC_SEND_STATUS:
 		break;
 	default:
@@ -2173,7 +2095,6 @@ int msdc_pio_read(struct msdc_host *host, struct mmc_data *data)
 	if (host->xfer_size < 512)
 		tmo = jiffies + 1 + host->timeout_ns / (1000000000UL/HZ) * 2;
 
-	WARN_ON(!kaddr);
 	/* MSDC_CLR_BIT32(MSDC_INTEN, wints); */
 	while (1) {
 		if (!get_xfer_done) {
@@ -2369,7 +2290,6 @@ int msdc_pio_write(struct msdc_host *host, struct mmc_data *data)
 	int flag, subpage = 0;
 	ulong *kaddr = host->pio_kaddr;
 
-	WARN_ON(!kaddr);
 	/* MSDC_CLR_BIT32(MSDC_INTEN, wints); */
 	while (1) {
 		if (!get_xfer_done) {
@@ -2541,8 +2461,8 @@ error:
 #include "mtk_sd_hw_fde.c"
 #endif
 
-#if (defined(CONFIG_MTK_HW_FDE) || defined(CONFIG_HIE)) \
-		&& !defined(CONFIG_MTK_HW_FDE_AES)
+#if defined(CONFIG_MTK_HW_FDE) && !defined(CONFIG_MTK_HW_FDE_AES) \
+	&& !defined(CONFIG_MMC_CRYPTO)
 #include "mtk_ufs_hw_fde.c"
 #endif
 
@@ -2554,7 +2474,7 @@ static void msdc_dma_start(struct msdc_host *host)
 	unsigned long flags;
 
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
-	host->mmc->is_data_dma = 1;
+	atomic_set(&host->mmc->is_data_dma, 1);
 #endif
 
 	if (host->autocmd & MSDC_AUTOCMD12)
@@ -2860,7 +2780,6 @@ int msdc_rw_cmd_using_sync_dma(struct mmc_host *mmc, struct mmc_command *cmd,
 	unsigned long flags;
 
 	msdc_dma_on();  /* enable DMA mode first!! */
-
 	init_completion(&host->xfer_done);
 
 	if (host->hw->host_function != MSDC_SDIO) {
@@ -2933,7 +2852,7 @@ int msdc_rw_cmd_using_sync_dma(struct mmc_host *mmc, struct mmc_command *cmd,
 	host->dma.used_gpd = 0;
 	dma_unmap_sg(mmc_dev(mmc), data->sg, data->sg_len, dir);
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
-	host->mmc->is_data_dma = 0;
+	atomic_set(&host->mmc->is_data_dma, 0);
 #endif
 
 	return 0;
@@ -3418,7 +3337,7 @@ static int msdc_do_request_cq(struct mmc_host *mmc,
 	}
 #endif
 
-	(void)msdc_do_cmdq_command(host, cmd, CMD_TIMEOUT);
+	(void)msdc_do_cmdq_command(host, cmd, CMD_CQ_TIMEOUT);
 
 	if (cmd->error == (unsigned int)-EILSEQ)
 		host->error |= REQ_CMD_EIO;
@@ -3427,7 +3346,7 @@ static int msdc_do_request_cq(struct mmc_host *mmc,
 
 	cmd  = mrq->cmd;
 
-	(void)msdc_do_cmdq_command(host, cmd, CMD_TIMEOUT);
+	(void)msdc_do_cmdq_command(host, cmd, CMD_CQ_TIMEOUT);
 
 	if (cmd->error == (unsigned int)-EILSEQ)
 		host->error |= REQ_CMD_EIO;
@@ -3449,10 +3368,10 @@ static int msdc_cq_cmd_wait_xfr_done(struct msdc_host *host)
 	if (lock)
 		spin_unlock(&host->lock);
 
-	while (host->mmc->is_data_dma) {
+	while (atomic_read(&host->mmc->is_data_dma)) {
 		msleep(100);
 		if (time_after(jiffies, polling_tmo)) {
-			if (!timeout && host->mmc->is_data_dma) {
+			if (!timeout && atomic_read(&host->mmc->is_data_dma)) {
 				ERR_MSG("xfer tmo, check data timeout");
 			cancel_delayed_work_sync(&host->data_timeout_work);
 				host->data_timeout_ms = 0;
@@ -3630,7 +3549,7 @@ int msdc_error_tuning(struct mmc_host *mmc,  struct mmc_request *mrq)
 	}
 
 	if (host->hw->host_function == MSDC_SD) {
-		if  (autok_err_type == CRC_STATUS_ERROR) {
+		if (autok_err_type == CRC_STATUS_ERROR) {
 			pr_notice("%s: reset sdcard\n",
 				__func__);
 			(void)sdcard_hw_reset(mmc);
@@ -3643,8 +3562,6 @@ int msdc_error_tuning(struct mmc_host *mmc,  struct mmc_request *mrq)
 		msdc_stop_and_wait_busy(host))
 		goto recovery;
 
-	/*  need low level protect tuning phase fail in re-tuning arch */
-
 start_tune:
 	msdc_pmic_force_vcore_pwm(true);
 
@@ -3653,7 +3570,11 @@ start_tune:
 	case MMC_TIMING_UHS_SDR50:
 		pr_notice("msdc%d: SD UHS_SDR104/UHS_SDR50 re-autok %d times\n",
 			host->id, ++host->reautok_times);
+#ifndef SD_RUNTIME_AUTOK_MERGE
 		ret = autok_execute_tuning(host, NULL);
+#else
+		ret = sd_runtime_autok_merge(host);
+#endif
 		/* ret = sd_execute_dvfs_autok(host, MMC_SEND_TUNING_BLOCK); */
 		break;
 	case MMC_TIMING_MMC_HS200:
@@ -3661,14 +3582,23 @@ start_tune:
 		if (mmc->ios.clock > 52000000) {
 			pr_notice("msdc%d: eMMC re-autok %d times\n",
 				host->id, ++host->reautok_times);
-#if defined(CONFIG_MTK_EMMC_CQ_SUPPORT) || defined(CONFIG_MTK_EMMC_HW_CQ)
+#if defined(CONFIG_MTK_EMMC_CQ_SUPPORT)
 			/* CQ DAT tune in MMC layer, here tune CMD13 CRC */
 			if (mmc->card && mmc_card_cmdq(mmc->card))
+#ifndef EMMC_RUNTIME_AUTOK_MERGE
 				emmc_execute_dvfs_autok(host, MMC_SEND_STATUS);
+#else
+				emmc_runtime_autok_merge(MMC_SEND_STATUS);
+#endif
 			else
 #endif
+#ifndef EMMC_RUNTIME_AUTOK_MERGE
 				emmc_execute_dvfs_autok(host,
 					MMC_SEND_TUNING_BLOCK_HS200);
+#else
+				emmc_runtime_autok_merge(
+					MMC_SEND_TUNING_BLOCK_HS200);
+#endif
 			break;
 		}
 		/* fall through */
@@ -3773,8 +3703,7 @@ static void msdc_dump_trans_error(struct msdc_host   *host,
 #endif
 }
 
-static void msdc_pre_req(struct mmc_host *mmc, struct mmc_request *mrq,
-	bool is_first_req)
+static void msdc_pre_req(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	struct msdc_host *host = mmc_priv(mmc);
 	struct mmc_data *data;
@@ -3822,7 +3751,7 @@ static void msdc_post_req(struct mmc_host *mmc, struct mmc_request *mrq,
 	data = mrq->data;
 	if (data && (msdc_use_async_dma(data->host_cookie))) {
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
-		if (mmc->card && !mmc_card_cmdq(mmc->card))
+		if (!mmc->card || !mmc_card_cmdq(mmc->card))
 #endif
 			host->xfer_size = data->blocks * data->blksz;
 		dir = data->flags & MMC_DATA_READ ?
@@ -4105,8 +4034,8 @@ cq_req_done:
 	}
 
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
-	/* if not CMDQ CMD44/45 or CMD13, follow orignal flow to clear host->mrq
-	 * if it's CMD44/45 or CMD13 QSR, host->mrq may be CMD46,47
+	/* if not CMDQ CMD44/45 or CMD13, follow original flow to
+	 * clear host->mrq if it's CMD44/45 or CMD13 QSR,
 	 */
 	if (!(check_mmc_cmd13_sqs(mrq->cmd) || check_mmc_cmd44(mrq->sbc)))
 #endif
@@ -4177,30 +4106,17 @@ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	int host_cookie = 0;
 	struct msdc_host *host = mmc_priv(mmc);
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	struct cmdq_host *cq_host = mmc_cmdq_private(mmc);
-	bool cq_host_en = false;
-#endif
 
 	if ((host->hw->host_function == MSDC_SDIO) &&
-	    !(host->trans_lock.active))
-		__pm_stay_awake(&host->trans_lock);
+	    !(host->trans_lock->active))
+		__pm_stay_awake(host->trans_lock);
 
 	/* SDIO need need lock dvfs */
 
 	if (mrq->data) {
 		host_cookie = mrq->data->host_cookie;
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-		if (cq_host && cq_host->enabled) {
-			pr_notice("WARN: data xf with cqhci enabled\n");
-			cq_host_en = true;
-			mmc->cmdq_ops->disable(mmc, true);
-			WARN_ON(1);
-		}
-#endif
 	}
 
-	/*  need low level check if switch phase fail in re-tuning arch */
 	if (!(host->tuning_in_progress) && host->need_tune &&
 		!(host->need_tune & TUNE_AUTOK_PASS))
 		msdc_error_tuning(mmc, mrq);
@@ -4235,14 +4151,9 @@ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	/* SDIO need check lock dvfs */
 
 	if ((host->hw->host_function == MSDC_SDIO) &&
-	    (host->trans_lock.active))
-		__pm_relax(&host->trans_lock);
-
+	    (host->trans_lock->active))
+		__pm_relax(host->trans_lock);
 end:
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if (cq_host_en)
-		mmc->cmdq_ops->enable(mmc);
-#endif
 	return;
 }
 
@@ -4511,13 +4422,11 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 		return 0;
 
 	case MMC_SIGNAL_VOLTAGE_180:
-		/*
-		 * guarantee clock during voltage switch.
-		 */
-		msdc_clk_enable_and_stable(host);
 		/* switch voltage */
-		if (host->power_switch)
-			host->power_switch(host, 1);
+		if (host->power_switch) {
+			if (host->power_switch(host, 1))
+				return -EAGAIN;
+		}
 		/* Clock is gated by HW after CMD11,
 		 * Must keep clock gate 5ms before switch voltage
 		 */
@@ -4532,7 +4441,6 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 		while ((status =
 			MSDC_READ32(MSDC_CFG)) & MSDC_CFG_BV18SDT)
 			;
-		msdc_clk_disable(host);
 		if (status & MSDC_CFG_BV18PSS)
 			return 0;
 
@@ -4607,7 +4515,10 @@ static void msdc_check_data_timeout(struct work_struct *work)
 		msdc_dma_stop(host);
 		msdc_dma_clear(host);
 		msdc_reset_hw(host->id);
-
+		if (host->id == 1) {
+			pr_info("msdc1 err, reset sdcard\n");
+			(void)sdcard_hw_reset(host->mmc);
+		}
 		tmo = jiffies + POLLING_BUSY;
 
 		/* check card state, try to bring back to trans state */
@@ -4656,7 +4567,7 @@ static void msdc_check_data_timeout(struct work_struct *work)
 
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
 		/* clear flag here */
-		host->mmc->is_data_dma = 0;
+		atomic_set(&host->mmc->is_data_dma, 0);
 #endif
 		host->error |= REQ_DAT_ERR;
 	} else {
@@ -4723,7 +4634,7 @@ skip_non_FDE_ERROR_HANDLING:
 			 * Otherwise, CMD only error handling and msdc_irq()'s
 			 * error handling may interfer
 			 */
-			host->mmc->is_data_dma = 0;
+			atomic_set(&host->mmc->is_data_dma, 0);
 
 			/* CQ mode:just set data->error & let mmc layer tune */
 			if (host->mmc->card
@@ -4745,7 +4656,6 @@ skip_non_FDE_ERROR_HANDLING:
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
 skip:
 #endif
-
 			/* FIXME: return as cmd error for retry
 			 * if data CRC error
 			 */
@@ -4756,7 +4666,7 @@ skip:
 
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
 			atomic_set(&host->cq_error_need_stop, 0);
-			host->mmc->is_data_dma = 0;
+			atomic_set(&host->mmc->is_data_dma, 0);
 #endif
 
 			host->error &= ~REQ_DAT_ERR;
@@ -4775,37 +4685,6 @@ skip:
 		complete(&host->xfer_done);
 	}
 }
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static irqreturn_t msdc_cmdq_irq(struct msdc_host *host, u32 intsts)
-{
-	int err = 0;
-	void __iomem *base = host->base;
-
-	if (intsts & MSDC_INT_RSPCRCERR) {
-		err = (unsigned int)-EILSEQ;
-		ERR_MSG("XXX CMD CRC");
-	} else if (intsts & MSDC_INT_CMDTMO) {
-		err = (unsigned int)-ETIMEDOUT;
-		ERR_MSG("XXX CMD TIMEOUT");
-	}
-
-	if (intsts & MSDC_INT_DATCRCERR) {
-		err = (unsigned int)-EILSEQ;
-		ERR_MSG("XXX DATA CRC");
-	} else if (intsts & MSDC_INT_DATTMO) {
-		err = (unsigned int)-ETIMEDOUT;
-		ERR_MSG("XXX DATA TIMEOUT");
-	}
-
-	if (err) {
-		ERR_MSG("err = %d, intsts = 0x%x", err, intsts);
-		MSDC_WRITE32(MSDC_INT, intsts); /* clear interrupts */
-	}
-
-	return cmdq_irq(host->mmc, err);
-}
-#endif
 
 static irqreturn_t msdc_irq(int irq, void *dev_id)
 {
@@ -4833,25 +4712,10 @@ static irqreturn_t msdc_irq(int irq, void *dev_id)
 	if (host->hw->flags & MSDC_SDIO_IRQ)
 		intsts &= inten;
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if (host->mmc->card
-		&& mmc_card_cmdq(host->mmc->card)
-		&& (intsts & MSDC_INT_CMDQ)) {
-		msdc_cmdq_irq(host, intsts);
-		MSDC_WRITE32(MSDC_INT, intsts); /* clear interrupts */
-
-		/* not used, but for coverity */
-		if (host->hw->flags & MSDC_SDIO_IRQ)
-			spin_unlock(&host->sdio_irq_lock);
-
-		return IRQ_HANDLED;
-	}
-#endif
 	/* CMD TO/CRC/RDY polling status in
 	 * msdc_command_resp_polling()
 	 * msdc_irq cannot clear here or cause
-	 * msdc_command_resp_polling()
-	 * SW timeout.
+	 * msdc_command_resp_polling() SW timeout.
 	 */
 	/* don't check cmd status if int not enabled */
 	if (!(inten & cmdsts))
@@ -5089,102 +4953,6 @@ static void msdc_dvfs_kickoff(struct work_struct *work)
 {
 }
 
-/* use for SPM spm_resource_req */
-unsigned int msdc_cg_lock_init;
-unsigned int msdc_cg_cnt;
-spinlock_t msdc_cg_lock;
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-static void msdc_cqhci_post_cqe_halt(struct mmc_host *mmc)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-	void __iomem *base = host->base;
-
-	MSDC_SET_FIELD(MSDC_DMA_CTRL, MSDC_DMA_CTRL_STOP, 1);
-	msdc_reset_hw(host->id);
-}
-
-static void msdc_cqhci_set_busy_timeout(struct mmc_host *mmc, u32 val)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-
-	if (val == 0)
-		val = host->max_busy_timeout_ms;
-
-	msdc_set_busy_timeout_ms(host, val);
-}
-
-static void msdc_cqhci_pre_cqe_enable(struct mmc_host *mmc, bool en)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-	void __iomem *base = host->base;
-
-	if (en) {
-		/* enable busy check */
-		MSDC_SET_BIT32(MSDC_PATCH_BIT1, MSDC_PB1_BUSY_CHECK_SEL);
-		/* default write data / busy timeout 20 * 1000ms */
-		msdc_set_busy_timeout_ms(host, 20 * 1000);
-		/* default read data timeout 100ms */
-		msdc_set_timeout(host, (100 * 1000 * 1000UL), 0);
-	} else {
-		/* disable busy check */
-		MSDC_CLR_BIT32(MSDC_PATCH_BIT1, MSDC_PB1_BUSY_CHECK_SEL);
-		/* switch to PIO mode after cmdq_disable */
-		MSDC_SET_BIT32(MSDC_CFG, MSDC_CFG_PIO);
-	}
-}
-
-static int msdc_cqhci_pre_irq_complete(struct mmc_host *mmc, unsigned int err)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-	void __iomem *base = host->base;
-	int ret = 0;
-	u32 msdc_int, msdc_int_err = MSDC_INT_DATTMO |
-		MSDC_INT_DATCRCERR | MSDC_INT_CMDTMO | MSDC_INT_RSPCRCERR;
-
-	msdc_int = MSDC_READ32(MSDC_INT);
-	if (!err && (msdc_int & msdc_int_err)) {
-		MSDC_WRITE32(MSDC_INT, msdc_int);
-		ret = (unsigned int)-ETIMEDOUT;
-		pr_notice("%s %d: msdc_int = 0x%x, err = %d\n",
-			__func__, __LINE__, msdc_int, err);
-	}
-
-	return ret;
-}
-
-static int msdc_cqhci_reset(struct mmc_host *mmc)
-{
-	struct msdc_host *host = mmc_priv(mmc);
-	struct cmdq_host *cq_host = mmc_cmdq_private(mmc);
-	int ret = 0;
-
-	pr_notice("%s: re-cal timing\n", __func__);
-
-	if (cq_host && cq_host->enabled)
-		pr_notice("WARN: data xf with cqhci enabled\n");
-
-	ret = emmc_execute_dvfs_autok(host,
-		MMC_SEND_TUNING_BLOCK_HS200);
-
-	/* clear flag */
-	host->need_tune = TUNE_NONE;
-
-	return ret;
-}
-
-static const struct cmdq_host_ops msdc_cmdq_ops = {
-	.post_cqe_halt = msdc_cqhci_post_cqe_halt,
-#if (defined(CONFIG_MTK_HW_FDE) || defined(CONFIG_HIE))
-	.crypto_cfg = msdc_cqhci_crypto_cfg,
-#endif
-	.set_data_timeout = msdc_cqhci_set_busy_timeout,
-	.pre_cqe_enable = msdc_cqhci_pre_cqe_enable,
-	.pre_irq_complete = msdc_cqhci_pre_irq_complete,
-	.reset = msdc_cqhci_reset,
-};
-#endif
-
 static int msdc_drv_probe(struct platform_device *pdev)
 {
 	struct mmc_host *mmc = NULL;
@@ -5198,6 +4966,12 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (!mmc)
 		return -ENOMEM;
 
+	ret = mmc_regulator_get_supply(mmc);
+	if (ret) {
+		mmc_free_host(mmc);
+		return ret;
+	}
+
 	ret = msdc_dt_init(pdev, mmc);
 	if (ret) {
 		mmc_free_host(mmc);
@@ -5210,9 +4984,12 @@ static int msdc_drv_probe(struct platform_device *pdev)
 
 	/* Set host parameters to mmc */
 	mmc->ops        = &mt_msdc_ops;
-	mmc->f_min      = HOST_MIN_MCLK;
-	mmc->f_max      = HOST_MAX_MCLK;
 	mmc->ocr_avail  = MSDC_OCR_AVAIL;
+	/* set clock when dts is not defined */
+	if (!mmc->f_min)
+		mmc->f_min = HOST_MIN_MCLK;
+	if (!mmc->f_max)
+		mmc->f_max = HOST_MAX_MCLK;
 
 	if ((hw->flags & MSDC_SDIO_IRQ) || (hw->flags & MSDC_EXT_SDIO_IRQ))
 		mmc->caps |= MMC_CAP_SDIO_IRQ;  /* yes for sdio */
@@ -5225,9 +5002,10 @@ static int msdc_drv_probe(struct platform_device *pdev)
 
 	mmc->caps |= MMC_CAP_ERASE;
 
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if (check_enable_cqe())
-		mmc->caps2 |= MMC_CAP2_CQE;
+#ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
+	if (host->hw->host_function == MSDC_EMMC)
+		mmc->caps2 |= MMC_CAP2_SWCQ;
+	msdc_crypto_init_vops(mmc);
 #endif
 
 	/* If 0  < mmc->max_busy_timeout < cmd.busy_timeout,
@@ -5254,23 +5032,6 @@ static int msdc_drv_probe(struct platform_device *pdev)
 
 	host->dma_mask          = DMA_BIT_MASK(36);
 	mmc_dev(mmc)->dma_mask  = &host->dma_mask;
-
-#ifdef CONFIG_MTK_EMMC_HW_CQ
-	if ((host->hw->host_function == MSDC_EMMC)
-		&& (host->mmc->caps2 & MMC_CAP2_CQE)) {
-		host->cq_host = cmdq_pltfm_init(pdev);
-		host->cq_host->caps |= CMDQ_TASK_DESC_SZ_128;
-		host->cq_host->caps |= CMDQ_CAP_CRYPTO_SUPPORT;
-		host->cq_host->mmio = base + 0x800;
-		cmdq_init(host->cq_host, mmc, true);
-		host->cq_host->ops = &msdc_cmdq_ops;
-		host->cq_host->mmc->max_segs = 128;
-		/* cqhci 16bit length */
-		/* 0 size, means 65536 so we don't have to -1 here */
-		host->cq_host->mmc->max_seg_size = 64 * 1024;
-		host->cq_host->mmc->card = host->mmc->card;
-	}
-#endif
 
 #ifndef FPGA_PLATFORM
 	/* FIX ME, consider to move it into msdc_io.c */
@@ -5316,9 +5077,12 @@ static int msdc_drv_probe(struct platform_device *pdev)
 			&host->dma.bd_addr, GFP_KERNEL);
 	if (!host->dma.bd)
 		return -ENOMEM;
-	host->pio_kaddr = kmalloc(DIV_ROUND_UP(MAX_SGMT_SZ, PAGE_SIZE) *
+	host->pio_kaddr = kmalloc_array(DIV_ROUND_UP(MAX_SGMT_SZ, PAGE_SIZE),
 		sizeof(ulong), GFP_KERNEL);
-	WARN_ON(!host->pio_kaddr);
+	if (!host->pio_kaddr) {
+		pr_notice("[MSDC%d]alloc memory fail!\n", host->id);
+		return -ENOMEM;
+	}
 	msdc_init_gpd_bd(host, &host->dma);
 	mtk_msdc_host[host->id] = host;
 
@@ -5329,9 +5093,13 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	host->need_tune	= TUNE_NONE;
 	host->err_cmd = -1;
 
-	if (host->hw->host_function == MSDC_SDIO)
-		wakeup_source_init(&host->trans_lock, "MSDC Transfer Lock");
-
+	if (host->hw->host_function == MSDC_SDIO) {
+		host->trans_lock = wakeup_source_register(NULL, "MSDC Transfer Lock");
+		if (!host->trans_lock) {
+			pr_info("MSDC_SDIO register wakeup_source fail!");
+			return -1;
+		}
+	}
 	INIT_DELAYED_WORK(&host->data_timeout_work, msdc_check_data_timeout);
 	INIT_DELAYED_WORK(&host->work_init, msdc_add_host);
 	INIT_DELAYED_WORK(&host->remove_card, msdc_remove_card);
@@ -5339,7 +5107,6 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	spin_lock_init(&host->lock);
 	spin_lock_init(&host->reg_lock);
 	spin_lock_init(&host->remove_bad_card);
-	spin_lock_init(&host->cmd_dump_lock);
 	spin_lock_init(&host->sdio_irq_lock);
 
 #ifdef CONFIG_MTK_EMMC_CQ_SUPPORT
@@ -5394,12 +5161,8 @@ static int msdc_drv_probe(struct platform_device *pdev)
 		}
 	}
 
-	/* init spinlock for SPM */
-	if (msdc_cg_lock_init == 0) {
-		msdc_cg_lock_init = 1;
-		spin_lock_init(&msdc_cg_lock);
-		msdc_cg_cnt = 2;
-	}
+	pm_qos_add_request(&host->msdc_pm_qos_req,
+		PM_QOS_CPU_DMA_LATENCY, PM_QOS_DEFAULT_VALUE);
 
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
@@ -5412,16 +5175,8 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	msdc_dump_clock_sts(NULL, 0, NULL, host);
 #endif
 
-#ifdef CONFIG_HIE
-	msdc_hie_register(host);
-#endif
-
-	if (host->hw->host_function == MSDC_EMMC) {
-#ifdef CONFIG_PWR_LOSS_MTK_TEST
-		msdc_proc_emmc_create();
-#endif
+	if (host->hw->host_function == MSDC_EMMC)
 		msdc_debug_proc_init_bootdevice();
-	}
 
 	return 0;
 
@@ -5444,15 +5199,15 @@ static int msdc_drv_remove(struct platform_device *pdev)
 #ifndef FPGA_PLATFORM
 	/* clock unprepare */
 	if (host->clk_ctl)
-		clk_unprepare(host->clk_ctl);
+		clk_disable_unprepare(host->clk_ctl);
 	if (host->hclk_ctl)
-		clk_unprepare(host->hclk_ctl);
-#ifdef CONFIG_MTK_HW_FDE
+		clk_disable_unprepare(host->hclk_ctl);
+#if defined(CONFIG_MTK_HW_FDE) || defined(CONFIG_MMC_CRYPTO)
 	if (host->aes_clk_ctl)
-		clk_unprepare(host->aes_clk_ctl);
+		clk_disable_unprepare(host->aes_clk_ctl);
 #endif
 #endif
-
+	pm_qos_remove_request(&host->msdc_pm_qos_req);
 	pm_runtime_disable(&pdev->dev);
 	mmc_remove_host(host->mmc);
 
@@ -5476,21 +5231,19 @@ static int msdc_drv_remove(struct platform_device *pdev)
 static int msdc_runtime_suspend(struct device *dev)
 {
 	struct msdc_host *host = dev_get_drvdata(dev);
-#ifndef CONFIG_MTK_MSDC_BRING_UP_BYPASS
-	unsigned long flags;
-#endif
 
 	/* mclk = 0 means core layer suspend has disabled clk. */
 	if (host->mclk)
 		msdc_clk_disable(host);
 
-#ifndef CONFIG_MTK_MSDC_BRING_UP_BYPASS
-	spin_lock_irqsave(&msdc_cg_lock, flags);
-	msdc_cg_cnt--;
-	if (msdc_cg_cnt == 0)
-		spm_resource_req(SPM_RESOURCE_USER_MSDC, SPM_RESOURCE_RELEASE);
-	spin_unlock_irqrestore(&msdc_cg_lock, flags);
-#endif
+	clk_disable_unprepare(host->clk_ctl);
+	if (host->aes_clk_ctl)
+		clk_disable_unprepare(host->aes_clk_ctl);
+	if (host->hclk_ctl)
+		clk_disable_unprepare(host->hclk_ctl);
+
+	pm_qos_update_request(&host->msdc_pm_qos_req,
+		PM_QOS_DEFAULT_VALUE);
 
 	return 0;
 }
@@ -5498,20 +5251,28 @@ static int msdc_runtime_suspend(struct device *dev)
 static int msdc_runtime_resume(struct device *dev)
 {
 	struct msdc_host *host = dev_get_drvdata(dev);
+	struct arm_smccc_res res;
 
-#ifndef CONFIG_MTK_MSDC_BRING_UP_BYPASS
-	unsigned long flags;
+	pm_qos_update_request(&host->msdc_pm_qos_req, 0);
 
-	spin_lock_irqsave(&msdc_cg_lock, flags);
-	msdc_cg_cnt++;
-	if (msdc_cg_cnt == 1)
-		spm_resource_req(SPM_RESOURCE_USER_MSDC, SPM_RESOURCE_ALL);
-	spin_unlock_irqrestore(&msdc_cg_lock, flags);
-#endif
+	(void)clk_prepare_enable(host->clk_ctl);
+	if (host->aes_clk_ctl)
+		(void)clk_prepare_enable(host->aes_clk_ctl);
+	if (host->hclk_ctl)
+		(void)clk_prepare_enable(host->hclk_ctl);
 
 	/* mclk = 0 means core layer resume will enable clk later. */
 	if (host->mclk)
 		msdc_clk_enable_and_stable(host);
+
+	/*
+	 * 1: MSDC_AES_CTL_INIT
+	 * 4: cap_id, no-meaning
+	 * 1: cfg_id, we choose the second cfg group
+	 */
+	if (host->mmc->caps2 & MMC_CAP2_CRYPTO)
+		arm_smccc_smc(MTK_SIP_KERNEL_HW_FDE_MSDC_CTL,
+			1, 4, 1, 0, 0, 0, 0, &res);
 
 	return 0;
 }
@@ -5529,7 +5290,7 @@ static int msdc_suspend(struct device *dev)
 	ret = msdc_runtime_suspend(dev);
 
 out:
-#if (defined(CONFIG_MTK_HW_FDE) || defined(CONFIG_HIE)) \
+#if defined(CONFIG_MTK_HW_FDE) \
 	&& !defined(CONFIG_MTK_HW_FDE_AES)
 	host->is_crypto_init = false;
 #endif

@@ -1,18 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
-#include <mtk_lpae.h>
 
 #ifdef DFT_TAG
 #undef DFT_TAG
@@ -116,8 +107,6 @@ static int hal_tx_dma_dump_reg(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 			       enum _ENUM_BTIF_REG_ID_ flag);
 static int is_tx_dma_irq_finish_done(struct _MTK_DMA_INFO_STR_ *p_dma_info);
 static int _btif_dma_dump_dbg_reg(void);
-static void hal_btif_tx_dma_vff_set_for_4g(void);
-static void hal_btif_rx_dma_vff_set_for_4g(void);
 
 /*****************************************************************************
  * FUNCTION
@@ -160,6 +149,11 @@ static void hal_dma_set_default_setting(enum _ENUM_DMA_DIR_ dma_dir)
 	struct device_node *node = NULL;
 	unsigned int irq_info[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
 	unsigned int phy_base;
+
+	if (!g_btif[0].private_data) {
+		BTIF_INFO_FUNC("g_btif[0].private_data is NULL");
+		return;
+	}
 
 	if (dma_dir == DMA_DIR_RX) {
 		node = ((struct device *)(g_btif[0].private_data))->of_node;
@@ -407,7 +401,7 @@ int hal_btif_dma_clk_ctrl(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 int hal_btif_dma_hw_init(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 {
 	int i_ret = 0;
-	unsigned int dat = 0;
+	unsigned int dat = 0, count = 0;
 	unsigned long base = p_dma_info->base;
 	unsigned long addr_h = 0;
 	struct _DMA_VFIFO_ *p_vfifo = p_dma_info->p_vfifo;
@@ -422,16 +416,25 @@ int hal_btif_dma_hw_init(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 		BTIF_SET_BIT(RX_DMA_RST(base), DMA_WARM_RST);
 		do {
 			dat = BTIF_READ32(RX_DMA_EN(base));
-		} while (0x01 & dat);
+			if ((0x01 & dat) == 0)
+				break;
+			udelay(100);
+			count++;
+		} while (count < 10);
+
+		/* If soft reset is failed, do hard reset. */
+		if (count >= 10) {
+			BTIF_SET_BIT(RX_DMA_RST(base), DMA_HARD_RST);
+			BTIF_CLR_BIT(RX_DMA_RST(base), DMA_HARD_RST);
+			BTIF_INFO_FUNC("RX dma hard reset\n");
+		}
+
 		/*write vfifo base address to VFF_ADDR*/
 		btif_reg_sync_writel(p_vfifo->phy_addr, RX_DMA_VFF_ADDR(base));
-		if (enable_4G())
-			hal_btif_rx_dma_vff_set_for_4g();
-		else {
-			addr_h = p_vfifo->phy_addr >> 16;
-			addr_h = addr_h >> 16;
-			btif_reg_sync_writel(addr_h, RX_DMA_VFF_ADDR_H(base));
-		}
+		addr_h = p_vfifo->phy_addr >> 16;
+		addr_h = addr_h >> 16;
+		btif_reg_sync_writel(addr_h, RX_DMA_VFF_ADDR_H(base));
+
 		/*write vfifo length to VFF_LEN*/
 		btif_reg_sync_writel(p_vfifo->vfifo_size, RX_DMA_VFF_LEN(base));
 		/*write wpt to VFF_WPT*/
@@ -455,16 +458,25 @@ int hal_btif_dma_hw_init(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 		BTIF_SET_BIT(TX_DMA_RST(base), DMA_WARM_RST);
 		do {
 			dat = BTIF_READ32(TX_DMA_EN(base));
-		} while (0x01 & dat);
+			if ((0x01 & dat) == 0)
+				break;
+			udelay(100);
+			count++;
+		} while (count < 10);
+
+		/* If soft reset is failed, do hard reset. */
+		if (count >= 10) {
+			BTIF_SET_BIT(TX_DMA_RST(base), DMA_HARD_RST);
+			BTIF_CLR_BIT(TX_DMA_RST(base), DMA_HARD_RST);
+			BTIF_INFO_FUNC("TX dma hard reset\n");
+		}
+
 /*write vfifo base address to VFF_ADDR*/
 		btif_reg_sync_writel(p_vfifo->phy_addr, TX_DMA_VFF_ADDR(base));
-		if (enable_4G())
-			hal_btif_tx_dma_vff_set_for_4g();
-		else {
-			addr_h = p_vfifo->phy_addr >> 16;
-			addr_h = addr_h >> 16;
-			btif_reg_sync_writel(addr_h, TX_DMA_VFF_ADDR_H(base));
-		}
+		addr_h = p_vfifo->phy_addr >> 16;
+		addr_h = addr_h >> 16;
+		btif_reg_sync_writel(addr_h, TX_DMA_VFF_ADDR_H(base));
+
 /*write vfifo length to VFF_LEN*/
 		btif_reg_sync_writel(p_vfifo->vfifo_size, TX_DMA_VFF_LEN(base));
 /*write wpt to VFF_WPT*/
@@ -731,7 +743,7 @@ static int is_tx_dma_irq_finish_done(struct _MTK_DMA_INFO_STR_ *p_dma_info)
  *****************************************************************************/
 int hal_tx_dma_irq_handler(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 {
-#define MAX_CONTINIOUS_TIMES 512
+#define MAX_CONTINUOUS_TIMES 512
 	unsigned int i_ret = -1;
 	unsigned int valid_size = 0;
 	unsigned int vff_len = 0;
@@ -762,13 +774,13 @@ int hal_tx_dma_irq_handler(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 	if ((valid_size > 0) && (valid_size < 8)) {
 		i_ret = _tx_dma_flush(p_dma_info);
 		flush_irq_counter++;
-		if (flush_irq_counter >= MAX_CONTINIOUS_TIMES) {
+		if (flush_irq_counter >= MAX_CONTINUOUS_TIMES) {
 			do_gettimeofday(&end_timer);
 /*
  * when btif tx fifo cannot accept any data and counts of bytes left
  * in tx vfifo < 8 for a while
  * we assume that btif cannot send data for a long time
- * in order not to generate interrupt continiously,
+ * in order not to generate interrupt continuously,
  * which may effect system's performance.
  * we clear tx flag and disable btif tx interrupt
  */
@@ -781,7 +793,7 @@ int hal_tx_dma_irq_handler(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 			    ("*************ERROR, ERROR, ERROR************\n");
 			BTIF_ERR_FUNC(
 			     "Tx happened %d times, between %ld.%ld and %ld.%ld\n",
-			     MAX_CONTINIOUS_TIMES, start_timer.tv_sec,
+			     MAX_CONTINUOUS_TIMES, start_timer.tv_sec,
 			     start_timer.tv_usec, end_timer.tv_sec,
 			     end_timer.tv_usec);
 		}
@@ -792,12 +804,6 @@ int hal_tx_dma_irq_handler(struct _MTK_DMA_INFO_STR_ *p_dma_info)
 /*vFIFO data has been read by DMA controller, just disable tx dma's irq*/
 		i_ret = hal_btif_dma_ier_ctrl(p_dma_info, false);
 	} else {
-#if 0
-		BTIF_ERR_FUNC
-		    ("**********************WARNING************************\n");
-		BTIF_ERR_FUNC("invalid irq condition, dump register\n");
-		hal_dma_dump_reg(p_dma_info, REG_ALL);
-#endif
 		BTIF_DBG_FUNC
 		    ("superious IRQ:vff_len(%d),valid_size(%d),left_len(%d)\n",
 		     vff_len, valid_size, left_len);
@@ -874,9 +880,7 @@ int hal_dma_send_data(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 		       p_data, len_to_send - tail_len);
 /*make sure all data write to memory area tx vfifo locates*/
 		mb();
-#ifdef CONFIG_ARM64
-		__dma_flush_area((void *)p_buf, buf_len);
-#endif
+
 /*calculate WPT*/
 		wpt = wpt + len_to_send - vff_size;
 		last_wpt_wrap ^= DMA_WPT_WRAP;
@@ -885,9 +889,7 @@ int hal_dma_send_data(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 		       p_data, len_to_send);
 /*make sure all data write to memory area tx vfifo locates*/
 		mb();
-#ifdef CONFIG_ARM64
-		__dma_flush_area((void *)p_buf, buf_len);
-#endif
+
 /*calculate WPT*/
 		wpt += len_to_send;
 	}
@@ -1304,9 +1306,7 @@ int hal_dma_dump_reg(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 		     enum _ENUM_BTIF_REG_ID_ flag)
 {
 	unsigned int i_ret = -1;
-#ifdef CONFIG_MTK_GIC_V3_EXT
-	mt_irq_dump_status(p_dma_info->p_irq->irq_id);
-#endif
+
 	if (p_dma_info->dir == DMA_DIR_TX)
 		i_ret = hal_tx_dma_dump_reg(p_dma_info, flag);
 	else if (p_dma_info->dir == DMA_DIR_RX)
@@ -1437,65 +1437,7 @@ int hal_dma_receive_data(struct _MTK_DMA_INFO_STR_ *p_dma_info,
 
 int _btif_dma_dump_dbg_reg(void)
 {
-#if 0
-	static struct _MTK_BTIF_DMA_REG_DMP_DBG_ g_dma_dbg_regs[] = {
-		{0x10201180, 0x0},
-		{0x10201184, 0x0},
-		{0x10201188, 0x0},
-		{0x1020118C, 0x0},
-		{0x10201190, 0x0},
-		{0x1000320C, 0x0},
-		{0x10003210, 0x0},
-		{0x10003214, 0x0},
-	};
-
-	int i = 0;
-	char *addr1 = NULL;
-	char *addr2 = NULL;
-
-	int array_num = ARRAY_SIZE(g_dma_dbg_regs)
-
-	addr1 = ioremap(g_dma_dbg_regs[0].reg_addr, 0x20);
-	if (addr1) {
-		for (i = 0; i < 5; i++)
-			g_dma_dbg_regs[i].reg_val =
-					readl((unsigned int)(addr1 + i*4));
-		iounmap(addr1);
-	}
-
-	addr2 = ioremap(g_dma_dbg_regs[5].reg_addr, 0x10);
-	if (addr2) {
-		g_dma_dbg_regs[5].reg_val = readl((unsigned int)(addr2));
-		g_dma_dbg_regs[6].reg_val = readl((unsigned int)(addr2+4));
-		g_dma_dbg_regs[7].reg_val = readl((unsigned int)(addr2+8));
-		iounmap(addr2);
-	}
-
-	for (i = 0; i < array_num; i++)
-		BTIF_INFO_FUNC("<reg, val>-<0x%lx, 0x%08x>\n",
-				g_dma_dbg_regs[i].reg_addr,
-				g_dma_dbg_regs[i].reg_val);
-#endif
 	return 0;
-}
-
-static void hal_btif_tx_dma_vff_set_for_4g(void)
-{
-	BTIF_DBG_FUNC("Set btif tx_vff_addr bit29\n");
-	BTIF_SET_BIT(TX_DMA_VFF_ADDR_H(mtk_btif_tx_dma.base),
-			DMA_VFF_BIT29_OFFSET);
-	BTIF_DBG_FUNC("Dump value of bit29 0x%lx:(0x%x)\n",
-			TX_DMA_VFF_ADDR_H(mtk_btif_tx_dma.base),
-			BTIF_READ32(TX_DMA_VFF_ADDR_H(mtk_btif_tx_dma.base)));
-}
-static void hal_btif_rx_dma_vff_set_for_4g(void)
-{
-	BTIF_DBG_FUNC("Set btif rx_vff_addr bit29\n");
-	BTIF_SET_BIT(RX_DMA_VFF_ADDR_H(mtk_btif_rx_dma.base),
-			DMA_VFF_BIT29_OFFSET);
-	BTIF_DBG_FUNC("Dump value of bit29 0x%lx:(0x%x)\n",
-			RX_DMA_VFF_ADDR_H(mtk_btif_rx_dma.base),
-			BTIF_READ32(RX_DMA_VFF_ADDR_H(mtk_btif_rx_dma.base)));
 }
 
 /*****************************************************************************
@@ -1566,9 +1508,11 @@ int hal_rx_dma_lock(bool enable)
 {
 	static unsigned long flag;
 
-	if (enable)
-		spin_lock_irqsave(&(g_clk_cg_spinlock), flag);
+	if (enable) {
+		if (!spin_trylock_irqsave(&g_clk_cg_spinlock, flag))
+			return E_BTIF_FAIL;
+	}
 	else
-		spin_unlock_irqrestore(&(g_clk_cg_spinlock), flag);
+		spin_unlock_irqrestore(&g_clk_cg_spinlock, flag);
 	return 0;
 }

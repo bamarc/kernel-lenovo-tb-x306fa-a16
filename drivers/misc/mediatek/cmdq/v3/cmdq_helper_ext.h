@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #ifndef __CMDQ_HELPER_EXT_H__
@@ -21,11 +13,9 @@
 
 #include "cmdq_def.h"
 
-#ifdef CMDQ_AEE_READY
+#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
-
-/* #define CMDQ_TIMER_ENABLE */
 
 #define CMDQ_EVENT_ENUM cmdq_event
 
@@ -50,17 +40,9 @@ enum TASK_STATE_ENUM {
 #define CMDQ_DELAY_RELEASE_RESOURCE_MS (1000)
 
 #define CMDQ_THREAD_SEC_PRIMARY_DISP	(CMDQ_MIN_SECURE_THREAD_ID)
-
-#if IS_ENABLED(CONFIG_MACH_MT6779)
 #define CMDQ_THREAD_SEC_SUB_DISP	(CMDQ_MIN_SECURE_THREAD_ID + 1)
 #define CMDQ_THREAD_SEC_MDP		(CMDQ_MIN_SECURE_THREAD_ID + 2)
 #define CMDQ_THREAD_SEC_ISP		(CMDQ_MIN_SECURE_THREAD_ID + 3)
-#else
-/* for only 16 thread case mt6761 isp share second disp */
-#define CMDQ_THREAD_SEC_SUB_DISP	(CMDQ_MIN_SECURE_THREAD_ID + 1)
-#define CMDQ_THREAD_SEC_ISP		(CMDQ_MIN_SECURE_THREAD_ID + 1)
-#define CMDQ_THREAD_SEC_MDP		(CMDQ_MIN_SECURE_THREAD_ID + 2)
-#endif
 
 /* max count of input */
 #define CMDQ_MAX_COMMAND_SIZE		(0x80000000)
@@ -95,16 +77,16 @@ do {			\
 
 #define CMDQ_MSG(string, args...) \
 do {			\
-if (cmdq_core_should_print_msg()) { \
-	pr_notice("[CMDQ]"string, ##args); \
-}			\
+	if (cmdq_core_should_print_msg()) { \
+		pr_notice("[CMDQ]"string, ##args); \
+	} \
 } while (0)
 
 #define CMDQ_VERBOSE(string, args...) \
-do {			\
-if (cmdq_core_should_print_msg()) { \
-	pr_debug("[CMDQ]"string, ##args); \
-}			\
+do { \
+	if (cmdq_core_should_print_msg()) { \
+		pr_debug("[CMDQ]"string, ##args); \
+	} \
 } while (0)
 
 
@@ -120,12 +102,14 @@ if (status < 0)		\
 	break;			\
 }
 
-#ifdef CMDQ_AEE_READY
+#if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #define CMDQ_AEE_EX(DB_OPTs, tag, string, args...) \
 {		\
 do {			\
 	char dispatchedTag[50]; \
-	snprintf(dispatchedTag, 50, "CRDISPATCH_KEY:%s", tag); \
+	int len = snprintf(dispatchedTag, 50, "CRDISPATCH_KEY:%s", tag); \
+	if (len >= 50) \
+		pr_debug("%s:%d len:%d over 50\n", __func__, __LINE__, len); \
 	pr_notice("[CMDQ][AEE]"string, ##args); \
 	cmdq_core_save_first_dump("[CMDQ][AEE]"string, ##args); \
 	cmdq_core_turnoff_first_dump(); \
@@ -147,7 +131,9 @@ do { \
 {		\
 do {			\
 	char dispatchedTag[50]; \
-	snprintf(dispatchedTag, 50, "CRDISPATCH_KEY:%s", tag); \
+	int len = snprintf(dispatchedTag, 50, "CRDISPATCH_KEY:%s", tag); \
+	if (len >= 50) \
+		pr_debug("%s:%d len:%d over 50\n", __func__, __LINE__, len); \
 	pr_debug("[CMDQ][AEE] AEE not READY!!!"); \
 	pr_debug("[CMDQ][AEE]"string, ##args); \
 	cmdq_core_save_first_dump("[CMDQ][AEE]"string, ##args); \
@@ -190,7 +176,7 @@ do {if (cmdq_core_met_enabled()) met_tag_oneshot(args);	\
 #define CMDQ_PROF_ONESHOT(args...)
 #endif
 
-#ifdef CMDQ_PROFILE_MMP
+#if IS_ENABLED(CMDQ_MMPROFILE_SUPPORT)
 #define CMDQ_PROF_MMP(args...)\
 {\
 do {if (1) mmprofile_log_ex(args); } while (0);	\
@@ -361,6 +347,7 @@ enum CMDQ_PROFILE_LEVEL {
 	CMDQ_PROFILE_OFF = 0,
 	CMDQ_PROFILE_MET = 1,
 	CMDQ_PROFILE_FTRACE = 2,
+	CMDQ_PROFILE_EXEC = 3,
 
 	CMDQ_PROFILE_MAX	/* ALWAYS keep at the end */
 };
@@ -551,6 +538,7 @@ struct WriteAddrStruct {
 	void *va;
 	dma_addr_t pa;
 	pid_t user;
+	bool pool;
 };
 
 /* resource unit between each module */
@@ -648,13 +636,6 @@ struct DumpCommandBufferStruct {
 };
 
 /* TODO: add stress support */
-#if 0
-typedef void (*cmdqStressCallback)(struct TaskStruct *task, s32 thread);
-
-struct StressContextStruct {
-	cmdqStressCallback exec_suspend;
-};
-#endif
 
 struct cmdq_event_table {
 	u16 event;	/* cmdq event enum value */
@@ -729,6 +710,7 @@ struct cmdqRecStruct {
 
 	/* task executing data */
 	atomic_t exec;
+	atomic_t wait_protect;
 	enum TASK_STATE_ENUM state;	/* task life cycle */
 	s32 thread;
 	enum cmdq_thread_dispatch thd_dispatch;
@@ -761,8 +743,6 @@ struct cmdqRecStruct {
 	cmdq_core_handle_cb unprepare;
 	cmdq_core_handle_cb stop;
 
-	struct cmdq_timeout_info *timeout_info;
-
 	/* debug information */
 	u32 error_irq_pc;
 	bool dumpAllocTime;	/* flag to print static info to kernel log. */
@@ -789,32 +769,12 @@ struct cmdqRecStruct {
 	void *sec_client_meta;
 	enum cmdq_sec_rec_meta_type sec_meta_type;
 	u32 sec_meta_size;
-
-	u32 check_list_del;
 };
 
 /* TODO: add controller support */
 struct cmdq_controller {
-#if 0
-	s32 (*compose)(struct cmdqCommandStruct *desc,
-		struct TaskStruct *task);
-	s32 (*copy_command)(struct cmdqCommandStruct *desc,
-		struct TaskStruct *task);
-#endif
 	s32 (*get_thread_id)(s32 scenario);
 	s32 (*handle_wait_result)(struct cmdqRecStruct *handle, s32 thread);
-#if 0
-	s32 (*execute_prepare)(struct TaskStruct *task, s32 thread);
-	s32 (*execute)(struct TaskStruct *task, s32 thread);
-	s32 (*handle_wait_result)(struct TaskStruct *task, s32 thread,
-		s32 wait_ret);
-	void (*free_buffer)(struct TaskStruct *task);
-	void (*append_command)(struct TaskStruct *task, u32 arg_a, u32 arg_b);
-	void (*dump_err_buffer)(const struct TaskStruct *task, u32 *hwpc);
-	void (*dump_summary)(const struct TaskStruct *task, s32 thread,
-		const struct TaskStruct **ngtask_out,
-		struct NGTaskInfoStruct **nginfo_out);
-#endif
 	bool change_jump;
 };
 
@@ -828,6 +788,7 @@ u32 cmdq_event_get_table_size(void);
 /* CMDQ core feature functions */
 
 bool cmdq_core_check_user_valid(void *src, u32 size);
+bool cmdq_core_check_pkt_valid(struct cmdq_pkt *pkt);
 
 void cmdq_core_deinit_group_cb(void);
 
@@ -870,6 +831,7 @@ bool cmdq_core_aee_enable(void);
 void cmdq_core_set_aee(bool enable);
 
 bool cmdq_core_ftrace_enabled(void);
+bool cmdq_core_profile_exec_enabled(void);
 void cmdq_long_string_init(bool force, char *buf, u32 *offset, s32 *max_size);
 void cmdq_long_string(char *buf, u32 *offset, s32 *max_size,
 	const char *string, ...);
@@ -891,13 +853,14 @@ void cmdq_core_reset_first_dump(void);
 
 /* cmdq_core_save_first_dump - save a CMDQ first error dump to file */
 s32 cmdq_core_save_first_dump(const char *string, ...);
-const char *cmdq_core_query_first_err_mod(void);
 
 /* Allocate/Free HW use buffer, e.g. command buffer forCMDQ HW */
 void *cmdq_core_alloc_hw_buffer_clt(struct device *dev, size_t size,
-	dma_addr_t *dma_handle, const gfp_t flag, enum CMDQ_CLT_ENUM clt);
+	dma_addr_t *dma_handle, const gfp_t flag, enum CMDQ_CLT_ENUM clt,
+	bool *pool);
 void cmdq_core_free_hw_buffer_clt(struct device *dev, size_t size,
-	void *cpu_addr, dma_addr_t dma_handle, enum CMDQ_CLT_ENUM clt);
+	void *cpu_addr, dma_addr_t dma_handle, enum CMDQ_CLT_ENUM clt,
+	bool pool);
 void *cmdq_core_alloc_hw_buffer(struct device *dev,
 	size_t size, dma_addr_t *dma_handle, const gfp_t flag);
 void cmdq_core_free_hw_buffer(struct device *dev, size_t size,
@@ -1045,6 +1008,8 @@ s32 cmdq_pkt_flush_async_ex(struct cmdqRecStruct *handle,
 	CmdqAsyncFlushCB cb, u64 user_data, bool auto_release);
 
 s32 cmdq_pkt_stop(struct cmdqRecStruct *handle);
+
+void cmdq_core_dump_active(void);
 
 /* mailbox helper functions */
 

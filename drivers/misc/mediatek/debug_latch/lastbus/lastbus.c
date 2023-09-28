@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -62,7 +54,8 @@ static ssize_t lastbus_dump_show(struct device_driver *driver, char *buf)
 	return strlen(buf);
 }
 
-DRIVER_ATTR(lastbus_dump, 0444, lastbus_dump_show, NULL);
+DRIVER_ATTR_RO(lastbus_dump);
+
 
 
 
@@ -94,7 +87,7 @@ static ssize_t infra_event_show(struct device_driver *driver, char *buf)
 }
 
 
-DRIVER_ATTR(infra_event, 0644, infra_event_show, infra_event_store);
+DRIVER_ATTR_RW(infra_event);
 
 
 static ssize_t
@@ -126,7 +119,7 @@ static ssize_t lastbus_timeout_show(struct device_driver *driver, char *buf)
 }
 
 
-DRIVER_ATTR(lastbus_timeout, 0644, lastbus_timeout_show, lastbus_timeout_store);
+DRIVER_ATTR_RW(lastbus_timeout);
 
 
 static ssize_t
@@ -158,7 +151,7 @@ static ssize_t peri_event_show(struct device_driver *driver, char *buf)
 }
 
 
-DRIVER_ATTR(peri_event, 0644, peri_event_show, peri_event_store);
+DRIVER_ATTR_RW(peri_event);
 
 
 

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef _H_DDP_LOG_
@@ -102,7 +94,10 @@
 #define DDPAEE(string, args...)						\
 	do {								\
 		char str[200];						\
-		snprintf(str, 199, "DDP:"string, ##args);		\
+		int n;							\
+		n = snprintf(str, 199, "DDP:"string, ##args);		\
+		if (n < 0 || n >= 199)					\
+			pr_info("DDP copy str error\n");		\
 		aee_kernel_warning_api(__FILE__, __LINE__,		\
 			DB_OPT_DEFAULT | DB_OPT_MMPROFILE_BUFFER, str, \
 			string, ##args);	\

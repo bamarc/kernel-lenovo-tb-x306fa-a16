@@ -1,24 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/delay.h>
 #include <linux/math64.h>
 #include <linux/pm_qos.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/spinlock.h>
 #include <linux/timekeeping.h>
 #include <linux/tick.h>
-
 #include <mtk_idle.h>
 
 #include <mtk_mcdi.h>
@@ -40,7 +31,7 @@
 #define GET_STATE_RES(cpu, state) ({					\
 		unsigned int res = 0;					\
 									\
-		if ((state) < NF_MCDI_STATE)				\
+		if (((state) >= 0) && ((state) < NF_MCDI_STATE))	\
 			res = (mcdi_state_tbl_get(cpu))			\
 				->states[state].target_residency;	\
 		res;							\
@@ -288,6 +279,8 @@ static bool remain_sleep_residency_allowable(unsigned int cpu_mask, int state)
 
 	if (!mcdi_cluster.chk_res_each_core)
 		return true;
+	if ((state < 0) || (state >= CPUIDLE_STATE_MAX))
+		return true;
 
 	mcdi_cluster.chk_res_cnt++;
 
@@ -322,15 +315,6 @@ static bool remain_sleep_residency_allowable(unsigned int cpu_mask, int state)
 
 			mcdi_cluster.chk_res_fail++;
 			spin_unlock_irqrestore(&mcdi_cluster_spin_lock, flags);
-#if 0
-			pr_info("[MCDI] cpu%d, entry:%llu curr:%llu next:%u, remain:%llu dur:%llu\n",
-				i,
-				sta->enter_time_us,
-				curr_time_us,
-				sta->next_timer_us,
-				remain_sleep_us,
-				curr_time_us - sta->enter_time_us);
-#endif
 			return false;
 		}
 	}
@@ -500,7 +484,7 @@ int any_core_deepidle_sodi_check(int cpu)
 
 	if (!is_anycore_dpidle_sodi_state(state)) {
 		release_last_core_prot();
-		trace_mtk_idle_select_rcuidle(cpu, mtk_idle_state);
+		/* trace_mtk_idle_select_rcuidle(cpu, mtk_idle_state); */
 	}
 
 	return state;
@@ -587,11 +571,11 @@ int mcdi_governor_select(int cpu, int cluster_idx)
 		if (tbl->states[MCDI_STATE_CLUSTER_OFF + 1].exit_latency
 				< latency_req) {
 
-			trace_check_anycore_rcuidle(cpu, 1, -1);
+			/* trace_check_anycore_rcuidle(cpu, 1, -1); */
 
 			select_state = any_core_deepidle_sodi_check(cpu);
 
-			trace_check_anycore_rcuidle(cpu, 0, select_state);
+			/* trace_check_anycore_rcuidle(cpu, 0, select_state); */
 
 		} else {
 			any_core_cpu_cond_inc(LATENCY_CNT);
@@ -707,19 +691,6 @@ void mcdi_avail_cpu_cluster_update(void)
 	spin_unlock_irqrestore(&mcdi_gov_spin_lock, flags);
 
 	mcdi_avail_cpu_mask(cpu_mask);
-
-#if 0
-	pr_info("online = %d, avail: mcusys = %d, cluster[0] = %d ",
-		num_online_cpus(),
-		mcdi_gov_data.avail_cnt_mcusys,
-		mcdi_gov_data.avail_cnt_cluster[0],
-	);
-	pr_info("[1] = %d, cpu_mask = %04x, cluster_mask = %04x\n",
-		mcdi_gov_data.avail_cnt_cluster[1],
-		mcdi_gov_data.avail_cpu_mask,
-		mcdi_gov_data.avail_cluster_mask
-	);
-#endif
 }
 
 void set_mcdi_enable_status(bool enabled)
@@ -767,7 +738,7 @@ void set_mcdi_s_state(int state)
 		return;
 	}
 
-	pr_info("set_mcdi_s_state = %d\n", state);
+	pr_info("%s = %d\n", __func__, state);
 
 	spin_lock_irqsave(&mcdi_feature_stat_spin_lock, flags);
 
@@ -909,8 +880,8 @@ void idle_refcnt_inc(void)
 
 	spin_unlock_irqrestore(&all_cpu_idle_spin_lock, flags);
 
-	if (enter)
-		trace_all_cpu_idle_rcuidle(1);
+	/* if (enter) */
+		/* trace_all_cpu_idle_rcuidle(1); */
 }
 
 void idle_refcnt_dec(void)
@@ -949,8 +920,8 @@ void idle_refcnt_dec(void)
 
 	spin_unlock_irqrestore(&all_cpu_idle_spin_lock, flags);
 
-	if (leave)
-		trace_all_cpu_idle_rcuidle(0);
+	/* if (leave) */
+		/* trace_all_cpu_idle_rcuidle(0); */
 }
 
 int all_cpu_idle_ratio_get(void)
@@ -1005,8 +976,8 @@ bool is_all_cpu_idle_criteria(void)
 
 	end_tick = sched_clock();
 
-	trace_mtk_menu_rcuidle(smp_processor_id(),
-		all_idle_ratio, (int)(end_tick - start_tick));
+	/* trace_mtk_menu_rcuidle(smp_processor_id(), */
+		/* all_idle_ratio, (int)(end_tick - start_tick)); */
 
 	return (all_idle_ratio >= thd_percent);
 }

@@ -1,17 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2016 MediaTek Inc.
- * Author: Daniel Hsiao <daniel.hsiao@mediatek.com>
- *      Kai-Sean Yang <kai-sean.yang@mediatek.com>
- *      Tiffany Lin <tiffany.lin@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/fs.h>
@@ -517,7 +506,7 @@ static bool vp9_wait_dec_end(struct vdec_vp9_inst *inst)
 {
 	struct mtk_vcodec_ctx *ctx = inst->ctx;
 
-	mtk_vcodec_wait_for_done_ctx(inst->ctx,
+	mtk_vcodec_wait_for_done_ctx(inst->ctx, 0,
 		MTK_INST_IRQ_RECEIVED,
 		WAIT_INTR_TIMEOUT_MS);
 
@@ -639,7 +628,7 @@ static void vp9_reset(struct vdec_vp9_inst *inst)
 	struct vdec_fb_node *node, *tmp;
 
 	list_for_each_entry_safe(node, tmp, &inst->fb_use_list, list)
-	list_move_tail(&node->list, &inst->fb_free_list);
+		list_move_tail(&node->list, &inst->fb_free_list);
 
 	vp9_free_all_sf_ref_fb(inst);
 	inst->vsi->sf_next_ref_fb_idx = vp9_get_sf_ref_fb(inst);

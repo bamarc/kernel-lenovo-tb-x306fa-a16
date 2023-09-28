@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __PORT_T_H__
@@ -62,8 +54,8 @@ struct port_t {
 	 * you modified modem drivers as well
 	 */
 	/* identity */
-	CCCI_CH tx_ch;
-	CCCI_CH rx_ch;
+	enum CCCI_CH tx_ch;
+	enum CCCI_CH rx_ch;
 	/*
 	 *
 	 * here is a nasty trick, we assume no modem provide
@@ -104,14 +96,12 @@ struct port_t {
 	 * Rx list to hold packets.
 	 */
 	struct sk_buff_head rx_skb_list;
-	/* add high prio rx list for udc */
-	struct sk_buff_head rx_skb_list_hp;
 	unsigned char skb_from_pool;
 	spinlock_t rx_req_lock;
 	wait_queue_head_t rx_wq;	/* for uplayer user */
 	int rx_length;
 	int rx_length_th;
-	struct wakeup_source rx_wakelock;
+	struct wakeup_source *rx_wakelock;
 	unsigned int tx_busy_count;
 	unsigned int rx_busy_count;
 	int interception;
@@ -142,7 +132,7 @@ void port_ch_dump(struct port_t *port, int dir, void *msg_buf, int len);
 int port_get_capability(int md_id);
 struct port_t *port_get_by_node(int major, int minor);
 struct port_t *port_get_by_minor(int md_id, int minor);
-struct port_t *port_get_by_channel(int md_id, CCCI_CH ch);
+struct port_t *port_get_by_channel(int md_id, enum CCCI_CH ch);
 int port_send_skb_to_md(struct port_t *port, struct sk_buff *skb,
 	int blocking);
 int port_net_send_skb_to_md(struct port_t *port, int is_ack,
@@ -161,6 +151,5 @@ long port_dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
 long port_dev_compat_ioctl(struct file *filp, unsigned int cmd,
 	unsigned long arg);
 #endif
-int port_dev_mmap(struct file *fp, struct vm_area_struct *vma);
 
 #endif /* __PORT_T_H__ */

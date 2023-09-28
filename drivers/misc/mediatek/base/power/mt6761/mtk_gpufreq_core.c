@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 /**
@@ -846,14 +838,15 @@ void mt_gpufreq_thermal_protect(unsigned int limited_power)
 	gpufreq_pr_debug("@%s: limited power = %d\n", __func__, limited_power);
 
 	if (limited_power == 0) {
-		g_limited_idx_array[IDX_THERMAL_PROTECT_LIMITED] = 0;
+		g_limited_idx_array[IDX_THERMAL_PROTECT_LIMITED]
+			= 0;
 		__mt_gpufreq_update_max_limited_idx();
 	} else {
 		limited_freq =
 			__mt_gpufreq_get_limited_freq_by_power(limited_power);
 		for (i = 0; i < g_opp_idx_num; i++) {
 			if (g_opp_table[i].gpufreq_khz <= limited_freq) {
-			g_limited_idx_array[IDX_THERMAL_PROTECT_LIMITED] = i;
+				g_limited_idx_array[IDX_THERMAL_PROTECT_LIMITED] = i;
 				__mt_gpufreq_update_max_limited_idx();
 				if (g_cur_opp_freq > g_opp_table[i].gpufreq_khz)
 					mt_gpufreq_target(i);
@@ -1122,7 +1115,7 @@ static ssize_t mt_gpufreq_power_limited_proc_write(struct file *file,
 				ret = 0;
 				if (strncmp(array[i], "pbm_limited_power",
 						strlen(array[i])) == 0)
-				mt_gpufreq_set_power_limit_by_pbm(value);
+					mt_gpufreq_set_power_limit_by_pbm(value);
 				else if (strncmp(array[i],
 					"thermal_protect_power",
 					strlen(array[i])) == 0)
@@ -1131,9 +1124,9 @@ static ssize_t mt_gpufreq_power_limited_proc_write(struct file *file,
 				else if (strncmp(array[i], "ignore_batt_oc",
 						strlen(array[i])) == 0) {
 					if (!value || !(value-1)) {
-					g_batt_oc_limited_ignore_state =
+						g_batt_oc_limited_ignore_state =
 							(value) ? true : false;
-				g_limited_ignore_array[IDX_BATT_OC_LIMITED] =
+						g_limited_ignore_array[IDX_BATT_OC_LIMITED] =
 						g_batt_oc_limited_ignore_state;
 					}
 				}
@@ -1143,21 +1136,21 @@ static ssize_t mt_gpufreq_power_limited_proc_write(struct file *file,
 					"ignore_batt_percent",
 						strlen(array[i])) == 0) {
 					if (!value || !(value-1)) {
-					g_batt_percent_limited_ignore_state =
+						g_batt_percent_limited_ignore_state =
 							(value) ? true : false;
-			g_limited_ignore_array[IDX_BATT_PERCENT_LIMITED] =
-					g_batt_percent_limited_ignore_state;
+						g_limited_ignore_array[IDX_BATT_PERCENT_LIMITED] =
+						g_batt_percent_limited_ignore_state;
 					}
 				}
 #endif /* ifdef MT_GPUFREQ_BATT_PERCENT_PROTECT */
 #ifdef MT_GPUFREQ_LOW_BATT_VOLT_PROTECT
 				else if (strncmp(array[i], "ignore_low_batt",
 						strlen(array[i])) == 0) {
-				if (!value || !(value-1)) {
-					g_low_batt_limited_ignore_state =
+					if (!value || !(value-1)) {
+						g_low_batt_limited_ignore_state =
 						(value) ? true : false;
-				g_limited_ignore_array[IDX_LOW_BATT_LIMITED] =
-					g_low_batt_limited_ignore_state;
+						g_limited_ignore_array[IDX_LOW_BATT_LIMITED] =
+						g_low_batt_limited_ignore_state;
 					}
 				}
 #endif /* ifdef MT_GPUFREQ_LOW_BATT_VOLT_PROTECT */
@@ -1165,18 +1158,18 @@ static ssize_t mt_gpufreq_power_limited_proc_write(struct file *file,
 						"ignore_thermal_protect",
 						strlen(array[i])) == 0) {
 					if (!value || !(value-1)) {
-					g_thermal_protect_limited_ignore_state
+						g_thermal_protect_limited_ignore_state
 						= (value) ? true : false;
-			g_limited_ignore_array[IDX_THERMAL_PROTECT_LIMITED] =
+				g_limited_ignore_array[IDX_THERMAL_PROTECT_LIMITED] =
 					g_thermal_protect_limited_ignore_state;
 					}
 				} else if (strncmp(array[i],
 						"ignore_pbm_limited",
 						strlen(array[i])) == 0) {
 					if (!value || !(value-1)) {
-					g_pbm_limited_ignore_state =
+						g_pbm_limited_ignore_state =
 						(value) ? true : false;
-					g_limited_ignore_array[IDX_PBM_LIMITED]
+						g_limited_ignore_array[IDX_PBM_LIMITED]
 						= g_pbm_limited_ignore_state;
 					}
 				}
@@ -1540,22 +1533,6 @@ static void
 __mt_gpufreq_volt_switch_without_vsram_volt(unsigned int volt_old,
 	unsigned int volt_new)
 {
-#if 0
-	unsigned int vsram_volt_new, vsram_volt_old;
-
-	volt_new = VOLT_NORMALIZATION(volt_new);
-
-	gpufreq_pr_debug("@%s: volt_new = %d, volt_old = %d\n",
-		__func__, volt_new, volt_old);
-
-	vsram_volt_new =
-		__mt_gpufreq_get_vsram_volt_by_target_volt(volt_new);
-	vsram_volt_old =
-		__mt_gpufreq_get_vsram_volt_by_target_volt(volt_old);
-
-	__mt_gpufreq_volt_switch(volt_old, volt_new,
-		vsram_volt_old, vsram_volt_new);
-#endif
 }
 
 /*
@@ -1738,19 +1715,6 @@ static void __mt_gpufreq_bucks_disable(void)
  */
 static void __mt_gpufreq_vgpu_set_mode(unsigned int mode)
 {
-#if 0
-	int ret;
-
-	ret = regulator_set_mode(g_pmic->reg_vgpu, mode);
-	if (ret == 0)
-		gpufreq_pr_debug(
-		"@%s: set AUTO_MODE(%d) or PWM_MODE(%d) to PMIC(VGPU), mode = %d\n",
-		__func__, REGULATOR_MODE_NORMAL, REGULATOR_MODE_FAST, mode);
-	else
-		gpufreq_perr(
-		"@%s: failed to configure mode, ret = %d, mode = %d\n",
-		__func__, ret, mode);
-#endif
 }
 
 /*
@@ -1863,31 +1827,6 @@ static void __mt_gpufreq_calculate_power(unsigned int idx,
 static unsigned int __calculate_vgpu_sfchg_rate(bool isRising)
 {
 	unsigned int sfchg_rate_vgpu = 1;
-#if 0
-	unsigned int sfchg_rate_reg;
-
-
-	/* [MT6358] RG_BUCK_VGPU_SFCHG_RRATE and RG_BUCK_VGPU_SFCHG_FRATE
-	 * Rising soft change rate
-	 * Ref clock = 26MHz (0.038us)
-	 * Step = ( code + 1 ) * 0.038 us
-	 */
-
-	if (isRising)
-		pmic_read_interface(MT6358_BUCK_VGPU_CFG0, &sfchg_rate_reg,
-				PMIC_RG_BUCK_VGPU_SFCHG_RRATE_MASK,
-				PMIC_RG_BUCK_VGPU_SFCHG_RRATE_SHIFT);
-	else
-		pmic_read_interface(MT6358_BUCK_VGPU_CFG0, &sfchg_rate_reg,
-				PMIC_RG_BUCK_VGPU_SFCHG_FRATE_MASK,
-				PMIC_RG_BUCK_VGPU_SFCHG_FRATE_SHIFT);
-
-	gpufreq_pr_debug(
-		"@%s: isRising = %d, sfchg_rate_vgpu = %d, sfchg_rate_reg = 0x%x\n",
-		__func__, isRising, sfchg_rate_vgpu, sfchg_rate_reg);
-
-	sfchg_rate_vgpu = sfchg_rate_reg;
-#endif
 	return sfchg_rate_vgpu;
 }
 
@@ -1899,35 +1838,6 @@ static unsigned int __calculate_vgpu_sfchg_rate(bool isRising)
 static unsigned int __calculate_vsram_sfchg_rate(bool isRising)
 {
 	unsigned int sfchg_rate_vsram = 1;
-#if 0
-	unsigned int sfchg_rate_reg;
-
-
-	/* [MT6358] RG_LDO_VSRAM_GPU_SFCHG_RRATE and
-	 * RG_LDO_VSRAM_GPU_SFCHG_FRATE
-	 *    7'd4 : 0.19us
-	 *    7'd8 : 0.34us
-	 *    7'd11 : 0.46us
-	 *    7'd17 : 0.69us
-	 *    7'd23 : 0.92us
-	 *    7'd25 : 1us
-	 */
-
-	if (isRising)
-		pmic_read_interface(MT6358_LDO_VSRAM_GPU_CFG0, &sfchg_rate_reg,
-				PMIC_RG_LDO_VSRAM_GPU_SFCHG_RRATE_MASK,
-				PMIC_RG_LDO_VSRAM_GPU_SFCHG_RRATE_SHIFT);
-	else
-		pmic_read_interface(MT6358_LDO_VSRAM_GPU_CFG0, &sfchg_rate_reg,
-				PMIC_RG_LDO_VSRAM_GPU_SFCHG_FRATE_MASK,
-				PMIC_RG_LDO_VSRAM_GPU_SFCHG_FRATE_SHIFT);
-
-	gpufreq_pr_debug(
-		"@%s: isRising = %d, sfchg_rate_vsram = %d, sfchg_rate_reg = 0x%x\n",
-		__func__, isRising, sfchg_rate_vsram, sfchg_rate_reg);
-
-	sfchg_rate_vsram = sfchg_rate_reg;
-#endif
 	return sfchg_rate_vsram;
 }
 
@@ -1935,11 +1845,11 @@ static unsigned int __calculate_vsram_sfchg_rate(bool isRising)
  * get post divider value
  * - VCO needs proper post divider value to get corresponding
  * dds value to adjust PLL value.
- * - e.g: In Vinson, VCO range is 2.0GHz - 4.0GHz, required frequency
+ * - e.g: In MT6758, VCO range is 2.0GHz - 4.0GHz, required frequency
  * is 900MHz, so post
  * divider could be 2(X), 4(3600/4), 8(X), 16(X).
  * - It may have special requiremt by DE in different efuse value
- * - e.g: In Olympus, efuse value(3'b001), VCO range is 1.5GHz - 3.8GHz,
+ * - e.g: In MT6757/8, efuse value(3'b001), VCO range is 1.5GHz - 3.8GHz,
  * required frequency
  * range is 375MHz - 900MHz, It can only use post divider 4, no post divider 2.
  */

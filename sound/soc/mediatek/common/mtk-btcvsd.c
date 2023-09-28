@@ -7,10 +7,13 @@
 
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/timer.h>
 #include <linux/of_address.h>
-#include <linux/sched.h>
+#include <linux/sched/clock.h>
 
 #include <sound/soc.h>
+
+#define BTCVSD_SND_NAME "mtk-btcvsd-snd"
 
 #define BT_CVSD_TX_NREADY	BIT(21)
 #define BT_CVSD_RX_READY	BIT(22)
@@ -19,8 +22,8 @@
 #define BT_CVSD_INTERRUPT	BIT(31)
 
 #define BT_CVSD_CLEAR \
-	(BT_CVSD_TX_NREADY | BT_CVSD_RX_READY | BT_CVSD_TX_UNDERFLOW |\
-	 BT_CVSD_RX_OVERFLOW | BT_CVSD_INTERRUPT)
+	(BT_CVSD_TX_NREADY | BT_CVSD_RX_READY | BT_CVSD_RX_OVERFLOW |\
+	 BT_CVSD_INTERRUPT)
 
 /* TX */
 #define SCO_TX_ENCODE_SIZE (60)
@@ -135,6 +138,8 @@ struct mtk_btcvsd_snd {
 	struct mtk_btcvsd_snd_stream *rx;
 	u8 tx_packet_buf[BTCVSD_TX_BUF_SIZE];
 	u8 rx_packet_buf[BTCVSD_RX_BUF_SIZE];
+	u8 disable_write_silence;
+	u8 write_tx:1;
 
 	enum BT_SCO_BAND band;
 };
@@ -205,10 +210,8 @@ static void mtk_btcvsd_snd_set_state(struct mtk_btcvsd_snd *bt,
 				     struct mtk_btcvsd_snd_stream *bt_stream,
 				     int state)
 {
-	dev_dbg(bt->dev, "%s(), stream %d, state %d, tx->state %d, rx->state %d, irq_disabled %d\n",
-		__func__,
-		bt_stream->stream, state,
-		bt->tx->state, bt->rx->state, bt->irq_disabled);
+	int pre_state = bt_stream->state;
+	int pre_irq_disabled = bt->irq_disabled;
 
 	bt_stream->state = state;
 
@@ -226,6 +229,11 @@ static void mtk_btcvsd_snd_set_state(struct mtk_btcvsd_snd *bt,
 			bt->irq_disabled = 0;
 		}
 	}
+	dev_dbg(bt->dev,
+		"%s(), stream %d, state %d->%d, tx->state %d, rx->state %d, irq_disabled %d->%d\n"
+		, __func__,
+		bt_stream->stream, pre_state, state, bt->tx->state,
+		bt->rx->state, pre_irq_disabled, bt->irq_disabled);
 }
 
 static int mtk_btcvsd_snd_tx_init(struct mtk_btcvsd_snd *bt)
@@ -266,22 +274,6 @@ static void get_rx_time_stamp(struct mtk_btcvsd_snd *bt,
 {
 	ts->time_stamp_us = bt->rx->time_stamp;
 	ts->data_count_equi_time = bt->rx->buf_data_equivalent_time;
-}
-
-static int btcvsd_frame_to_bytes(struct snd_pcm_substream *substream,
-				 snd_pcm_uframes_t count)
-{
-	unsigned long bytes = count;
-	struct snd_pcm_runtime *runtime = substream->runtime;
-
-	if (runtime->format == SNDRV_PCM_FORMAT_S32_LE ||
-	    runtime->format == SNDRV_PCM_FORMAT_U32_LE)
-		bytes = bytes << 2;
-	else
-		bytes = bytes << 1;
-
-	bytes = bytes * runtime->channels;
-	return bytes;
 }
 
 static int btcvsd_bytes_to_frame(struct snd_pcm_substream *substream,
@@ -332,7 +324,8 @@ static void mtk_btcvsd_snd_data_transfer(enum bt_sco_direct dir,
 /* write encoded mute data to bt sram */
 static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 {
-	unsigned int i;
+	void *dst;
+	unsigned long connsys_addr_tx, ap_addr_tx;
 	unsigned int num_valid_addr;
 	unsigned long flags;
 	enum BT_SCO_BAND band = bt->band;
@@ -354,20 +347,29 @@ static int btcvsd_tx_clean_buffer(struct mtk_btcvsd_snd *bt)
 	dev_info(bt->dev, "%s(), band %d, num_valid_addr %u\n",
 		 __func__, band, num_valid_addr);
 
-	for (i = 0; i < num_valid_addr; i++) {
-		void *dst;
+	connsys_addr_tx = *bt->bt_reg_pkt_w;
+	ap_addr_tx = (unsigned long)bt->bt_sram_bank2_base +
+		     (connsys_addr_tx & 0xFFFF);
 
-		dev_info(bt->dev, "%s(), clean addr 0x%lx\n", __func__,
-			 bt->tx->buffer_info.bt_sram_addr[i]);
-
-		dst = (void *)bt->tx->buffer_info.bt_sram_addr[i];
-
-		mtk_btcvsd_snd_data_transfer(BT_SCO_DIRECT_ARM2BT,
-					     bt->tx->temp_packet_buf, dst,
-					     bt->tx->buffer_info.packet_length,
-					     bt->tx->buffer_info.packet_num);
+	if (connsys_addr_tx == 0xdeadfeed) {
+		/* bt return 0xdeadfeed if read register during bt sleep */
+		dev_warn(bt->dev, "%s(), connsys_addr_tx == 0xdeadfeed\n",
+			 __func__);
+		spin_unlock_irqrestore(&bt->tx_lock, flags);
+		return -EIO;
 	}
+
+	dst = (void *)ap_addr_tx;
+
+	dev_info(bt->dev, "%s(), clean addr 0x%lx\n", __func__, ap_addr_tx);
+
+	mtk_btcvsd_snd_data_transfer(BT_SCO_DIRECT_ARM2BT,
+				     bt->tx->temp_packet_buf, dst,
+				     bt->tx->buffer_info.packet_length,
+				     bt->tx->buffer_info.packet_num);
+
 	spin_unlock_irqrestore(&bt->tx_lock, flags);
+	bt->write_tx = 1;
 
 	return 0;
 }
@@ -395,7 +397,7 @@ static int mtk_btcvsd_read_from_bt(struct mtk_btcvsd_snd *bt,
 
 	if (connsys_addr_rx == 0xdeadfeed) {
 		/* bt return 0xdeadfeed if read register during bt sleep */
-		dev_warn(bt->dev, "%s(), connsys_addr_rx == 0xdeadfeed",
+		dev_warn(bt->dev, "%s(), connsys_addr_rx == 0xdeadfeed\n",
 			 __func__);
 		return -EIO;
 	}
@@ -439,6 +441,7 @@ int mtk_btcvsd_write_to_bt(struct mtk_btcvsd_snd *bt,
 	u8 *dst;
 	unsigned long connsys_addr_tx, ap_addr_tx;
 	bool new_ap_addr_tx = true;
+	unsigned int codec_id;
 
 	if (bt->bypass_bt_access)
 		return -EIO;
@@ -467,11 +470,14 @@ int mtk_btcvsd_write_to_bt(struct mtk_btcvsd_snd *bt,
 	spin_unlock_irqrestore(&bt->tx_lock, flags);
 
 	dst = (u8 *)ap_addr_tx;
-
-	if (!bt->tx->mute) {
+	//codec_id: 0 default, 1 CVSD codec, 2 MSBC codec
+	codec_id = (*bt->bt_reg_ctl >> 25) & 3;
+	if ((!bt->tx->mute) &&
+	    ((codec_id == 0) || codec_id == bt->band + 1)) {
 		mtk_btcvsd_snd_data_transfer(BT_SCO_DIRECT_ARM2BT,
 					     bt->tx->temp_packet_buf, dst,
 					     packet_length, packet_num);
+		bt->write_tx = 1;
 	}
 
 	/* store bt tx buffer sram info */
@@ -512,6 +518,7 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 	if (__ratelimit(&_rs))
 		dev_info(bt->dev, "%s(), irq_id=%d\n", __func__, irq_id);
 
+	bt->write_tx = 0;
 
 	if (bt->bypass_bt_access)
 		goto irq_handler_exit;
@@ -554,7 +561,6 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 		connsys_addr_rx = *bt->bt_reg_pkt_r;
 		ap_addr_rx = (unsigned long)bt->bt_sram_bank2_base +
 			     (connsys_addr_rx & 0xFFFF);
-
 
 		connsys_addr_tx = *bt->bt_reg_pkt_w;
 		ap_addr_tx = (unsigned long)bt->bt_sram_bank2_base +
@@ -647,7 +653,11 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 	}
 
 	*bt->bt_reg_ctl &= ~BT_CVSD_CLEAR;
-
+	if (bt->tx->state == BT_SCO_STATE_IDLE || bt->write_tx == 0) {
+		*bt->bt_reg_ctl |= BT_CVSD_TX_UNDERFLOW;
+		dev_info(bt->dev, "%s(), tx underflow, state = %d, write_tx = %d\n",
+			 __func__, bt->tx->state, bt->write_tx);
+	}
 	if (bt->rx->state == BT_SCO_STATE_RUNNING ||
 	    bt->rx->state == BT_SCO_STATE_ENDING) {
 		bt->rx->wait_flag = 1;
@@ -663,7 +673,11 @@ static irqreturn_t mtk_btcvsd_snd_irq_handler(int irq_id, void *dev)
 
 	return IRQ_HANDLED;
 irq_handler_exit:
+	*bt->bt_reg_ctl |= BT_CVSD_TX_UNDERFLOW;
 	*bt->bt_reg_ctl &= ~BT_CVSD_CLEAR;
+	dev_warn(bt->dev, "%s(), irq_handler_exit, bt_reg_ctl = 0x%lx\n",
+		 __func__, *bt->bt_reg_ctl);
+
 	return IRQ_HANDLED;
 }
 
@@ -675,11 +689,13 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 	unsigned long long timeout_limit = 22500000;
 	int max_timeout_trial = 2;
 	int ret;
+	struct timespec64 ts64;
 
 	bt_stream->wait_flag = 0;
 
 	while (max_timeout_trial && !bt_stream->wait_flag) {
-		t1 = sched_clock();
+		ktime_get_ts64(&ts64);
+		t1 = timespec64_to_ns(&ts64);
 		if (bt_stream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 			ret = wait_event_interruptible_timeout(bt->tx_wait,
 				bt_stream->wait_flag,
@@ -690,7 +706,8 @@ static int wait_for_bt_irq(struct mtk_btcvsd_snd *bt,
 				nsecs_to_jiffies(timeout_limit));
 		}
 
-		t2 = sched_clock();
+		ktime_get_ts64(&ts64);
+		t2 = timespec64_to_ns(&ts64);
 		t2 = t2 - t1; /* in ns (10^9) */
 
 		if (t2 > timeout_limit) {
@@ -737,6 +754,7 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 	unsigned long avail;
 	unsigned long flags;
 	unsigned int packet_size = bt->rx->packet_size;
+	struct timespec64 ts64;
 
 	while (count) {
 		spin_lock_irqsave(&bt->rx_lock, flags);
@@ -797,7 +815,8 @@ ssize_t mtk_btcvsd_snd_read(struct mtk_btcvsd_snd *bt,
 	 * save current timestamp & buffer time in times_tamp and
 	 * buf_data_equivalent_time
 	 */
-	bt->rx->time_stamp = sched_clock();
+	ktime_get_ts64(&ts64);
+	bt->rx->time_stamp = timespec64_to_ns(&ts64);
 	bt->rx->buf_data_equivalent_time =
 		(unsigned long long)(bt->rx->packet_w - bt->rx->packet_r) *
 		SCO_RX_PLC_SIZE * 16 * 1000 / 2 / 64;
@@ -817,12 +836,14 @@ ssize_t mtk_btcvsd_snd_write(struct mtk_btcvsd_snd *bt,
 	unsigned int cur_buf_ofs = 0;
 	unsigned long flags;
 	unsigned int packet_size = bt->tx->packet_size;
+	struct timespec64 ts64;
 
 	/*
 	 * save current timestamp & buffer time in time_stamp and
 	 * buf_data_equivalent_time
 	 */
-	bt->tx->time_stamp = sched_clock();
+	ktime_get_ts64(&ts64);
+	bt->tx->time_stamp = timespec64_to_ns(&ts64);
 	bt->tx->buf_data_equivalent_time =
 		(unsigned long long)(bt->tx->packet_w - bt->tx->packet_r) *
 		packet_size * 16 * 1000 / 2 / 64;
@@ -841,7 +862,7 @@ ssize_t mtk_btcvsd_snd_write(struct mtk_btcvsd_snd *bt,
 		spin_unlock_irqrestore(&bt->tx_lock, flags);
 
 		if (!avail) {
-			int ret = wait_for_bt_irq(bt, bt->rx);
+			int ret = wait_for_bt_irq(bt, bt->tx);
 
 			if (ret)
 				return written_size;
@@ -911,7 +932,9 @@ static const struct snd_pcm_hardware mtk_btcvsd_hardware = {
 static int mtk_pcm_btcvsd_open(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 	int ret;
 
 	dev_dbg(bt->dev, "%s(), stream %d, substream %p\n",
@@ -933,7 +956,9 @@ static int mtk_pcm_btcvsd_open(struct snd_pcm_substream *substream)
 static int mtk_pcm_btcvsd_close(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 	struct mtk_btcvsd_snd_stream *bt_stream = get_bt_stream(bt, substream);
 
 	dev_dbg(bt->dev, "%s(), stream %d\n", __func__, substream->stream);
@@ -947,7 +972,9 @@ static int mtk_pcm_btcvsd_hw_params(struct snd_pcm_substream *substream,
 				    struct snd_pcm_hw_params *hw_params)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
 	    params_buffer_bytes(hw_params) % bt->tx->packet_size != 0) {
@@ -964,9 +991,12 @@ static int mtk_pcm_btcvsd_hw_params(struct snd_pcm_substream *substream,
 static int mtk_pcm_btcvsd_hw_free(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+	if ((substream->stream == SNDRV_PCM_STREAM_PLAYBACK) &&
+	    (bt->disable_write_silence == 0))
 		btcvsd_tx_clean_buffer(bt);
 
 	return 0;
@@ -975,7 +1005,9 @@ static int mtk_pcm_btcvsd_hw_free(struct snd_pcm_substream *substream)
 static int mtk_pcm_btcvsd_prepare(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 	struct mtk_btcvsd_snd_stream *bt_stream = get_bt_stream(bt, substream);
 
 	dev_dbg(bt->dev, "%s(), stream %d\n", __func__, substream->stream);
@@ -987,7 +1019,9 @@ static int mtk_pcm_btcvsd_prepare(struct snd_pcm_substream *substream)
 static int mtk_pcm_btcvsd_trigger(struct snd_pcm_substream *substream, int cmd)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 	struct mtk_btcvsd_snd_stream *bt_stream = get_bt_stream(bt, substream);
 	int stream = substream->stream;
 	int hw_packet_ptr;
@@ -1018,7 +1052,9 @@ static snd_pcm_uframes_t mtk_pcm_btcvsd_pointer
 	(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 	struct mtk_btcvsd_snd_stream *bt_stream;
 	snd_pcm_uframes_t frame = 0;
 	int byte = 0;
@@ -1064,31 +1100,33 @@ static snd_pcm_uframes_t mtk_pcm_btcvsd_pointer
 }
 
 static int mtk_pcm_btcvsd_copy(struct snd_pcm_substream *substream,
-			       int channel, snd_pcm_uframes_t pos,
-			       void __user *buf, snd_pcm_uframes_t count)
+			       int channel, unsigned long pos,
+			       void __user *buf, unsigned long count)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct mtk_btcvsd_snd *bt = snd_soc_platform_get_drvdata(rtd->platform);
-	int count_bytes = btcvsd_frame_to_bytes(substream, count);
+	struct snd_soc_component *component = snd_soc_rtdcom_lookup(rtd,
+							BTCVSD_SND_NAME);
+	struct mtk_btcvsd_snd *bt = snd_soc_component_get_drvdata(component);
 
+	/* count: bytes */
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-		mtk_btcvsd_snd_write(bt, buf, count_bytes);
+		mtk_btcvsd_snd_write(bt, buf, count);
 	else
-		mtk_btcvsd_snd_read(bt, buf, count_bytes);
+		mtk_btcvsd_snd_read(bt, buf, count);
 
 	return 0;
 }
 
 static struct snd_pcm_ops mtk_btcvsd_ops = {
-	.open = mtk_pcm_btcvsd_open,
-	.close = mtk_pcm_btcvsd_close,
-	.ioctl = snd_pcm_lib_ioctl,
-	.hw_params = mtk_pcm_btcvsd_hw_params,
-	.hw_free = mtk_pcm_btcvsd_hw_free,
-	.prepare = mtk_pcm_btcvsd_prepare,
-	.trigger = mtk_pcm_btcvsd_trigger,
-	.pointer = mtk_pcm_btcvsd_pointer,
-	.copy = mtk_pcm_btcvsd_copy,
+	.open		= mtk_pcm_btcvsd_open,
+	.close		= mtk_pcm_btcvsd_close,
+	.ioctl		= snd_pcm_lib_ioctl,
+	.hw_params	= mtk_pcm_btcvsd_hw_params,
+	.hw_free	= mtk_pcm_btcvsd_hw_free,
+	.prepare	= mtk_pcm_btcvsd_prepare,
+	.trigger	= mtk_pcm_btcvsd_trigger,
+	.pointer	= mtk_pcm_btcvsd_pointer,
+	.copy_user	= mtk_pcm_btcvsd_copy,
 };
 
 /* kcontrol */
@@ -1329,15 +1367,17 @@ static const struct snd_kcontrol_new mtk_btcvsd_snd_controls[] = {
 			  btcvsd_tx_timestamp_get, NULL),
 };
 
-static int mtk_btcvsd_snd_platform_probe(struct snd_soc_platform *platform)
+static int mtk_btcvsd_snd_component_probe(struct snd_soc_component *component)
 {
-	return snd_soc_add_platform_controls(platform, mtk_btcvsd_snd_controls,
+	return snd_soc_add_component_controls(component,
+		mtk_btcvsd_snd_controls,
 		ARRAY_SIZE(mtk_btcvsd_snd_controls));
 }
 
-static struct snd_soc_platform_driver mtk_btcvsd_snd_platform = {
-	.ops = &mtk_btcvsd_ops,
-	.probe = mtk_btcvsd_snd_platform_probe,
+static const struct snd_soc_component_driver mtk_btcvsd_snd_platform = {
+	.name		= BTCVSD_SND_NAME,
+	.probe		= mtk_btcvsd_snd_component_probe,
+	.ops		= &mtk_btcvsd_ops,
 };
 
 static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
@@ -1347,6 +1387,7 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 	u32 offset[5] = {0, 0, 0, 0, 0};
 	struct mtk_btcvsd_snd *btcvsd;
 	struct device *dev = &pdev->dev;
+	u32 disable_write_silence = 0;
 
 	/* init btcvsd private data */
 	btcvsd = devm_kzalloc(dev, sizeof(*btcvsd), GFP_KERNEL);
@@ -1416,9 +1457,18 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 					 offset,
 					 ARRAY_SIZE(offset));
 	if (ret) {
-		dev_warn(dev, "%s(), get offest fail, ret %d\n", __func__, ret);
+		dev_warn(dev, "%s(), get offset fail, ret %d\n", __func__, ret);
 		return ret;
 	}
+	/* get disable_write_silence */
+	ret = of_property_read_u32(dev->of_node, "disable_write_silence",
+				     &disable_write_silence);
+	if (ret) {
+		dev_dbg(dev,
+			"%s(), get disable_write_silence fail %d, set 0\n"
+			, __func__, ret);
+	}
+
 	btcvsd->infra_misc_offset = offset[0];
 	btcvsd->conn_bt_cvsd_mask = offset[1];
 	btcvsd->cvsd_mcu_read_offset = offset[2];
@@ -1431,13 +1481,14 @@ static int mtk_btcvsd_snd_probe(struct platform_device *pdev)
 			       btcvsd->cvsd_mcu_write_offset;
 	btcvsd->bt_reg_ctl = btcvsd->bt_pkv_base +
 			     btcvsd->cvsd_packet_indicator;
+	btcvsd->disable_write_silence = (u8) disable_write_silence;
 
 	/* init state */
 	mtk_btcvsd_snd_set_state(btcvsd, btcvsd->tx, BT_SCO_STATE_IDLE);
 	mtk_btcvsd_snd_set_state(btcvsd, btcvsd->rx, BT_SCO_STATE_IDLE);
 
-	return devm_snd_soc_register_platform(dev,
-					      &mtk_btcvsd_snd_platform);
+	return devm_snd_soc_register_component(dev, &mtk_btcvsd_snd_platform,
+					       NULL, 0);
 }
 
 static int mtk_btcvsd_snd_remove(struct platform_device *pdev)

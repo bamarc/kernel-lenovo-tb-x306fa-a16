@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifdef pr_fmt
@@ -560,8 +552,7 @@ static int _mtkthermal_cooler_read(struct seq_file *m, void *v)
 			seq_printf(m, "%s val=%d threshold=%d %s",
 				mcdata->conditions[i],
 				(NULL ==
-				mcdata->
-				condition_last_value[i]) ? 0 :
+				mcdata->condition_last_value[i]) ? 0 :
 				*(mcdata->condition_last_value[i]),
 				mcdata->threshold[i],
 				(mcdata->condition_last_value[i] == NULL) ?
@@ -1191,7 +1182,8 @@ static int mtk_thermal_wrapper_bind
  *.unbind wrapper: unbind the thermal zone device with a thermal cooling device.
  */
 static int mtk_thermal_wrapper_unbind
-(struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev) {
+(struct thermal_zone_device *thermal, struct thermal_cooling_device *cdev)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1257,7 +1249,8 @@ static int mtk_thermal_wrapper_unbind
  * .get_temp wrapper: get the current temperature of the thermal zone.
  */
 static int mtk_thermal_wrapper_get_temp
-(struct thermal_zone_device *thermal, int *temperature) {
+(struct thermal_zone_device *thermal, int *temperature)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 	int nTemperature;
@@ -1313,7 +1306,8 @@ static int mtk_thermal_wrapper_get_temp
  *  - "user" will prevent kernel thermal driver actions upon trip points
  */
 static int mtk_thermal_wrapper_get_mode
-(struct thermal_zone_device *thermal, enum thermal_device_mode *mode) {
+(struct thermal_zone_device *thermal, enum thermal_device_mode *mode)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1337,7 +1331,8 @@ static int mtk_thermal_wrapper_get_mode
  *  .set_mode wrapper: set the mode (user/kernel) of the thermal zone.
  */
 static int mtk_thermal_wrapper_set_mode
-(struct thermal_zone_device *thermal, enum thermal_device_mode mode) {
+(struct thermal_zone_device *thermal, enum thermal_device_mode mode)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1361,7 +1356,8 @@ static int mtk_thermal_wrapper_set_mode
  * .get_trip_type wrapper: get the type of certain trip point.
  */
 static int mtk_thermal_wrapper_get_trip_type
-(struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type) {
+(struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1387,7 +1383,8 @@ static int mtk_thermal_wrapper_get_trip_type
  *  will be fired.
  */
 static int mtk_thermal_wrapper_get_trip_temp
-(struct thermal_zone_device *thermal, int trip, int *temperature) {
+(struct thermal_zone_device *thermal, int trip, int *temperature)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1415,7 +1412,8 @@ static int mtk_thermal_wrapper_get_trip_temp
  * .get_crit_temp wrapper:
  */
 static int mtk_thermal_wrapper_get_crit_temp
-(struct thermal_zone_device *thermal, int *temperature) {
+(struct thermal_zone_device *thermal, int *temperature)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1437,7 +1435,8 @@ static int mtk_thermal_wrapper_get_crit_temp
 }
 
 static int mtk_thermal_wrapper_notify(
-struct thermal_zone_device *thermal, int trip, enum thermal_trip_type type) {
+struct thermal_zone_device *thermal, int trip, enum thermal_trip_type type)
+{
 	int ret = 0;
 	struct thermal_zone_device_ops *ops;
 
@@ -1478,7 +1477,8 @@ static struct thermal_zone_device_ops mtk_thermal_wrapper_dev_ops = {
 struct thermal_zone_device *mtk_thermal_zone_device_register_wrapper(
 char *type, int trips, void *devdata,
 const struct thermal_zone_device_ops *ops,
-int tc1, int tc2, int passive_delay, int polling_delay) {
+int tc1, int tc2, int passive_delay, int polling_delay)
+{
 
 	struct thermal_zone_device *tz = NULL;
 	struct mtk_thermal_tz_data *tzdata = NULL;
@@ -1597,7 +1597,8 @@ EXPORT_SYMBOL(mtk_thermal_zone_device_unregister_wrapper);
 
 int mtk_thermal_zone_bind_cooling_device_wrapper(
 struct thermal_zone_device *thermal,
-int trip, struct thermal_cooling_device *cdev) {
+int trip, struct thermal_cooling_device *cdev)
+{
 
 	struct mtk_thermal_cooler_data *mcdata;
 	int ret = 0;
@@ -1640,7 +1641,8 @@ EXPORT_SYMBOL(mtk_thermal_zone_bind_cooling_device_wrapper);
 
 /* .get_max_state */
 static int mtk_cooling_wrapper_get_max_state
-(struct thermal_cooling_device *cdev, unsigned long *state) {
+(struct thermal_cooling_device *cdev, unsigned long *state)
+{
 	int ret = 0;
 	struct thermal_cooling_device_ops *ops;
 	struct mtk_thermal_cooler_data *mcdata;
@@ -1665,7 +1667,8 @@ static int mtk_cooling_wrapper_get_max_state
 
 /* .get_cur_state */
 static int mtk_cooling_wrapper_get_cur_state
-(struct thermal_cooling_device *cdev, unsigned long *state) {
+(struct thermal_cooling_device *cdev, unsigned long *state)
+{
 	int ret = 0;
 	struct thermal_cooling_device_ops *ops;
 	struct mtk_thermal_cooler_data *mcdata;
@@ -1691,7 +1694,8 @@ static int mtk_cooling_wrapper_get_cur_state
 
 /* set_cur_state */
 static int mtk_cooling_wrapper_set_cur_state
-(struct thermal_cooling_device *cdev, unsigned long state) {
+(struct thermal_cooling_device *cdev, unsigned long state)
+{
 	struct thermal_cooling_device_ops *ops;
 	struct thermal_cooling_device_ops_extra *ops_ext;
 	struct mtk_thermal_cooler_data *mcdata;
@@ -1830,7 +1834,8 @@ static struct thermal_cooling_device_ops mtk_cooling_wrapper_dev_ops = {
  * MTK Cooling Register
  */
 struct thermal_cooling_device *mtk_thermal_cooling_device_register_wrapper
-(char *type, void *devdata, const struct thermal_cooling_device_ops *ops) {
+(char *type, void *devdata, const struct thermal_cooling_device_ops *ops)
+{
 	struct mtk_thermal_cooler_data *mcdata = NULL;
 	struct thermal_cooling_device *ret = NULL;
 	int i = 0;
@@ -1884,7 +1889,8 @@ EXPORT_SYMBOL(mtk_thermal_cooling_device_register_wrapper);
 
 struct thermal_cooling_device *mtk_thermal_cooling_device_register_wrapper_extra
 (char *type, void *devdata, const struct thermal_cooling_device_ops *ops,
-const struct thermal_cooling_device_ops_extra *ops_ext){
+const struct thermal_cooling_device_ops_extra *ops_ext)
+{
 
 	struct mtk_thermal_cooler_data *mcdata = NULL;
 	struct thermal_cooling_device *ret = NULL;

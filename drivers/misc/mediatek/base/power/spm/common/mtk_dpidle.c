@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -18,7 +10,7 @@
 #include <mtk_idle_internal.h>
 #include <mtk_spm_internal.h> /* mtk_idle_cond_check */
 
-#include <mtk_idle_sysfs.h>
+#include <mtk_idle_fs/mtk_idle_sysfs.h>
 
 static bool dpidle_feature_enable = MTK_IDLE_FEATURE_ENABLE_DPIDLE;
 static bool dpidle_bypass_idle_cond;
@@ -114,11 +106,11 @@ static ssize_t dpidle_state_read(char *ToUserBuf, size_t sz, void *priv)
 	log("\n");
 
 	log("*************** dpidle command *******************\n");
-	log("dpidle state:  cat /d/cpuidle/dpidle_state\n");
-	log("dpidle on/off: echo 1/0 > /d/cpuidle/dpidle_state\n");
-	log("bypass cg/pll: echo bypass 1/0 > /d/cpuidle/dpidle_state\n");
-	log("cg monitor:    echo cgmon 1/0 > /d/cpuidle/dpidle_state\n");
-	log("set log_flag:  echo log [hex] > /d/cpuidle/dpidle_state\n");
+	log("dpidle state:  cat %s\n", MTK_PROCFS_DPIDLE);
+	log("dpidle on/off: echo 1/0 > %s\n", MTK_PROCFS_DPIDLE);
+	log("bypass cg/pll: echo bypass 1/0 > %s\n", MTK_PROCFS_DPIDLE);
+	log("cg monitor:    echo cgmon 1/0 > %s\n", MTK_PROCFS_DPIDLE);
+	log("set log_flag:  echo log [hex] > %s\n", MTK_PROCFS_DPIDLE);
 	log("               [0] reduced [1] spm res usage [2] disable\n");
 	log("\n");
 

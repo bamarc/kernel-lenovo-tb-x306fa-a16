@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #define pr_fmt(fmt) "<SITUATION> " fmt
@@ -25,7 +17,7 @@ static struct situation_context *situation_context_alloc_object(void)
 	struct situation_context *obj = kzalloc(sizeof(*obj), GFP_KERNEL);
 	int index;
 
-	pr_debug("situation_context_alloc_object++++\n");
+	pr_debug("%s start\n", __func__);
 	if (!obj) {
 		pr_err("Alloc situ object error!\n");
 		return NULL;
@@ -38,7 +30,7 @@ static struct situation_context *situation_context_alloc_object(void)
 		obj->ctl_context[index].latency_ns = -1;
 	}
 
-	pr_debug("situation_context_alloc_object----\n");
+	pr_debug("%s end\n", __func__);
 	return obj;
 }
 
@@ -82,15 +74,16 @@ static int handle_to_index(int handle)
 		break;
 	default:
 		index = -1;
-		pr_err("handle_to_index invalid handle:%d,index:%d\n",
+		pr_err("%s invalid handle:%d,index:%d\n", __func__,
 			handle, index);
 		return index;
 	}
-	pr_debug("handle_to_index handle:%d, index:%d\n", handle, index);
+	pr_debug("%s handle:%d, index:%d\n", __func__, handle, index);
 	return index;
 }
 
-int situation_data_report(int handle, uint32_t one_sample_data)
+int situation_data_report_t(int handle, uint32_t one_sample_data,
+	int64_t time_stamp)
 {
 	int err = 0, index = -1;
 	struct sensor_event event;
@@ -104,18 +97,21 @@ int situation_data_report(int handle, uint32_t one_sample_data)
 	}
 
 	pr_debug("situation_notify handle:%d, index:%d\n", handle, index);
-
+	event.time_stamp = time_stamp;
 	event.handle = handle;
 	event.flush_action = DATA_ACTION;
 	event.word[0] = one_sample_data;
 	err = sensor_input_event(situation_context_obj->mdev.minor, &event);
 	if (cxt->ctl_context[index].situation_ctl.open_report_data != NULL &&
 		cxt->ctl_context[index].situation_ctl.is_support_wake_lock)
-		__pm_wakeup_event(&cxt->ws[index], 250);
+		__pm_wakeup_event(cxt->ws[index], 250);
 	return err;
 }
-
-int sar_data_report(int32_t value[3])
+int situation_data_report(int handle, uint32_t one_sample_data)
+{
+	return situation_data_report_t(handle, one_sample_data, 0);
+}
+int sar_data_report_t(int32_t value[3], int64_t time_stamp)
 {
 	int err = 0, index = -1;
 	struct sensor_event event;
@@ -128,6 +124,7 @@ int sar_data_report(int32_t value[3])
 		pr_err("[%s] invalid index\n", __func__);
 		return -1;
 	}
+	event.time_stamp = time_stamp;
 	event.handle = ID_SAR;
 	event.flush_action = DATA_ACTION;
 	event.word[0] = value[0];
@@ -136,15 +133,21 @@ int sar_data_report(int32_t value[3])
 	err = sensor_input_event(situation_context_obj->mdev.minor, &event);
 	if (cxt->ctl_context[index].situation_ctl.open_report_data != NULL &&
 		cxt->ctl_context[index].situation_ctl.is_support_wake_lock)
-		__pm_wakeup_event(&cxt->ws[index], 250);
+		__pm_wakeup_event(cxt->ws[index], 250);
 	return err;
 }
-
+int sar_data_report(int32_t value[3])
+{
+	return sar_data_report_t(value, 0);
+}
+int situation_notify_t(int handle, int64_t time_stamp)
+{
+	return situation_data_report_t(handle, 1, time_stamp);
+}
 int situation_notify(int handle)
 {
-	return situation_data_report(handle, 1);
+	return situation_data_report_t(handle, 1, 0);
 }
-
 int situation_flush_report(int handle)
 {
 	struct sensor_event event;
@@ -220,7 +223,7 @@ static int situation_enable_and_batch(int index)
 }
 #endif
 
-static ssize_t situation_store_active(struct device *dev,
+static ssize_t situactive_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct situation_context *cxt = situation_context_obj;
@@ -228,8 +231,7 @@ static ssize_t situation_store_active(struct device *dev,
 
 	err = sscanf(buf, "%d : %d", &handle, &en);
 	if (err < 0) {
-		pr_debug("situation_store_active param error: err = %d\n",
-			err);
+		pr_debug("%s param error: err = %d\n", __func__, err);
 		return err;
 	}
 	index = handle_to_index(handle);
@@ -237,7 +239,7 @@ static ssize_t situation_store_active(struct device *dev,
 		pr_err("[%s] invalid index\n", __func__);
 		return -1;
 	}
-	pr_debug("situation_store_active handle=%d, en=%d\n", handle, en);
+	pr_debug("%s handle=%d, en=%d\n", __func__, handle, en);
 
 	mutex_lock(&situation_context_obj->situation_op_mutex);
 	if (en == 1)
@@ -245,7 +247,7 @@ static ssize_t situation_store_active(struct device *dev,
 	else if (en == 0)
 		cxt->ctl_context[index].enable = 0;
 	else {
-		pr_err(" situation_store_active error !!\n");
+		pr_err("%s error !!\n", __func__);
 		err = -1;
 		goto err_out;
 	}
@@ -276,7 +278,7 @@ static ssize_t situation_store_active(struct device *dev,
 #else
 	err = situation_enable_and_batch(index);
 #endif
-	pr_debug("situation_store_active done\n");
+	pr_debug("%s done\n", __func__);
 err_out:
 	mutex_unlock(&situation_context_obj->situation_op_mutex);
 	if (err)
@@ -286,7 +288,7 @@ err_out:
 }
 
 /*----------------------------------------------------------------------------*/
-static ssize_t situation_show_active(struct device *dev,
+static ssize_t situactive_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	struct situation_context *cxt = NULL;
@@ -303,7 +305,7 @@ static ssize_t situation_show_active(struct device *dev,
 	return s_len;
 }
 
-static ssize_t situation_store_batch(struct device *dev,
+static ssize_t situbatch_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct situation_context *cxt = situation_context_obj;
@@ -313,8 +315,7 @@ static ssize_t situation_store_batch(struct device *dev,
 	err = sscanf(buf, "%d,%d,%lld,%lld",
 		&handle, &flag, &samplingPeriodNs, &maxBatchReportLatencyNs);
 	if (err != 4) {
-		pr_err("situation_store_batch param error: err =%d\n",
-			err);
+		pr_err("%s param error: err =%d\n", __func__, err);
 		return err;
 	}
 	index = handle_to_index(handle);
@@ -359,7 +360,7 @@ err_out:
 		return count;
 }
 
-static ssize_t situation_show_batch(struct device *dev,
+static ssize_t situbatch_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
@@ -368,7 +369,7 @@ static ssize_t situation_show_batch(struct device *dev,
 	return len;
 }
 
-static ssize_t situation_store_flush(struct device *dev,
+static ssize_t situflush_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct situation_context *cxt = NULL;
@@ -376,10 +377,9 @@ static ssize_t situation_store_flush(struct device *dev,
 
 	err = kstrtoint(buf, 10, &handle);
 	if (err != 0)
-		pr_err("situation_store_flush param error: err=%d\n",
-		err);
+		pr_err("%s param error: err=%d\n", __func__, err);
 
-	pr_debug("situation_store_flush param: handle %d\n", handle);
+	pr_debug("%s param: handle %d\n", __func__, handle);
 
 	mutex_lock(&situation_context_obj->situation_op_mutex);
 	cxt = situation_context_obj;
@@ -402,7 +402,7 @@ static ssize_t situation_store_flush(struct device *dev,
 		return count;
 }
 
-static ssize_t situation_show_flush(struct device *dev,
+static ssize_t situflush_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
@@ -411,7 +411,7 @@ static ssize_t situation_show_flush(struct device *dev,
 	return len;
 }
 
-static ssize_t situation_show_devnum(struct device *dev,
+static ssize_t situdevnum_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);	/* TODO: why +5? */
@@ -422,7 +422,7 @@ static int situation_real_driver_init(void)
 {
 	int err = -1, i = 0;
 
-	pr_debug(" situation_real_driver_init +\n");
+	pr_debug("%s start\n", __func__);
 
 	for (i = 0; i < max_situation_support; i++) {
 		if (situation_init_list[i] != NULL) {
@@ -507,12 +507,10 @@ static int situation_misc_init(struct situation_context *cxt)
 	return err;
 }
 
-DEVICE_ATTR(situactive, 0644,
-	situation_show_active, situation_store_active);
-DEVICE_ATTR(situbatch, 0644, situation_show_batch, situation_store_batch);
-DEVICE_ATTR(situflush, 0644, situation_show_flush, situation_store_flush);
-DEVICE_ATTR(situdevnum, 0644, situation_show_devnum, NULL);
-
+DEVICE_ATTR_RW(situactive);
+DEVICE_ATTR_RW(situbatch);
+DEVICE_ATTR_RW(situflush);
+DEVICE_ATTR_RO(situdevnum);
 
 static struct attribute *situation_attributes[] = {
 	&dev_attr_situactive.attr,
@@ -579,7 +577,12 @@ int situation_register_control_path(struct situation_control_path *ctl,
 	if (!cxt->wake_lock_name[index])
 		return -1;
 	sprintf(cxt->wake_lock_name[index], "situation_wakelock-%d", index);
-	wakeup_source_init(&cxt->ws[index], cxt->wake_lock_name[index]);
+	cxt->ws[index] = wakeup_source_register(NULL,
+						cxt->wake_lock_name[index]);
+	if (!cxt->ws[index]) {
+		pr_err("%s: wakeup source init fail\n", __func__);
+		return -ENOMEM;
+	}
 
 	return 0;
 }
@@ -588,7 +591,7 @@ static int situation_probe(void)
 {
 	int err;
 
-	pr_debug("+++++++++++++situation_probe!!\n");
+	pr_debug("%s+++!!\n", __func__);
 
 	situation_context_obj = situation_context_alloc_object();
 	if (!situation_context_obj) {
@@ -619,13 +622,13 @@ static int situation_probe(void)
 		KOBJ_ADD);
 
 
-	pr_debug("----situation_probe OK !!\n");
+	pr_debug("%s OK !!\n", __func__);
 	return 0;
 
 real_driver_init_fail:
 	kfree(situation_context_obj);
 exit_alloc_data_failed:
-	pr_debug("----situation_probe fail !!!\n");
+	pr_debug("%s fail !!!\n", __func__);
 	return err;
 }
 

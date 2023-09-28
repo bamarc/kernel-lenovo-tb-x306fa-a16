@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/debugfs.h>
@@ -18,9 +10,9 @@
 
 #include <mtk_spm_resource_req.h>
 #include <mtk_spm_resource_req_internal.h>
-#include <mtk_idle_sysfs.h>
+#include <mtk_idle_fs/mtk_idle_sysfs.h>
 #include <mtk_lp_dts.h>
-
+#include <mtk_idle_internal.h>
 #define NF_SPM_USER_USAGE_STRUCT	2
 
 DEFINE_SPINLOCK(spm_resource_desc_update_lock);
@@ -82,7 +74,7 @@ static int spm_resource_in_use(int resource)
 	int i;
 	int in_use = 0;
 
-	if (resource >= NF_SPM_RESOURCE)
+	if ((resource >= NF_SPM_RESOURCE) || (resource < 0))
 		return false;
 
 	for (i = 0; i < NF_SPM_USER_USAGE_STRUCT; i++)
@@ -230,11 +222,11 @@ static ssize_t resource_req_read(char *ToUserBuf, size_t sz, void *priv)
 
 	p += scnprintf(p, sz - strlen(ToUserBuf), "enable:\n");
 	p += scnprintf(p, sz - strlen(ToUserBuf),
-			"echo enable [bit] > /d/cpuidle/spm_resource_req\n");
+			"echo enable [bit] > %s\n", MTK_PROCFS_RESOURCE);
 	p += scnprintf(p, sz - strlen(ToUserBuf),
 			"bypass:\n");
 	p += scnprintf(p, sz - strlen(ToUserBuf),
-			"echo bypass [bit] > /d/cpuidle/spm_resource_req\n");
+			"echo bypass [bit] > %s\n", MTK_PROCFS_RESOURCE);
 	p += scnprintf(p, sz - strlen(ToUserBuf), "\n");
 	p += scnprintf(p, sz - strlen(ToUserBuf),
 			"[0]SPM, [1] UFS, [2] SSUSB, [3] AUDIO, [4] UART, ");
@@ -319,12 +311,12 @@ void spm_resource_req_dump(void)
 	int i;
 	unsigned long flags;
 
-	pr_info("resource_req:\n");
+	printk_deferred("[name:spm&]resource_req:\n");
 
 	spin_lock_irqsave(&spm_resource_desc_update_lock, flags);
 
 	for (i = 0; i < NF_SPM_RESOURCE; i++)
-		pr_info("[%s]: 0x%x, 0x%x, mask = 0x%x, 0x%x\n",
+		printk_deferred("[name:spm&][%s]: 0x%x, 0x%x, mask = 0x%x, 0x%x\n",
 				spm_resource_name[i],
 				resc_desc[i].user_usage[0],
 				resc_desc[i].user_usage[1],
@@ -341,7 +333,7 @@ void spm_resource_req_block_dump(void)
 	spin_lock_irqsave(&spm_resource_desc_update_lock, flags);
 
 	if (curr_res_usage == SPM_RESOURCE_ALL) {
-		pr_info("[resource_req_block] user: 0x%x, 0x%x\n",
+		printk_deferred("[name:spm&][resource_req_block] user: 0x%x, 0x%x\n",
 				resc_desc[0].user_usage[0],
 				resc_desc[0].user_usage[1]);
 	}

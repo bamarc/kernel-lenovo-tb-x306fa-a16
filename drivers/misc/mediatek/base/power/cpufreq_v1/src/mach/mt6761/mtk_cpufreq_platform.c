@@ -1,20 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/regulator/consumer.h>
-
+#include <linux/nvmem-consumer.h>
 #include <mt-plat/mtk_chip.h>
 #include <mt-plat/mtk_devinfo.h>
 #ifdef CONFIG_MTK_FREQ_HOPPING
@@ -25,6 +17,7 @@
 
 #include "mtk_cpufreq_platform.h"
 #include "../../mtk_cpufreq_hybrid.h"
+#include <linux/of_platform.h>
 
 static struct regulator *regulator_proc1;
 static struct regulator *regulator_sram1;
@@ -32,7 +25,7 @@ static struct regulator *regulator_sram1;
 static unsigned long apmixed_base	= 0x1000c000;
 static unsigned long mcucfg_base	= 0x10200000;
 
-#define APMIXED_NODE		"mediatek,apmixed"
+#define APMIXED_NODE		"mediatek,mt6761-apmixedsys"
 #define MCUCFG_NODE		"mediatek,mcucfg"
 
 #define ARMPLL_LL_CON1    (apmixed_base + 0x310) /* ARMPLL */
@@ -43,6 +36,9 @@ static unsigned long mcucfg_base	= 0x10200000;
 #define DOWN_VPROC_ST 1000
 #define UP_VSRAM_ST 1000
 #define DOWN_VSRAM_ST 1000
+
+#define CPU_DOWN_PREPARE        0x0005 /* CPU (unsigned)v going down */
+#define CPU_TASKS_FROZEN        0x0010
 
 struct mt_cpu_dvfs cpu_dvfs[NR_MT_CPU_DVFS] = {
 	[MT_CPU_DVFS_LL] = {
@@ -186,6 +182,9 @@ int __attribute__((weak)) sync_dcm_set_cci_freq(unsigned int mhz)
 void prepare_pll_addr(enum mt_cpu_dvfs_pll_id pll_id)
 {
 	struct pll_ctrl_t *pll_p = id_to_pll_ctrl(pll_id);
+
+	if (pll_p == NULL)
+		return;
 
 	pll_p->armpll_addr =
 	(unsigned int *)(ARMPLL_LL_CON1);
@@ -408,16 +407,16 @@ struct pll_ctrl_t pll_ctrl[NR_MT_PLL] = {
 };
 
 /* Always put action cpu at last */
-struct hp_action_tbl cpu_dvfs_hp_action[] = {
+struct hp_action_tbl cpu_dvfs_hp_action[2] = {
 	{
-		.action		= CPU_DOWN_PREPARE,
+		.action		= CPUFREQ_CPU_DOWN_PREPARE,
 		.cluster	= MT_CPU_DVFS_LL,
 		.trigged_core	= 1,
 		.hp_action_cfg[MT_CPU_DVFS_LL].action_id = FREQ_LOW,
 	},
 
 	{
-		.action		= CPU_DOWN_PREPARE | CPU_TASKS_FROZEN,
+		.action		= CPUFREQ_CPU_DOWN_PREPARE,
 		.cluster	= MT_CPU_DVFS_LL,
 		.trigged_core	= 1,
 		.hp_action_cfg[MT_CPU_DVFS_LL].action_id = FREQ_LOW,
@@ -479,23 +478,93 @@ int mt_cpufreq_dts_map(void)
 unsigned int _mt_cpufreq_get_cpu_level(void)
 {
 	unsigned int lv = CPU_LEVEL_0;
-	int seg = get_devinfo_with_index(30);
-	int val = mt_get_chip_sw_ver(); /* = get_devinfo_with_index(num); */
+	unsigned int efuse_seg;
+	struct platform_device *pdev;
+	struct device_node *node;
+	struct nvmem_cell *efuse_cell;
+	size_t efuse_len;
+	unsigned int *efuse_buf;
 
-	if (val == CHIP_SW_VER_01)
-		lv = CPU_LEVEL_2;
+
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6761-dvfsp");
+
+	if (!node) {
+		tag_pr_info("%s fail to get device node\n", __func__);
+		return 0;
+	}
+	pdev = of_device_alloc(node, NULL, NULL);
+	if (!pdev) {
+		tag_pr_info("%s fail to create device node\n", __func__);
+		return 0;
+	}
+	efuse_cell = nvmem_cell_get(&pdev->dev, "efuse_segment_cell");
+	if (IS_ERR(efuse_cell)) {
+		tag_pr_info("@%s: cannot get efuse_cell\n", __func__);
+		return PTR_ERR(efuse_cell);
+	}
+
+	efuse_buf = (unsigned int *)nvmem_cell_read(efuse_cell, &efuse_len);
+	nvmem_cell_put(efuse_cell);
+	efuse_seg = *efuse_buf;
+	kfree(efuse_buf);
+
 
 #if defined(CONFIG_MTK_LP_OPP)
 		lv = CPU_LEVEL_0;
 #endif
-	if ((seg == 0x10) || (seg == 0x11) || (seg == 0x90) || (seg == 0x91))
+
+	if ((efuse_seg == 0x10) || (efuse_seg == 0x11) || (efuse_seg == 0x90)
+			|| (efuse_seg == 0x91))
 		lv = CPU_LEVEL_3;
 
 	turbo_flag = 0;
 	tag_pr_info("%d,%d,0x%x,%d,%d,%d,%d\n",
-		lv, turbo_flag, val,
+		lv, turbo_flag, efuse_seg,
 		UP_VPROC_ST, DOWN_VPROC_ST,
 		UP_VSRAM_ST, DOWN_VSRAM_ST);
+	/* free pdev */
+	if (pdev != NULL) {
+		of_platform_device_destroy(&pdev->dev, NULL);
+		of_dev_put(pdev);
+	}
 
 	return lv;
+}
+
+
+
+unsigned int cpufreq_get_nr_clusters(void)
+{
+	return (NR_MT_CPU_DVFS - 1);
+}
+
+void cpufreq_get_cluster_cpus(struct cpumask *cpu_mask, unsigned int cid)
+{
+	if (cid == 0) {
+		cpumask_setall(cpu_mask);
+		cpumask_clear_cpu(6, cpu_mask);
+		cpumask_clear_cpu(7, cpu_mask);
+	} else if (cid == 1) {
+		cpumask_clear(cpu_mask);
+		cpumask_set_cpu(6, cpu_mask);
+		cpumask_set_cpu(7, cpu_mask);
+	}
+
+}
+
+unsigned int cpufreq_get_cluster_id(unsigned int cpu_id)
+{
+
+#ifndef ONE_CLUSTER
+	struct cpumask cpu_mask;
+	unsigned int i;
+
+	for (i = 0; i < NR_MT_CPU_DVFS - 1; i++) {
+		cpufreq_get_cluster_cpus(&cpu_mask, i);
+		if (cpumask_test_cpu(cpu_id, &cpu_mask))
+			return i;
+	}
+#else
+	return 0;
+#endif
 }

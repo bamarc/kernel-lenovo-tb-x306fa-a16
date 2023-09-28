@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -21,7 +12,6 @@
 
 #include "mtk_ppm_internal.h"
 #include "mtk_ppm_platform.h"
-#include "mach/mtk_pbm.h"
 
 
 static unsigned int ppm_dlpt_pwr_budget_preprocess(
@@ -80,7 +70,7 @@ void mt_ppm_dlpt_kick_PBM(struct ppm_cluster_status *cluster_status,
 		budget, power_idx, total_core, max_volt);
 
 #ifndef DISABLE_PBM_FEATURE
-#ifdef CONFIG_MTK_RAM_CONSOLE
+#ifdef CONFIG_MTK_AEE_IPANIC
 	aee_rr_rec_ppm_waiting_for_pbm(1);
 	kicker_pbm_by_cpu(budget, total_core, max_volt);
 	aee_rr_rec_ppm_waiting_for_pbm(0);
@@ -177,7 +167,7 @@ static int ppm_dlpt_limit_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_dlpt_limit_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int limited_power;
+	unsigned int limited_power = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 
@@ -208,7 +198,7 @@ static ssize_t ppm_dlpt_budget_trans_percentage_proc_write(
 	struct file *file, const char __user *buffer,
 	size_t count, loff_t *pos)
 {
-	unsigned int percentage;
+	unsigned int percentage = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 

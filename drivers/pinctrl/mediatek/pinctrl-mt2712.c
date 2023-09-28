@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2014-2015 MediaTek Inc.
- * Author: Hongzhou.Yang <hongzhou.yang@mediatek.com>
+ * Copyright (c) 2018 MediaTek Inc.
+ * Author: Zhiyong Tao <zhiyong.tao@mediatek.com>
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #include <linux/module.h>
@@ -88,20 +81,15 @@ static const struct mtk_pin_spec_pupd_set_samereg mt2712_spec_pupd[] = {
 	MTK_PIN_PUPD_SPEC_SR(142, 0xe60, 5, 4, 3)
 };
 
-static int mt2712_spec_pull_set(struct regmap *regmap, unsigned int pin,
-		unsigned char align, bool isup, unsigned int r1r0)
+static int mt2712_spec_pull_set(struct regmap *regmap,
+				unsigned int pin,
+				unsigned char align,
+				bool isup,
+				unsigned int r1r0)
 {
 	return mtk_pctrl_spec_pull_set_samereg(regmap, mt2712_spec_pupd,
 		ARRAY_SIZE(mt2712_spec_pupd), pin, align, isup, r1r0);
 }
-
-#if defined(CONFIG_PINCTRL_MTK_COMMON_DEBUG)
-static int mt2712_spec_pull_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_pull_get_samereg(regmap, mt2712_spec_pupd,
-		ARRAY_SIZE(mt2712_spec_pupd), pin);
-}
-#endif
 
 static const struct mtk_pin_ies_smt_set mt2712_smt_set[] = {
 	MTK_PIN_IES_SMT_SPEC(0, 3, 0x900, 2),
@@ -298,7 +286,8 @@ static const struct mtk_pin_ies_smt_set mt2712_ies_set[] = {
 };
 
 static int mt2712_ies_smt_set(struct regmap *regmap, unsigned int pin,
-		unsigned char align, int value, enum pin_config_param arg)
+			      unsigned char align,
+			      int value, enum pin_config_param arg)
 {
 	if (arg == PIN_CONFIG_INPUT_ENABLE)
 		return mtk_pconf_spec_set_ies_smt_range(regmap, mt2712_ies_set,
@@ -308,20 +297,6 @@ static int mt2712_ies_smt_set(struct regmap *regmap, unsigned int pin,
 			ARRAY_SIZE(mt2712_smt_set), pin, align, value);
 	return -EINVAL;
 }
-
-#if defined(CONFIG_PINCTRL_MTK_COMMON_DEBUG)
-static int mt2712_spec_ies_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_get_ies_smt_range(regmap, mt2712_ies_set,
-		ARRAY_SIZE(mt2712_ies_set), pin);
-}
-
-static int mt2712_spec_smt_get(struct regmap *regmap, unsigned int pin)
-{
-	return mtk_spec_get_ies_smt_range(regmap, mt2712_smt_set,
-		ARRAY_SIZE(mt2712_smt_set), pin);
-}
-#endif
 
 static const struct mtk_drv_group_desc mt2712_drv_grp[] =  {
 	/* 0E4E8SR 4/8/12/16 */
@@ -382,7 +357,6 @@ static const struct mtk_pin_drv_grp mt2712_pin_drv[] = {
 	MTK_PIN_DRV_GRP(35, 0xf50, 8, 2),
 	MTK_PIN_DRV_GRP(36, 0xf50, 8, 2),
 
-
 	MTK_PIN_DRV_GRP(37, 0xc40, 8, 2),
 
 	MTK_PIN_DRV_GRP(38, 0xc60, 8, 2),
@@ -431,7 +405,6 @@ static const struct mtk_pin_drv_grp mt2712_pin_drv[] = {
 	MTK_PIN_DRV_GRP(72, 0xb60, 8, 1),
 	MTK_PIN_DRV_GRP(73, 0xb60, 8, 1),
 	MTK_PIN_DRV_GRP(74, 0xb60, 8, 1),
-
 
 	MTK_PIN_DRV_GRP(75, 0xb60, 12, 1),
 	MTK_PIN_DRV_GRP(76, 0xb60, 12, 1),
@@ -583,36 +556,6 @@ static const struct mtk_pin_drv_grp mt2712_pin_drv[] = {
 	MTK_PIN_DRV_GRP(209, 0xc00, 8, 0),
 };
 
-static int mt2712_spec_dir_set(struct mtk_pinctrl *pctl,
-				unsigned int *reg_addr,
-				unsigned int pin,
-				bool input)
-{
-	u32 reg_val;
-
-	if (pin == 16) {
-		regmap_read(pctl->regmap2, 0x940, &reg_val);
-		reg_val |= BIT(15);
-		if (input == true)
-			reg_val &= ~BIT(14);
-		else
-			reg_val |= BIT(14);
-		regmap_write(pctl->regmap2, 0x940, reg_val);
-	}
-
-	if (pin == 17) {
-		regmap_read(pctl->regmap2, 0x940, &reg_val);
-		reg_val |= BIT(7);
-		if (input == true)
-			reg_val &= ~BIT(6);
-		else
-			reg_val |= BIT(6);
-		regmap_write(pctl->regmap2, 0x940, reg_val);
-	}
-
-	return 0;
-}
-
 static const struct mtk_pinctrl_devdata mt2712_pinctrl_data = {
 	.pins = mtk_pins_mt2712,
 	.npins = ARRAY_SIZE(mtk_pins_mt2712),
@@ -621,15 +564,7 @@ static const struct mtk_pinctrl_devdata mt2712_pinctrl_data = {
 	.pin_drv_grp = mt2712_pin_drv,
 	.n_pin_drv_grps = ARRAY_SIZE(mt2712_pin_drv),
 	.spec_pull_set = mt2712_spec_pull_set,
-#if defined(CONFIG_PINCTRL_MTK_COMMON_DEBUG)
-	.spec_pull_get = mt2712_spec_pull_get,
-#endif
 	.spec_ies_smt_set = mt2712_ies_smt_set,
-#if defined(CONFIG_PINCTRL_MTK_COMMON_DEBUG)
-	.spec_ies_get = mt2712_spec_ies_get,
-	.spec_smt_get = mt2712_spec_smt_get,
-#endif
-	.spec_dir_set = mt2712_spec_dir_set,
 	.dir_offset = 0x0000,
 	.pullen_offset = 0x0100,
 	.pullsel_offset = 0x0200,
@@ -641,31 +576,12 @@ static const struct mtk_pinctrl_devdata mt2712_pinctrl_data = {
 	.port_shf = 4,
 	.port_mask = 0xf,
 	.port_align = 4,
-	.eint_offsets = {
-		.name = "mt2712_eint",
-		.stat      = 0x000,
-		.ack       = 0x040,
-		.mask      = 0x080,
-		.mask_set  = 0x0c0,
-		.mask_clr  = 0x100,
-		.sens      = 0x140,
-		.sens_set  = 0x180,
-		.sens_clr  = 0x1c0,
-		.soft      = 0x200,
-		.soft_set  = 0x240,
-		.soft_clr  = 0x280,
-		.pol       = 0x300,
-		.pol_set   = 0x340,
-		.pol_clr   = 0x380,
-		.dom_en    = 0x400,
-		.dbnc_ctrl = 0x500,
-		.dbnc_set  = 0x600,
-		.dbnc_clr  = 0x700,
+	.eint_hw = {
 		.port_mask = 0xf,
 		.ports     = 8,
+		.ap_num    = 229,
+		.db_cnt    = 40,
 	},
-	.ap_num = 229,
-	.db_cnt = 40,
 };
 
 static int mt2712_pinctrl_probe(struct platform_device *pdev)
@@ -696,4 +612,3 @@ static int __init mtk_pinctrl_init(void)
 }
 
 arch_initcall(mtk_pinctrl_init);
-

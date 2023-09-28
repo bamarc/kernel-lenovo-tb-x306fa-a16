@@ -22,6 +22,8 @@
 #include "dbmdx-customer-def.h"
 #include <dt-bindings/sound/dbmdx-va-regmap.h>
 
+#define SND_SOC_COMPONENT 1
+
 #if defined(CONFIG_SND_SOC_DBMDX_COMPAT)
 #include "dbmdx-compat.h"
 #else
@@ -766,7 +768,11 @@ struct dbmdx_private {
 
 	unsigned int			num_dais;
 	struct snd_soc_dai_driver	*dais;
-	int				remote_codec_in_use;
+#ifdef SND_SOC_COMPONENT    
+		int 			remote_component_in_use;
+#else
+		int 			remote_codec_in_use;
+#endif
 
 	u8				read_audio_buf[MAX_REQ_SIZE + 8];
 	struct snd_pcm_substream	*active_substream;
@@ -912,8 +918,13 @@ void snd_dbmdx_pcm_exit(void);
 #endif
 int dbmdx_snd_init(struct dbmdx_private *p);
 void dbmdx_snd_deinit(struct dbmdx_private *p);
+#ifdef SND_SOC_COMPONENT
+int dbmdx_dev_probe(struct snd_soc_component *component);
+void dbmdx_dev_remove(struct snd_soc_component *component);
+#else
 int dbmdx_dev_remove(struct snd_soc_codec *codec);
 int dbmdx_dev_probe(struct snd_soc_codec *codec);
+#endif
 int dbmdx_set_usecase_mode(struct dbmdx_private *p, int mode);
 int dbmdx_set_power_mode(
 		struct dbmdx_private *p, enum dbmdx_power_modes mode);

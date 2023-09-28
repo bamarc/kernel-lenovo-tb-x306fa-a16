@@ -1,5 +1,5 @@
 #
-# Copyright (C) 2017 MediaTek Inc.
+# Copyright (C) 2019 MediaTek Inc.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License version 2 as
@@ -21,28 +21,24 @@ ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/include
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/
 #workaround for include mmc/card/queue.h and mmc/core/core.h
 ccflags-y += -I$(srctree)/drivers
+
 ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
+
 ccflags-y += -I$(srctree)/drivers/mmc/host/mediatek/ComboA/mt6765
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6357
+ccflags-y += -I$(srctree)/drivers/devfreq
+msdc-y += mt6765/msdc_cust.o
+msdc-y += mt6765/autok_dvfs.o
+
 else
+
 ccflags-y += -I$(srctree)/drivers/mmc/host/mediatek/ComboA/$(MTK_PLATFORM)
-endif
+msdc-y += $(MTK_PLATFORM)/msdc_cust.o
+msdc-y += $(MTK_PLATFORM)/autok_dvfs.o
 
-ifeq ($(CONFIG_MTK_PLATFORM), "mt3967")
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6358
-ccflags-y += -I$(srctree)/drivers/devfreq/
-endif
-
-ifeq ($(CONFIG_MTK_PLATFORM), "mt6779")
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6359
-ccflags-y += -I$(srctree)/drivers/devfreq/
 endif
 
 ifeq ($(CONFIG_MTK_PLATFORM), "mt6765")
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6357
-ccflags-y += -I$(srctree)/drivers/devfreq
-endif
-
-ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6357
 ccflags-y += -I$(srctree)/drivers/devfreq
 endif
@@ -57,25 +53,12 @@ obj-$(CONFIG_MMC_MTK_PRO) += msdc.o
 
 msdc-y += sd.o
 msdc-y += dbg.o
-msdc-y += mtk_sd_misc.o
 msdc-y += msdc_tune.o
-msdc-y += msdc_partition.o
-ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
-msdc-y += mt6765/msdc_cust.o
-else
-msdc-y += $(MTK_PLATFORM)/msdc_cust.o
-endif
 msdc-y += autok.o
-ifeq ($(CONFIG_MTK_PLATFORM), "mt6761")
-msdc-y += mt6765/autok_dvfs.o
-else
-msdc-y += $(MTK_PLATFORM)/autok_dvfs.o
+ifeq ($(CONFIG_MMC_CRYPTO),y)
+msdc-y += sw-cqhci-crypto.o
 endif
 
 ifeq ($(CONFIG_FPGA_EARLY_PORTING),y)
 msdc-y += $(MTK_PLATFORM)/msdc_fpga_io.o
-endif
-
-ifeq ($(CONFIG_MTK_EMMC_HW_CQ),y)
-msdc-y += cmdq_hci.o
 endif

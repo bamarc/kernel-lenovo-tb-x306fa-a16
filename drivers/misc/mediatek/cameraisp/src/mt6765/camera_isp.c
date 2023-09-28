@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 /******************************************************************************
@@ -46,6 +38,7 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/printk.h>
+#include <linux/ktime.h>
 
 #include <mt-plat/sync_write.h> /* For mt65xx_reg_sync_writel(). */
 
@@ -64,7 +57,7 @@
 #include <smi_public.h>
 
 /*for kernel log count*/
-#define _K_LOG_ADJUST (1)//wait log owner rdy
+#define _K_LOG_ADJUST (0)//wait log owner rdy
 
 #ifdef CONFIG_COMPAT
 /* 64 bit */
@@ -72,7 +65,7 @@
 #include <linux/compat.h>
 #endif
 
-#ifdef CONFIG_PM_WAKELOCKS
+#ifdef CONFIG_PM_SLEEP
 #include <linux/pm_wakeup.h>
 #else
 #include <linux/wakelock.h>
@@ -99,13 +92,14 @@
 
 #include "inc/camera_isp.h"
 
+
 #ifndef EP_NO_PMQOS /* EP_NO_PMQOS is equivalent to EP_MARK_MMDVFS */
 #include <mmdvfs_mgr.h>
 #include <mmdvfs_pmqos.h>
-#include <linux/pm_qos.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 /* Use this qos request to control camera dynamic frequency change */
-struct pm_qos_request isp_qos;
-struct pm_qos_request camsys_qos_request[ISP_IRQ_TYPE_INT_CAM_B_ST+1];
+struct mtk_pm_qos_request isp_qos;
+struct mtk_pm_qos_request camsys_qos_request[ISP_IRQ_TYPE_INT_CAM_B_ST+1];
 static struct ISP_PM_QOS_STRUCT G_PM_QOS[ISP_IRQ_TYPE_INT_CAM_B_ST+1];
 static u32 PMQoS_BW_value;
 static u32 target_clk;
@@ -476,7 +470,8 @@ struct ISP_CLK_STRUCT {
 	struct clk *ISP_IMG_DIP;
 	struct clk *ISP_CAM_CAMSYS;
 	struct clk *ISP_CAM_CAMTG;
-	struct clk *ISP_CAM_SENINF;
+	/*No need to control this any more , seninf will handle this CLK*/
+	//struct clk *ISP_CAM_SENINF;
 	struct clk *ISP_CAM_CAMSV0;
 	struct clk *ISP_CAM_CAMSV1;
 	struct clk *ISP_CAM_CAMSV2;
@@ -562,8 +557,8 @@ static struct ISP_MEM_INFO_STRUCT g_TpipeBaseAddrInfo = {0x0, 0x0, NULL, 0x0};
 static struct ISP_MEM_INFO_STRUCT g_CmdqBaseAddrInfo = {0x0, 0x0, NULL, 0x0};
 static unsigned int m_CurrentPPB;
 
-#ifdef CONFIG_PM_WAKELOCKS
-struct wakeup_source isp_wake_lock;
+#ifdef CONFIG_PM_SLEEP
+struct wakeup_source *isp_wake_lock;
 #else
 struct wake_lock isp_wake_lock;
 #endif
@@ -650,20 +645,20 @@ static spinlock_t      SpinLock_P2FrameList;
 	(_MAX_SUPPORT_P2_FRAME_NUM_/_MAX_SUPPORT_P2_BURSTQ_NUM_)
 struct ISP_P2_BUFQUE_IDX_STRUCT {
 	/* starting index for frames in the ring list */
-	/*volatile */signed int start;
+	signed int start;
 	/* current index for running frame in the ring list */
-	/*volatile */signed int curr;
+	signed int curr;
 	/* ending index for frames in the ring list */
-	/*volatile */signed int end;
+	signed int end;
 };
 
 struct ISP_P2_FRAME_UNIT_STRUCT {
-	/*volatile */unsigned int           processID; /* caller process ID */
-	/*volatile */unsigned int           callerID; /* caller thread ID */
+	unsigned int           processID; /* caller process ID */
+	unsigned int           callerID; /* caller thread ID */
 	/* QQ. optional -> to judge cq combination(for judging frame) */
-	/*volatile */unsigned int           cqMask;
+	unsigned int           cqMask;
 
-	/*volatile */enum ISP_P2_BUF_STATE_ENUM  bufSts; /* buffer status */
+	enum ISP_P2_BUF_STATE_ENUM  bufSts; /* buffer status */
 };
 
 static /*volatile */struct ISP_P2_BUFQUE_IDX_STRUCT
@@ -673,13 +668,13 @@ static /*volatile */struct ISP_P2_FRAME_UNIT_STRUCT
 		[_MAX_SUPPORT_P2_FRAME_NUM_];
 
 struct ISP_P2_FRAME_PACKAGE_STRUCT {
-	/*volatile */unsigned int           processID;/* caller process ID */
-	/*volatile */unsigned int           callerID; /* caller thread ID */
+	unsigned int           processID;/* caller process ID */
+	unsigned int           callerID; /* caller thread ID */
 	/* to judge it belongs to which frame package */
-	/*volatile */unsigned int           dupCQIdx;
-	/*volatile */signed int             frameNum;
+	unsigned int           dupCQIdx;
+	signed int             frameNum;
 	/* number of dequed buffer no matter deque success or fail */
-	/*volatile */signed int             dequedNum;
+	signed int             dequedNum;
 };
 static /*volatile */struct ISP_P2_BUFQUE_IDX_STRUCT
 	P2_FramePack_List_Idx[ISP_P2_BUFQUE_PROPERTY_NUM];
@@ -843,7 +838,7 @@ struct UserKeyInfo {
 static struct UserKeyInfo IrqUserKey_UserInfo[IRQ_USER_NUM_MAX];
 
 struct ISP_IRQ_INFO_STRUCT {
-	/* Add an extra index for status type in mt6797 -> signal or dma */
+	/* Add an extra index for status type -> signal or dma */
 	unsigned int    Status[ISP_IRQ_TYPE_AMOUNT][ISP_IRQ_ST_AMOUNT]
 				[IRQ_USER_NUM_MAX];
 	unsigned int    Mask[ISP_IRQ_TYPE_AMOUNT][ISP_IRQ_ST_AMOUNT];
@@ -943,11 +938,9 @@ struct ISP_INFO_STRUCT {
 	spinlock_t                      SpinLockClock;
 	wait_queue_head_t               WaitQueueHead[ISP_IRQ_TYPE_AMOUNT];
 	wait_queue_head_t	WaitQHeadCam
-						[CAM_AMOUNT]
-						[ISP_WAITQ_HEAD_IRQ_AMOUNT];
+				[CAM_AMOUNT][ISP_WAITQ_HEAD_IRQ_AMOUNT];
 	wait_queue_head_t	WaitQHeadCamsv
-						[CAMSV_AMOUNT]
-						[ISP_WAITQ_HEAD_IRQ_SV_AMOUNT];
+				[CAMSV_AMOUNT][ISP_WAITQ_HEAD_IRQ_SV_AMOUNT];
 	unsigned int                         UserCount;
 	unsigned int                         DebugMask;
 	signed int							IrqNum;
@@ -1001,16 +994,19 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 #define IRQ_LOG_KEEPER_T(sec, usec) {\
 	ktime_t time;           \
 	time = ktime_get();     \
-	sec = time.tv64;        \
+	sec = time;             \
 	do_div(sec, 1000);    \
 	usec = do_div(sec, 1000000);\
 }
 
 #if 1
-#define IRQ_LOG_KEEPER(irq, ppb, logT, fmt, ...) do {\
+#define IRQ_LOG_KEEPER(irq_in, ppb_in, logT_in, fmt, ...) do {\
 	char *ptr; \
 	char *pDes;\
 	signed int avaLen;\
+	unsigned int irq = irq_in;\
+	unsigned int ppb = ppb_in;\
+	unsigned int logT = logT_in;\
 	unsigned int *ptr2 = &gSvLog[irq]._cnt[ppb][logT];\
 	unsigned int str_leng;\
 	unsigned int i;\
@@ -1028,10 +1024,12 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 		&(gSvLog[irq]._str[ppb][logT][gSvLog[irq]._cnt[ppb][logT]]);  \
 	avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];\
 	if (avaLen > 1) {\
-		snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
+		if (snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
 			gSvLog[irq]._lastIrqTime.sec, \
 			gSvLog[irq]._lastIrqTime.usec,\
-			##__VA_ARGS__);   \
+			##__VA_ARGS__) < 0) { \
+			pr_info("[Error] snprintf failed\n");\
+		} \
 		if ('\0' != gSvLog[irq]._str[ppb][logT][str_leng - 1]) {\
 			pr_info("log str over flow(%d)", irq);\
 		} \
@@ -1050,7 +1048,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 							'\0';\
 						pr_info("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
-					} else{\
+					} else {\
 						pr_info("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
 						break;\
@@ -1065,7 +1063,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 							'\0';\
 						pr_info("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
-					} else{\
+					} else {\
 						pr_info("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
 						break;\
@@ -1081,7 +1079,10 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 			ptr = pDes = (char *)\
 			    &(pSrc->_str[ppb][logT][pSrc->_cnt[ppb][logT]]);\
 			ptr2 = &(pSrc->_cnt[ppb][logT]);\
-			snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);  \
+			if (snprintf((char *)(pDes), avaLen,\
+					fmt, ##__VA_ARGS__) < 0) { \
+				pr_info("[Error] snprintf failed\n");\
+			} \
 			while (*ptr++ != '\0') {\
 				(*ptr2)++;\
 			} \
@@ -1089,10 +1090,13 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 	} \
 } while (0)
 /*for keep IRQ err log*/
-#define IRQ_LOG_KEEPER_PR_ERR(irq, ppb, logT, fmt, ...) do {\
+#define IRQ_LOG_KEEPER_PR_ERR(irq_in, ppb_in, logT_in, fmt, ...) do {\
 	char *ptr; \
 	char *pDes;\
 	signed int avaLen;\
+	unsigned int irq = irq_in;\
+	unsigned int ppb = ppb_in;\
+	unsigned int logT = logT_in;\
 	unsigned int *ptr2 = &gSvLog[irq]._cnt[ppb][logT];\
 	unsigned int str_leng;\
 	unsigned int i;\
@@ -1106,9 +1110,11 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 		&(gSvLog[irq]._str[ppb][logT][gSvLog[irq]._cnt[ppb][logT]]);\
 	avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];\
 	if (avaLen > 1) {\
-		snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
-		gSvLog[irq]._lastIrqTime.sec, gSvLog[irq]._lastIrqTime.usec,\
-		##__VA_ARGS__);   \
+		if (snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
+			gSvLog[irq]._lastIrqTime.sec, gSvLog[irq]._lastIrqTime.usec,\
+			##__VA_ARGS__) < 0) { \
+			pr_info("[Error] snprintf failed\n");\
+		} \
 		if ('\0' != gSvLog[irq]._str[ppb][logT][str_leng - 1]) {\
 			pr_notice("error:log str over flow(%d)", irq);\
 		} \
@@ -1127,7 +1133,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 							'\0';\
 						pr_err("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
-					} else{\
+					} else {\
 						pr_err("%s", \
 						  &ptr[NORMAL_STR_LEN*i]);\
 						break;\
@@ -1143,7 +1149,10 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 			ptr = pDes = (char *)\
 			  &(pSrc->_str[ppb][logT][pSrc->_cnt[ppb][logT]]);\
 			ptr2 = &(pSrc->_cnt[ppb][logT]);\
-			snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);  \
+			if (snprintf((char *)(pDes), avaLen,\
+					fmt, ##__VA_ARGS__) < 0) { \
+				pr_info("[Error] snprintf failed\n");\
+			} \
 			while (*ptr++ != '\0') {\
 				(*ptr2)++;\
 			} \
@@ -1162,16 +1171,16 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 	struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 	char *ptr;\
 	unsigned int i;\
-	signed int ppb = 0;\
-	signed int logT = 0;\
+	unsigned int ppb = 0;\
+	unsigned int logT = 0;\
 	if (ppb_in > 1) {\
 		ppb = 1;\
-	} else{\
+	} else {\
 		ppb = ppb_in;\
 	} \
 	if (logT_in > _LOG_ERR) {\
 		logT = _LOG_ERR;\
-	} else{\
+	} else {\
 		logT = logT_in;\
 	} \
 	ptr = pSrc->_str[ppb][logT];\
@@ -1181,7 +1190,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					pr_info("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					pr_info("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -1192,7 +1201,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					pr_info("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					pr_info("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -1210,16 +1219,16 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 	struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 	char *ptr;\
 	unsigned int i;\
-	signed int ppb = 0;\
-	signed int logT = 0;\
+	unsigned int ppb = 0;\
+	unsigned int logT = 0;\
 	if (ppb_in > 1) {\
 		ppb = 1;\
-	} else{\
+	} else {\
 		ppb = ppb_in;\
 	} \
 	if (logT_in > _LOG_ERR) {\
 		logT = _LOG_ERR;\
-	} else{\
+	} else {\
 		logT = logT_in;\
 	} \
 	ptr = pSrc->_str[ppb][logT];\
@@ -1229,7 +1238,7 @@ static struct SV_LOG_STR gSvLog[ISP_IRQ_TYPE_AMOUNT];
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					pr_err("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					pr_err("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -1284,7 +1293,7 @@ struct _isp_bk_reg_t {
 
 static struct _isp_bk_reg_t g_BkReg[ISP_IRQ_TYPE_AMOUNT];
 
-/* Everest top registers */
+/* top registers */
 #define CAMSYS_REG_CG_CON               (ISP_CAMSYS_CONFIG_BASE + 0x0)
 #define IMGSYS_REG_CG_CON               (ISP_IMGSYS_CONFIG_BASE + 0x0)
 #define CAMSYS_REG_CG_SET               (ISP_CAMSYS_CONFIG_BASE + 0x4)
@@ -1292,7 +1301,7 @@ static struct _isp_bk_reg_t g_BkReg[ISP_IRQ_TYPE_AMOUNT];
 #define CAMSYS_REG_CG_CLR               (ISP_CAMSYS_CONFIG_BASE + 0x8)
 #define IMGSYS_REG_CG_CLR               (ISP_IMGSYS_CONFIG_BASE + 0x8)
 
-/* Everest CAM registers */
+/* CAM registers */
 #define CAM_REG_CTL_START(module)  (isp_devs[module].regs + 0x0000)
 #define CAM_REG_CTL_EN(module)  (isp_devs[module].regs + 0x0004)
 #define CAM_REG_CTL_DMA_EN(module)  (isp_devs[module].regs + 0x0008)
@@ -3841,8 +3850,10 @@ static inline void Prepare_Enable_ccf_clock(void)
 	#ifndef EP_MARK_SMI
 	/* enable through smi API */
 	/* pr_info("enable CG/MTCMOS through SMI CLK API\n"); */
-	smi_bus_prepare_enable(SMI_LARB3_REG_INDX, ISP_DEV_NAME, true);
-	smi_bus_prepare_enable(SMI_LARB2_REG_INDX, ISP_DEV_NAME, true);
+	smi_bus_prepare_enable(SMI_LARB3, ISP_DEV_NAME);
+
+	smi_bus_prepare_enable(SMI_LARB2, ISP_DEV_NAME);
+
 	#endif
 
 	ret = clk_prepare_enable(isp_clk.ISP_SCP_SYS_DIS);
@@ -3869,9 +3880,7 @@ static inline void Prepare_Enable_ccf_clock(void)
 	if (ret)
 		pr_err("cannot pre-en ISP_CAM_CAMTG clock\n");
 
-	ret = clk_prepare_enable(isp_clk.ISP_CAM_SENINF);
-	if (ret)
-		pr_err("cannot pre-en ISP_CAM_SENINF clock\n");
+	/*No need to control this any more , seninf will handle this CLK*/
 
 	ret = clk_prepare_enable(isp_clk.ISP_CAM_CAMSV0);
 	if (ret)
@@ -3894,7 +3903,8 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	clk_disable_unprepare(isp_clk.ISP_CAM_CAMSV2);
 	clk_disable_unprepare(isp_clk.ISP_CAM_CAMSV1);
 	clk_disable_unprepare(isp_clk.ISP_CAM_CAMSV0);
-	clk_disable_unprepare(isp_clk.ISP_CAM_SENINF);
+	/*No need to control this any more , seninf will handle this CLK*/
+	//clk_disable_unprepare(isp_clk.ISP_CAM_SENINF);
 	clk_disable_unprepare(isp_clk.ISP_CAM_CAMTG);
 	clk_disable_unprepare(isp_clk.ISP_CAM_CAMSYS);
 	clk_disable_unprepare(isp_clk.ISP_IMG_DIP);
@@ -3904,8 +3914,8 @@ static inline void Disable_Unprepare_ccf_clock(void)
 
 	#ifndef EP_MARK_SMI
 	/* pr_info("disable CG/MTCMOS through SMI CLK API\n"); */
-	smi_bus_disable_unprepare(SMI_LARB2_REG_INDX, ISP_DEV_NAME, true);
-	smi_bus_disable_unprepare(SMI_LARB3_REG_INDX, ISP_DEV_NAME, true);
+	smi_bus_disable_unprepare(SMI_LARB2, ISP_DEV_NAME);
+	smi_bus_disable_unprepare(SMI_LARB3, ISP_DEV_NAME);
 	#endif
 }
 
@@ -3916,7 +3926,7 @@ static inline void Prepare_Enable_cg_clock(void)
 
 	#ifndef EP_MARK_SMI
 	pr_info("enable CG through SMI CLK API\n");
-	smi_bus_prepare_enable(SMI_LARB3_REG_INDX, ISP_DEV_NAME, false);
+	smi_bus_prepare_enable(SMI_LARB3, ISP_DEV_NAME);
 	#endif
 
 	ret = clk_prepare_enable(isp_clk.ISP_IMG_DIP);
@@ -3964,7 +3974,7 @@ static inline void Disable_Unprepare_cg_clock(void)
 
 	#ifndef EP_MARK_SMI
 	pr_info("disable CG through SMI CLK API\n");
-	smi_bus_disable_unprepare(SMI_LARB3_REG_INDX, ISP_DEV_NAME, false);
+	smi_bus_disable_unprepare(SMI_LARB3, ISP_DEV_NAME);
 	#endif
 }
 
@@ -4013,7 +4023,7 @@ static void ISP_EnableClock(bool En)
 			setReg = 0xFFFFFFFF;
 			ISP_WR32(CAMSYS_REG_CG_CLR, setReg);
 			ISP_WR32(IMGSYS_REG_CG_CLR, setReg);
-#else /* Everest not support CLKMGR, only CCF!!*/
+#else /* not support CLKMGR, only CCF!!*/
 			/*pr_info("MTK_LEGACY:enable clk");*/
 			enable_clock(MT_CG_DISP0_SMI_COMMON, "CAMERA");
 			enable_clock(MT_CG_IMAGE_CAM_SMI, "CAMERA");
@@ -4197,11 +4207,20 @@ static signed int ISP_ReadReg(struct ISP_REG_IO_STRUCT *pRegIo)
 	unsigned int module;
 	void __iomem *regBase;
 
-
 	/*  */
 	struct ISP_REG_STRUCT reg;
 	/* unsigned int* pData = (unsigned int*)pRegIo->Data; */
 	struct ISP_REG_STRUCT *pData = (struct ISP_REG_STRUCT *)pRegIo->pData;
+
+	if ((pRegIo->pData == NULL) ||
+			(pRegIo->Count == 0) ||
+			(pRegIo->Count > ISP_REG_RANGE)) {
+		pr_err(
+			"pRegIo->pData is NULL, Count:%d!!\n",
+			pRegIo->Count);
+		Ret = -EFAULT;
+		goto EXIT;
+	}
 
 	if (get_user(module, (unsigned int *)&pData->module) != 0) {
 		pr_err("get_user failed\n");
@@ -4937,7 +4956,8 @@ static long ISP_REF_CNT_CTRL_FUNC(unsigned long Param)
 				ref_cnt_ctrl.ctrl, ref_cnt_ctrl.id);
 
 		/*  */
-		if (ref_cnt_ctrl.id < ISP_REF_CNT_ID_MAX) {
+		if (ref_cnt_ctrl.id < ISP_REF_CNT_ID_MAX &&
+		    ref_cnt_ctrl.id >= 0) {
 			/* //////////////////---add lock here */
 			spin_lock(&(IspInfo.SpinLockIspRef));
 			/* ////////////////// */
@@ -5081,7 +5101,8 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 	/*  */
 	if (copy_from_user(&rt_buf_ctrl, (void __user *)Param,
 	    sizeof(struct ISP_BUFFER_CTRL_STRUCT)) == 0) {
-		if (rt_buf_ctrl.module >= ISP_IRQ_TYPE_AMOUNT) {
+		if (rt_buf_ctrl.module >= ISP_IRQ_TYPE_AMOUNT ||
+		    rt_buf_ctrl.module < 0) {
 			pr_err("[rtbc]not supported module:0x%x\n",
 				rt_buf_ctrl.module);
 			return -EFAULT;
@@ -5094,7 +5115,8 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 		}
 
 		rt_dma = rt_buf_ctrl.buf_id;
-		if (rt_dma >= _cam_max_) {
+		if (rt_dma >= _cam_max_ ||
+		    rt_dma < 0) {
 			pr_err("[rtbc]buf_id error:0x%x\n", rt_dma);
 			return -EFAULT;
 		}
@@ -5269,7 +5291,7 @@ static int ISP_SetPMQOS(unsigned int cmd, unsigned int module)
 		Ret = -1;
 		break;
 	}
-	pm_qos_update_request(&camsys_qos_request[module], bw_cal);
+	mtk_pm_qos_update_request(&camsys_qos_request[module], bw_cal);
 
 	if (PMQoS_BW_value != bw_cal) {
 		pr_info(
@@ -6152,6 +6174,7 @@ static signed int ISP_P2_BufQue_CTRL_FUNC(struct ISP_P2_BUFQUE_STRUCT param)
 			pr_err(
 			"Do not find match buffer (pty/pid/cid: %d/0x%x/0x%x) to deque!",
 			    param.property, param.processID, param.callerID);
+			spin_unlock(&(SpinLock_P2FrameList));
 			ret =  -EFAULT;
 			return ret;
 		}
@@ -6299,13 +6322,21 @@ static signed int ISP_REGISTER_IRQ_USERKEY(char *userName)
 static signed int ISP_MARK_IRQ(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 {
 	unsigned long flags;
-	int idx = my_get_pow_idx(irqinfo->EventInfo.Status);
+	unsigned int idx = my_get_pow_idx(irqinfo->EventInfo.Status);
 
 	unsigned long long  sec = 0;
 	unsigned long       usec = 0;
 
-	if (irqinfo->Type >= ISP_IRQ_TYPE_AMOUNT) {
+	if (irqinfo->Type >= ISP_IRQ_TYPE_AMOUNT ||
+	    irqinfo->Type < 0) {
 		pr_err("MARK_IRQ: type error(%d)", irqinfo->Type);
+		return -EFAULT;
+	}
+
+	if (irqinfo->EventInfo.St_type >= ISP_IRQ_ST_AMOUNT ||
+	    irqinfo->EventInfo.St_type < 0) {
+		pr_err("MARK_IRQ: st_type error(%d)",
+			irqinfo->EventInfo.St_type);
 		return -EFAULT;
 	}
 
@@ -6383,7 +6414,7 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 		time_ready2return.tv_usec = usec;
 		time_ready2return.tv_sec = sec;
 
-		int idx = my_get_pow_idx(irqinfo->EventInfo.Status);
+		unsigned int idx = my_get_pow_idx(irqinfo->EventInfo.Status);
 
 
 		spin_lock_irqsave(&(IspInfo.SpinLockIrq[irqinfo->Type]), flags);
@@ -6496,12 +6527,14 @@ static signed int ISP_FLUSH_IRQ(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 		irqinfo->Type, irqinfo->EventInfo.UserKey,
 		irqinfo->EventInfo.St_type, irqinfo->EventInfo.Status);
 
-	if (irqinfo->Type >= ISP_IRQ_TYPE_AMOUNT) {
+	if (irqinfo->Type >= ISP_IRQ_TYPE_AMOUNT ||
+	    irqinfo->Type < 0) {
 		pr_err("FLUSH_IRQ: type error(%d)", irqinfo->Type);
 		return -EFAULT;
 	}
 
-	if (irqinfo->EventInfo.St_type >= ISP_IRQ_ST_AMOUNT) {
+	if (irqinfo->EventInfo.St_type >= ISP_IRQ_ST_AMOUNT ||
+	    irqinfo->EventInfo.St_type < 0) {
 		pr_err("FLUSH_IRQ: st_type error(%d)",
 			irqinfo->EventInfo.St_type);
 		return -EFAULT;
@@ -6557,8 +6590,15 @@ static signed int ISP_WaitIrq(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 	signed int Ret = 0, Timeout = WaitIrq->EventInfo.Timeout;
 	unsigned long flags;
 	unsigned int irqStatus;
-	int idx;
+	unsigned int idx;
 	bool freeze_passbysigcnt = false;
+
+	if ((WaitIrq->Type >= ISP_IRQ_TYPE_AMOUNT) ||
+	    (WaitIrq->Type < 0)) {
+		pr_info("invalid Type(%d), max(%d)\n",
+			WaitIrq->Type, ISP_IRQ_TYPE_AMOUNT);
+		return -EINVAL;
+	}
 
 	if ((WaitIrq->EventInfo.St_type >= ISP_IRQ_ST_AMOUNT) ||
 	    (WaitIrq->EventInfo.St_type < 0)) {
@@ -7060,8 +7100,8 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 					pr_info("add wakelock cnt(%d)\n",
 						g_WaitLockCt);
 				} else {
-#ifdef CONFIG_PM_WAKELOCKS
-					__pm_stay_awake(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+					__pm_stay_awake(isp_wake_lock);
 #else
 					wake_lock(&isp_wake_lock);
 #endif
@@ -7077,8 +7117,8 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 					pr_info("subtract wakelock cnt(%d)\n",
 						g_WaitLockCt);
 				else {
-#ifdef CONFIG_PM_WAKELOCKS
-					__pm_relax(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+					__pm_relax(isp_wake_lock);
 #else
 					wake_unlock(&isp_wake_lock);
 #endif
@@ -7350,6 +7390,7 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 
 		if (copy_from_user(&RegUserKey, (void *)Param,
 		    sizeof(struct ISP_REGISTER_USERKEY_STRUCT)) == 0) {
+			RegUserKey.userName[sizeof(RegUserKey.userName) - 1] = '\0';
 			userKey = ISP_REGISTER_IRQ_USERKEY(RegUserKey.userName);
 			RegUserKey.userKey = userKey;
 			if (copy_to_user((void *)Param, &RegUserKey,
@@ -7527,7 +7568,7 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		break;
 	/*  */
 	case ISP_DUMP_REG:
-		/* TODO: modify this... to everest */
+		/* TODO: modify this... */
 		Ret = ISP_DumpReg();
 		break;
 	case ISP_DEBUG_FLAG:
@@ -7555,6 +7596,11 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		    sizeof(unsigned int)) == 0) {
 			unsigned int currentPPB = m_CurrentPPB;
 			unsigned int lock_key = ISP_IRQ_TYPE_AMOUNT;
+
+			if (currentPPB < 0) {
+				Ret = -EFAULT;
+				break;
+			}
 
 			if (DebugFlag[0] >= ISP_IRQ_TYPE_AMOUNT) {
 				pr_err("unsupported module:0x%x\n",
@@ -8130,14 +8176,15 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			    sizeof(unsigned int)) == 0) {
 				if (dfs_ctrl == MTRUE) {
 					if (++camsys_qos == 1) {
-						pm_qos_add_request(
+						mtk_pm_qos_add_request(
 						  &isp_qos, PM_QOS_CAM_FREQ, 0);
 						pr_debug(
 						  "CAMSYS PMQoS turn on");
 					}
 				} else {
 					if (--camsys_qos == 0) {
-						pm_qos_remove_request(&isp_qos);
+						mtk_pm_qos_remove_request(
+						  &isp_qos);
 						pr_debug(
 							"CAMSYS PMQoS turn off");
 					}
@@ -8154,7 +8201,7 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 
 			if (copy_from_user(&dfs_update, (void *)Param,
 			    sizeof(unsigned int)) == 0) {
-				pm_qos_update_request(&isp_qos, dfs_update);
+				mtk_pm_qos_update_request(&isp_qos, dfs_update);
 				target_clk = dfs_update;
 				pr_debug("Set clock level:%d", dfs_update);
 			} else {
@@ -8265,10 +8312,10 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 				}
 				if (DebugFlag[0] == 1) {
 					if (++bw_request[DebugFlag[1]] == 1) {
-						pm_qos_add_request(
+						mtk_pm_qos_add_request(
 						  &camsys_qos_request[
 							DebugFlag[1]],
-						  PM_QOS_MM_MEMORY_BANDWIDTH,
+						  MTK_PM_QOS_MEMORY_BANDWIDTH,
 						  PM_QOS_DEFAULT_VALUE);
 					}
 					Ret = ISP_SetPMQOS(DebugFlag[0],
@@ -8278,7 +8325,7 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 						break;
 					Ret = ISP_SetPMQOS(DebugFlag[0],
 							   DebugFlag[1]);
-					pm_qos_remove_request(
+					mtk_pm_qos_remove_request(
 					    &camsys_qos_request[DebugFlag[1]]);
 					bw_request[DebugFlag[1]] = 0;
 				}
@@ -8319,7 +8366,6 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		break;
 	#ifdef ENABLE_KEEP_ION_HANDLE
 	case ISP_ION_IMPORT:
-		pr_info("ISP_ION_IMPORT: %d\n", ISP_ION_IMPORT);
 		if (copy_from_user(&IonNode, (void *)Param,
 		    sizeof(struct ISP_DEV_ION_NODE_STRUCT)) == 0) {
 			struct T_ION_TBL *ptbl = NULL;
@@ -8392,9 +8438,6 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			handle = ISP_ion_import_handle(
 					pIon_client, IonNode.memID);
 			if (!handle) {
-				pr_info(
-					"ISP_ION_IMPORT: %d handle == NULL\n",
-					ISP_ION_IMPORT);
 				Ret = -EFAULT;
 				break;
 			}
@@ -9283,7 +9326,7 @@ static signed int ISP_open(
 			current->tgid);
 	#endif
 	}
-
+pr_info("- E. register IRQ:\n");
 	/* do wait queue head init when re-enter in camera */
 	/*  */
 	for (i = 0; i < IRQ_USER_NUM_MAX; i++) {
@@ -9292,6 +9335,7 @@ static signed int ISP_open(
 			"DefaultUserNametoAllocMem", USERKEY_STR_LEN);
 		IrqUserKey_UserInfo[i].userKey = -1;
 	}
+pr_info("- E. register IRQ: done\n");
 	/*  */
 	spin_lock(&(SpinLock_P2FrameList));
 	for (q = 0; q < ISP_P2_BUFQUE_PROPERTY_NUM; q++) {
@@ -9449,6 +9493,20 @@ EXIT:
 		/* Enable clock */
 		ISP_EnableClock(MTRUE);
 	}
+	/*  */
+	if (g_WaitLockCt) {
+		g_WaitLockCt++;
+		pr_info("add wakelock cnt(%d)\n", g_WaitLockCt);
+	} else {
+#ifdef CONFIG_PM_WAKELOCKS
+		__pm_stay_awake(isp_wake_lock);
+#else
+		wake_lock(&isp_wake_lock);
+#endif
+		g_WaitLockCt++;
+		pr_info("wakelock enable!! cnt(%d)\n", g_WaitLockCt);
+	}
+	/*  */
 	mutex_unlock(&gDipMutex);
 
 	pr_info("- X. Ret: %d. UserCount: %d. G_u4EnableClockCount:%d\n", Ret,
@@ -9465,8 +9523,7 @@ static inline void ISP_StopHW(signed int module)
 	unsigned int regTGSt, loopCnt;
 	signed int ret = 0;
 	struct ISP_WAIT_IRQ_STRUCT waitirq;
-	ktime_t             time;
-	unsigned long long  sec = 0, m_sec = 0;
+	unsigned long long  sec = 0, usec = 0, m_sec = 0, m_usec = 0;
 	unsigned long long  timeoutMs = 500000000;/*500ms*/
 	char moduleName[128];
 
@@ -9489,7 +9546,7 @@ static inline void ISP_StopHW(signed int module)
 	do {
 		regTGSt = (ISP_RD32(CAM_REG_TG_INTER_ST(module)) & 0x00003F00)
 			   >> 8;
-		if (regTGSt == 1)
+		if (regTGSt == 1 || regTGSt == 0)
 			break;
 
 		pr_info("%s: wait 1VD (%d)\n", moduleName, loopCnt);
@@ -9502,21 +9559,14 @@ static inline void ISP_StopHW(signed int module)
 		pr_info("%s: interrupt by system signal, wait idle\n",
 			moduleName);
 		/* timer*/
-		time = ktime_get();
-		m_sec = time.tv64;
+		m_sec = ktime_get(); /* ns */
+		do_div(m_sec, 1000); /* usec */
+		m_usec = do_div(m_sec, 1000000); /* sec and usec */
 
-		while (regTGSt != 1) {
-			regTGSt = (ISP_RD32(CAM_REG_TG_INTER_ST(module))
-				   & 0x00003F00) >> 8;
-			/*timer*/
-			time = ktime_get();
-			sec = time.tv64;
-			/* wait time>timeoutMs, break */
-			if ((sec - m_sec) > timeoutMs)
-				break;
-		}
 		if (regTGSt == 1)
 			pr_info("%s: wait idle done\n", moduleName);
+		else if (regTGSt == 0)
+			pr_info("plz check regTGSt value");
 		else
 			pr_info("%s: wait idle timeout(%lld)\n", moduleName,
 				(sec - m_sec));
@@ -9525,16 +9575,18 @@ static inline void ISP_StopHW(signed int module)
 	if (-EFAULT == ret || regTGSt != 1) {
 		pr_info("%s: reset\n", moduleName);
 		/* timer*/
-		time = ktime_get();
-		m_sec = time.tv64;
+		m_sec = ktime_get(); /* ns */
+		do_div(m_sec, 1000); /* usec */
+		m_usec = do_div(m_sec, 1000000); /* sec and usec */
 
 		/* Reset*/
 		ISP_WR32(CAM_REG_CTL_SW_CTL(module), 0x1);
 		while (ISP_RD32(CAM_REG_CTL_SW_CTL(module)) != 0x2) {
 			/*pr_info("%s resetting...\n", moduleName);*/
 			/*timer*/
-			time = ktime_get();
-			sec = time.tv64;
+			sec = ktime_get(); /* ns */
+			do_div(sec, 1000); /* sec */
+			usec = do_div(sec, 1000000); /* sec and usec */
 			/* wait time>timeoutMs, break */
 			if ((sec  - m_sec) > timeoutMs) {
 				pr_info("%s: wait SW idle timeout\n",
@@ -9652,8 +9704,8 @@ static signed int ISP_release(
 	/* the power-saving mode */
 	if (g_WaitLockCt) {
 		pr_info("wakelock disable!! cnt(%d)\n", g_WaitLockCt);
-#ifdef CONFIG_PM_WAKELOCKS
-		__pm_relax(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+		__pm_relax(isp_wake_lock);
 #else
 		wake_unlock(&isp_wake_lock);
 #endif
@@ -10138,7 +10190,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 #ifdef CONFIG_MTK_CLKMGR
 #else
 		/*CCF: Grab clock pointer (struct clk*) */
-
+pr_info("CONFIG_MTK_CLKMGR get clock pointer \n");
 		isp_clk.ISP_SCP_SYS_DIS =
 			devm_clk_get(&pDev->dev, "ISP_SCP_SYS_DIS");
 		isp_clk.ISP_SCP_SYS_ISP =
@@ -10151,8 +10203,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 			devm_clk_get(&pDev->dev, "ISP_CLK_CAM");
 		isp_clk.ISP_CAM_CAMTG =
 			devm_clk_get(&pDev->dev, "ISP_CLK_CAMTG");
-		isp_clk.ISP_CAM_SENINF =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAM_SENINF");
+		/*No need to control this any more , seninf will handle this CLK*/
 		isp_clk.ISP_CAM_CAMSV0 =
 			devm_clk_get(&pDev->dev, "ISP_CLK_CAMSV0");
 		isp_clk.ISP_CAM_CAMSV1 =
@@ -10184,10 +10235,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 			pr_err("cannot get ISP_CLK_CAMTG clock\n");
 			return PTR_ERR(isp_clk.ISP_CAM_CAMTG);
 		}
-		if (IS_ERR(isp_clk.ISP_CAM_SENINF)) {
-			pr_err("cannot get ISP_CLK_CAM_SENINF clock\n");
-			return PTR_ERR(isp_clk.ISP_CAM_SENINF);
-		}
+		/*No need to control this any more , seninf will handle this CLK*/
 		if (IS_ERR(isp_clk.ISP_CAM_CAMSV0)) {
 			pr_err("cannot get ISP_CLK_CAMSV0 clock\n");
 			return PTR_ERR(isp_clk.ISP_CAM_CAMSV0);
@@ -10217,8 +10265,8 @@ static signed int ISP_probe(struct platform_device *pDev)
 			init_waitqueue_head(&IspInfo.WaitQHeadCamsv[i][j]);
 		}
 
-#ifdef CONFIG_PM_WAKELOCKS
-		wakeup_source_init(&isp_wake_lock, "isp_lock_wakelock");
+#ifdef CONFIG_PM_SLEEP
+		isp_wake_lock = wakeup_source_register(&pDev->dev, "isp_lock_wakelock");
 #else
 		wake_lock_init(&isp_wake_lock, WAKE_LOCK_SUSPEND,
 				"isp_lock_wakelock");
@@ -10379,9 +10427,9 @@ static signed int ISP_suspend(
 	pm_message_t            Mesg
 )
 {
-	unsigned int regVal;
-	signed int IrqType, ret, module;
-	char moduleName[128];
+	unsigned int regVal, IrqType;
+	signed int ret, module;
+	char moduleName[128] = {'\0'};
 
 	unsigned int regTGSt, loopCnt;
 	struct ISP_WAIT_IRQ_STRUCT waitirq;
@@ -10391,7 +10439,8 @@ static signed int ISP_suspend(
 
 	ret = 0;
 	module = -1;
-	strncpy(moduleName, pDev->dev.of_node->name, 127);
+	strncpy(moduleName, pDev->dev.of_node->name, sizeof(moduleName)-1);
+	moduleName[sizeof(moduleName)-1] = '\0';
 
 	/* update device node count*/
 	atomic_dec(&G_u4DevNodeCt);
@@ -10503,14 +10552,14 @@ static signed int ISP_suspend(
 				moduleName);
 			/* timer*/
 			time = ktime_get();
-			m_sec = time.tv64;
+			m_sec = time;
 
 			while (regTGSt != 1) {
 				regTGSt = (ISP_RD32(CAM_REG_TG_INTER_ST(module))
 					   & 0x00003F00) >> 8;
 				/*timer*/
 				time = ktime_get();
-				sec = time.tv64;
+				sec = time;
 				/* wait time>timeoutMs, break */
 				if ((sec - m_sec) > timeoutMs)
 					break;
@@ -10561,13 +10610,14 @@ EXIT:
  *****************************************************************************/
 static int ISP_resume(struct platform_device *pDev)
 {
-	unsigned int regVal;
-	signed int IrqType, ret, module;
-	char moduleName[128];
+	unsigned int regVal, IrqType;
+	signed int ret, module;
+	char moduleName[128] = {'\0'};
 
 	ret = 0;
 	module = -1;
-	strncpy(moduleName, pDev->dev.of_node->name, 127);
+	strncpy(moduleName, pDev->dev.of_node->name, sizeof(moduleName)-1);
+	moduleName[sizeof(moduleName)-1] = '\0';
 
 	/* update device node count*/
 	atomic_inc(&G_u4DevNodeCt);
@@ -10914,6 +10964,7 @@ static const struct file_operations isp_p2_ke_dump_proc_fops = {
 	.owner = THIS_MODULE,
 	.open = proc_isp_p2_ke_dump_open,
 	.read = seq_read,
+	.release = single_release,
 };
 
 /******************************************************************************
@@ -11097,6 +11148,7 @@ static const struct file_operations isp_p2_dump_proc_fops = {
 	.owner = THIS_MODULE,
 	.open = proc_isp_p2_dump_open,
 	.read = seq_read,
+	.release = single_release,
 };
 /******************************************************************************
  *
@@ -11147,7 +11199,10 @@ static signed int __init ISP_Init(void)
 
 		for (i = 0; i < ARRAY_SIZE(SMI_LARB_BASE); i++) {
 
-			snprintf(comp_str, 64, "mediatek,smi_larb%d", i);
+			if (snprintf(comp_str, 64,
+				     "mediatek,smi_larb%d", i) < 0) {
+				pr_info("[Error] snprintf failed\n");
+			}
 			pr_info("Finding SMI_LARB compatible: %s\n", comp_str);
 
 			node = of_find_compatible_node(NULL, NULL, comp_str);
@@ -11216,9 +11271,9 @@ static signed int __init ISP_Init(void)
 	}
 	pr_info("ISP_SENINF3_BASE: %p\n", ISP_SENINF3_BASE);
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,apmixed");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6765-apmixedsys");
 	if (!node) {
-		pr_err("find mediatek,apmixed node failed!!!\n");
+		pr_err("find mediatek,mt6765-apmixedsys node failed!!!\n");
 		return -ENODEV;
 	}
 	CLOCK_CELL_BASE = of_iomap(node, 0);
@@ -11747,25 +11802,25 @@ void IRQ_INT_ERR_CHECK_CAM(unsigned int WarnStatus, unsigned int ErrStatus,
 enum CAM_FrameST Irq_CAM_FrameStatus(enum ISP_DEV_NODE_ENUM module,
 	enum ISP_IRQ_TYPE_ENUM irq_mod, unsigned int delayCheck)
 {
-	signed int dma_arry_map[_cam_max_] = {
+	unsigned int dma_arry_map[_cam_max_] = {
 		/*      0,  1,  2,  3,  4,  5,  6,  7,  8,  9,*/
 		 0, /* _imgo_*/
 		 1, /* _rrzo_ */
 		 2, /* _ufeo_ */
-		-1, /* _aao_ */
-		-1, /* _afo_ */
+	 _cam_max_, /* _aao_ */
+	 _cam_max_, /* _afo_ */
 		 3, /* _lcso_ */
-		-1, /* _pdo_ */
+	 _cam_max_, /* _pdo_ */
 		 4, /* _eiso_ */
-		-1, /* _flko_ */
+	 _cam_max_, /* _flko_ */
 		 5, /* _rsso_ */
-		-1  /* _pso_ */
+	 _cam_max_  /* _pso_ */
 	};
 
 	unsigned int dma_en;
 	unsigned int uni_dma_en;
-	union FBC_CTRL_1 fbc_ctrl1[6];
-	union FBC_CTRL_2 fbc_ctrl2[6];
+	union FBC_CTRL_1 fbc_ctrl1[_cam_max_ + 1];
+	union FBC_CTRL_2 fbc_ctrl2[_cam_max_ + 1];
 	unsigned int hds2_sel;
 	bool bQueMode = MFALSE;
 	unsigned int product = 1;
@@ -11881,7 +11936,7 @@ enum CAM_FrameST Irq_CAM_FrameStatus(enum ISP_DEV_NODE_ENUM module,
 	}
 
 	for (i = 0; i < _cam_max_; i++) {
-		if (dma_arry_map[i] >= 0) {
+		if (dma_arry_map[i] != _cam_max_) {
 			if (fbc_ctrl1[dma_arry_map[i]].Raw != 0) {
 				bQueMode =
 				    fbc_ctrl1[dma_arry_map[i]].Bits.FBC_MODE;
@@ -11892,7 +11947,7 @@ enum CAM_FrameST Irq_CAM_FrameStatus(enum ISP_DEV_NODE_ENUM module,
 
 	if (bQueMode) {
 		for (i = 0; i < _cam_max_; i++) {
-			if (dma_arry_map[i] < 0)
+			if (dma_arry_map[i] == _cam_max_)
 				continue;
 
 			if (fbc_ctrl1[dma_arry_map[i]].Raw != 0) {
@@ -11905,7 +11960,7 @@ enum CAM_FrameST Irq_CAM_FrameStatus(enum ISP_DEV_NODE_ENUM module,
 		}
 	} else {
 		for (i = 0; i < _cam_max_; i++) {
-			if (dma_arry_map[i] < 0)
+			if (dma_arry_map[i] == _cam_max_)
 				continue;
 
 			if (fbc_ctrl1[dma_arry_map[i]].Raw != 0) {
@@ -12794,10 +12849,10 @@ irqreturn_t ISP_Irq_CAMSV_0(signed int  Irq, void *DeviceId)
 	}
 
 	if (IrqStatus & SV_SOF_INT_ST) {
-		time = ktime_get();     /* ns */
-		sec = time.tv64;
-		do_div(sec, 1000);    /* usec */
-		usec = do_div(sec, 1000000);    /* sec and usec */
+		time = ktime_get(); /* ns */
+		sec = time;
+		do_div(sec, 1000);	   /* usec */
+		usec = do_div(sec, 1000000); /* sec and usec */
 
 #if 0 /* always return CAM_FST_DROP_FRAME for CAMSV0~CAMSV5 */
 		/* chk this frame have EOF or not, dynimic dma port chk */
@@ -13021,7 +13076,7 @@ irqreturn_t ISP_Irq_CAMSV_1(signed int  Irq, void *DeviceId)
 
 	if (IrqStatus & SV_SOF_INT_ST) {
 		time = ktime_get();     /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -13246,7 +13301,7 @@ irqreturn_t ISP_Irq_CAMSV_2(signed int  Irq, void *DeviceId)
 
 	if (IrqStatus & SV_SOF_INT_ST) {
 		time = ktime_get();     /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -13471,7 +13526,7 @@ irqreturn_t ISP_Irq_CAMSV_3(signed int  Irq, void *DeviceId)
 
 	if (IrqStatus & SV_SOF_INT_ST) {
 		time = ktime_get();     /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -13695,7 +13750,7 @@ irqreturn_t ISP_Irq_CAMSV_4(signed int  Irq, void *DeviceId)
 
 	if (IrqStatus & SV_SOF_INT_ST) {
 		time = ktime_get();     /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -13920,7 +13975,7 @@ irqreturn_t ISP_Irq_CAMSV_5(signed int  Irq, void *DeviceId)
 
 	if (IrqStatus & SV_SOF_INT_ST) {
 		time = ktime_get();     /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -14188,7 +14243,7 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 	}
 	if (IrqStatus & SW_PASS1_DON_ST) {
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);	  /* usec */
 		usec = do_div(sec, 1000000);	/* sec and usec */
 		/* update pass1 done time stamp for eis user(need match with
@@ -14261,7 +14316,7 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 		unsigned int irqDelay = 0;
 
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -14817,7 +14872,7 @@ irqreturn_t ISP_Irq_CAM_B(signed int  Irq, void *DeviceId)
 	}
 	if (IrqStatus & SW_PASS1_DON_ST) {
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000); /* usec */
 		usec = do_div(sec, 1000000); /* sec and usec */
 		/* update pass1 done time stamp for eis user(need match with
@@ -14888,7 +14943,7 @@ irqreturn_t ISP_Irq_CAM_B(signed int  Irq, void *DeviceId)
 		unsigned int irqDelay = 0;
 
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);    /* usec */
 		usec = do_div(sec, 1000000);    /* sec and usec */
 
@@ -15316,8 +15371,8 @@ static void SMI_INFO_DUMP(enum ISP_IRQ_TYPE_ENUM irq_module)
 		if (g_ISPIntErr_SMI[irq_module] &
 			(DMA_ERR_ST | INT_ST_MASK_CAM_WARN | CQ_VS_ERR_ST)) {
 			pr_info("ERR:SMI_DUMP by module:%d\n", irq_module);
-			smi_debug_bus_hang_detect(
-				SMI_PARAM_BUS_OPTIMIZATION, 1, 0, 1);
+		/*	smi_debug_bus_hang_detect(
+				SMI_PARAM_BUS_OPTIMIZATION, 1, 0, 1); */
 			g_ISPIntErr_SMI[irq_module] = 0;
 		}
 		break;
@@ -15330,8 +15385,8 @@ static void SMI_INFO_DUMP(enum ISP_IRQ_TYPE_ENUM irq_module)
 		if (g_ISPIntErr_SMI[irq_module] &
 			(SV_IMGO_ERR | SV_IMGO_OVERRUN)) {
 			pr_info("ERR:SMI_DUMP by module:%d\n", irq_module);
-			smi_debug_bus_hang_detect(
-				SMI_PARAM_BUS_OPTIMIZATION, 1, 0, 1);
+			/* smi_debug_bus_hang_detect(
+				SMI_PARAM_BUS_OPTIMIZATION, 1, 0, 1); */
 
 			g_ISPIntErr_SMI[irq_module] = 0;
 		}

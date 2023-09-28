@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 #include <linux/cdev.h>
 #include <linux/device.h>
@@ -20,11 +12,107 @@
 #ifdef CONFIG_COMPAT
 #include <linux/compat.h>
 #endif
-#include <mt-plat/mtk_ccci_common.h>
+#include "mt-plat/mtk_ccci_common.h"
 #include "ccci_fsm.h"
 #include "port_smem.h"
 
 #define TAG SMEM
+
+#define DUMMY_PAGE_SIZE (128)
+#define DUMMY_PADDING_CNT (5)
+
+#define CTRL_PAGE_SIZE (1024)
+#define CTRL_PAGE_NUM (32)
+
+#define MD_EX_PAGE_SIZE (20*1024)
+#define MD_EX_PAGE_NUM  (6)
+
+
+/*
+ *  Note : Moidy this size will affect dhl frame size in this page
+ *  Minimum : 352B to reserve 256B for header frame
+ */
+#define MD_HW_PAGE_SIZE (512)
+
+/* replace with HW page */
+#define MD_BUF1_PAGE_SIZE (MD_HW_PAGE_SIZE)
+#define MD_BUF1_PAGE_NUM  (72)
+#define AP_BUF1_PAGE_SIZE (1024)
+#define AP_BUF1_PAGE_NUM  (32)
+
+#define MD_BUF2_0_PAGE_SIZE (MD_HW_PAGE_SIZE)
+#define MD_BUF2_1_PAGE_SIZE (MD_HW_PAGE_SIZE)
+#define MD_BUF2_2_PAGE_SIZE (MD_HW_PAGE_SIZE)
+
+#define MD_BUF2_0_PAGE_NUM (64)
+#define MD_BUF2_1_PAGE_NUM (64)
+#define MD_BUF2_2_PAGE_NUM (256)
+
+#define MD_MDM_PAGE_SIZE (MD_HW_PAGE_SIZE)
+#define MD_MDM_PAGE_NUM  (32)
+
+#define AP_MDM_PAGE_SIZE (1024)
+#define AP_MDM_PAGE_NUM  (16)
+
+#define MD_META_PAGE_SIZE (65*1024)
+#define MD_META_PAGE_NUM (8)
+
+#define AP_META_PAGE_SIZE (63*1024)
+#define AP_META_PAGE_NUM (8)
+
+struct ccci_ccb_config ccb_configs[] = {
+	{SMEM_USER_CCB_DHL, P_CORE, CTRL_PAGE_SIZE,
+			CTRL_PAGE_SIZE, CTRL_PAGE_SIZE*CTRL_PAGE_NUM,
+			CTRL_PAGE_SIZE*CTRL_PAGE_NUM}, /* Ctrl */
+	{SMEM_USER_CCB_DHL, P_CORE, MD_EX_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, MD_EX_PAGE_SIZE*MD_EX_PAGE_NUM,
+			DUMMY_PAGE_SIZE},			/* exception */
+	{SMEM_USER_CCB_DHL, P_CORE, MD_BUF1_PAGE_SIZE,
+	 AP_BUF1_PAGE_SIZE, (MD_BUF1_PAGE_SIZE*MD_BUF1_PAGE_NUM),
+			AP_BUF1_PAGE_SIZE*AP_BUF1_PAGE_NUM},/* PS */
+	{SMEM_USER_CCB_DHL, P_CORE, MD_BUF2_0_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, MD_BUF2_0_PAGE_SIZE*MD_BUF2_0_PAGE_NUM,
+			DUMMY_PAGE_SIZE},     /* HWLOGGER1 */
+	{SMEM_USER_CCB_DHL, P_CORE, MD_BUF2_1_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, MD_BUF2_1_PAGE_SIZE*MD_BUF2_1_PAGE_NUM,
+			DUMMY_PAGE_SIZE},     /* HWLOGGER2  */
+	{SMEM_USER_CCB_DHL, P_CORE, MD_BUF2_2_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, MD_BUF2_2_PAGE_SIZE*MD_BUF2_2_PAGE_NUM,
+			DUMMY_PAGE_SIZE},     /* HWLOGGER3 */
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_DHL, P_CORE, DUMMY_PAGE_SIZE,
+		 DUMMY_PAGE_SIZE, DUMMY_PAGE_SIZE*DUMMY_PADDING_CNT,
+		DUMMY_PAGE_SIZE},
+	{SMEM_USER_CCB_MD_MONITOR, P_CORE, MD_MDM_PAGE_SIZE,
+		 AP_MDM_PAGE_SIZE, MD_MDM_PAGE_SIZE*MD_MDM_PAGE_NUM,
+		AP_MDM_PAGE_SIZE*AP_MDM_PAGE_NUM},     /* MDM */
+	{SMEM_USER_CCB_META, P_CORE, MD_META_PAGE_SIZE,
+		AP_META_PAGE_SIZE, MD_META_PAGE_SIZE*MD_META_PAGE_NUM,
+		AP_META_PAGE_SIZE*AP_META_PAGE_NUM},   /* META */
+};
+unsigned int ccb_configs_len =
+			sizeof(ccb_configs)/sizeof(struct ccci_ccb_config);
 
 static enum hrtimer_restart smem_tx_timer_func(struct hrtimer *timer)
 {
@@ -149,6 +237,11 @@ int port_smem_rx_poll(struct port_t *port, unsigned int user_data)
 		"before wait event, bitmask=%x\n", user_data);
 #ifdef DEBUG_FOR_CCB
 	idx = smem_port->poll_save_idx;
+	if (idx >= CCB_POLL_PTR_MAX - 2) {
+		CCCI_ERROR_LOG(md_id, TAG,
+			"invalid idx = %d\n", idx);
+		return -EFAULT;
+	}
 	smem_port->last_poll_time[idx] = local_clock();
 	smem_port->last_in[idx].al_id = buf[0].dl_alloc_index;
 	smem_port->last_in[idx].fr_id = buf[0].dl_free_index;
@@ -241,7 +334,7 @@ int port_smem_rx_wakeup(struct port_t *port)
 	smem_port->wakeup = 0xFFFFFFFF;
 	spin_unlock_irqrestore(&smem_port->write_lock, flags);
 
-	__pm_wakeup_event(&port->rx_wakelock, jiffies_to_msecs(HZ));
+	__pm_wakeup_event(port->rx_wakelock, jiffies_to_msecs(HZ));
 	CCCI_DEBUG_LOG(md_id, TAG, "wakeup port.\n");
 #ifdef DEBUG_FOR_CCB
 	smem_port->last_rx_wk_time = local_clock();
@@ -558,8 +651,8 @@ static int smem_dev_mmap(struct file *fp, struct vm_area_struct *vma)
 	struct ccci_smem_port *smem_port =
 		(struct ccci_smem_port *)port->private_data;
 	int md_id = port->md_id;
-	int ret;
-	unsigned long pfn, len;
+	int len, ret;
+	unsigned long pfn;
 	struct ccci_smem_region *ccb_ctl =
 		ccci_md_get_smem_by_user_id(md_id, SMEM_USER_RAW_CCB_CTRL);
 
@@ -572,20 +665,15 @@ static int smem_dev_mmap(struct file *fp, struct vm_area_struct *vma)
 			"remap control addr:0x%llx len:%d  map-len:%lu\n",
 			(unsigned long long)ccb_ctl->base_ap_view_phy,
 			ccb_ctl->size, vma->vm_end - vma->vm_start);
-		if (vma->vm_end < vma->vm_start) {
-			CCCI_ERROR_LOG(md_id, CHAR,
-				"vm_end:%lu < vm_start:%lu request from %s\n",
-				vma->vm_end, vma->vm_start, port->name);
-			return -EINVAL;
-		}
-		len = vma->vm_end - vma->vm_start;
-		if (len > ccb_ctl->size) {
+		if ((vma->vm_end - vma->vm_start) > ccb_ctl->size) {
 			CCCI_ERROR_LOG(md_id, CHAR,
 				"invalid mm size request from %s\n",
 				port->name);
 			return -EINVAL;
 		}
 
+		len = (vma->vm_end - vma->vm_start) < ccb_ctl->size ?
+			vma->vm_end - vma->vm_start : ccb_ctl->size;
 		pfn = ccb_ctl->base_ap_view_phy;
 		pfn >>= PAGE_SHIFT;
 		/* ensure that memory does not get swapped to disk */
@@ -615,20 +703,17 @@ static int smem_dev_mmap(struct file *fp, struct vm_area_struct *vma)
 			(unsigned long long)smem_port->addr_phy,
 			smem_port->length,
 			vma->vm_end - vma->vm_start);
-		if (vma->vm_end < vma->vm_start) {
-			CCCI_ERROR_LOG(md_id, CHAR,
-				"vm_end:%lu < vm_start:%lu request from %s\n",
-				vma->vm_end, vma->vm_start, port->name);
-			return -EINVAL;
-		}
-		len = vma->vm_end - vma->vm_start;
-		if (len > smem_port->length) {
+		if ((vma->vm_end - vma->vm_start) > smem_port->length) {
 			CCCI_ERROR_LOG(md_id, CHAR,
 				"invalid mm size request from %s\n",
 				port->name);
 			return -EINVAL;
 		}
 
+		len =
+			(vma->vm_end - vma->vm_start) <
+			smem_port->length ? vma->vm_end - vma->vm_start :
+			smem_port->length;
 		pfn = smem_port->addr_phy;
 		pfn >>= PAGE_SHIFT;
 		/* ensure that memory does not get swapped to disk */
@@ -676,13 +761,6 @@ int port_smem_init(struct port_t *port)
 	struct ccci_smem_region *smem_region =
 		ccci_md_get_smem_by_user_id(md_id, port->minor);
 
-#if (MD_GENERATION < 6293)
-	if (!smem_region) {
-		CCCI_ERROR_LOG(md_id, CHAR,
-			"smem port %d not available\n", port->minor);
-		return -CCCI_ERR_INVALID_LOGIC_CHANNEL_ID;
-	}
-#endif
 	/*Set SMEM MINOR base*/
 	port->minor += CCCI_SMEM_MINOR_BASE;
 	if (port->flags & PORT_F_WITH_CHAR_NODE) {
@@ -727,7 +805,9 @@ int port_smem_init(struct port_t *port)
 		(struct buffer_header *)ccb_ctl->base_ap_view_vir;
 	smem_port->poll_save_idx = 0;
 }
+
 #endif
+
 	return 0;
 }
 

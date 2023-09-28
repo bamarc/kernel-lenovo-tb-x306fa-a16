@@ -81,7 +81,7 @@ struct ac107_voltage_supply {
 
 struct ac107_priv {
 	struct i2c_client *i2c;
-	struct snd_soc_codec *codec;
+	struct snd_soc_component *component;
 	struct ac107_voltage_supply vol_supply;
 };
 
@@ -1544,24 +1544,24 @@ static const struct snd_soc_dai_driver *ac107_dai[] = {
 };
 #endif
 
-static int ac107_probe(struct snd_soc_codec *codec)
+static int ac107_probe(struct snd_soc_component *component)
 {
-	struct ac107_priv *ac107 = dev_get_drvdata(codec->dev);
+	struct ac107_priv *ac107 = dev_get_drvdata(component->dev);
 	int ret=0;
 	
-	codec->control_data = devm_regmap_init_i2c(ac107->i2c, &ac107_regmap_config);
-	ret = PTR_RET(codec->control_data);
+	//component->control_data = devm_regmap_init_i2c(ac107->i2c, &ac107_regmap_config);
+	ret = PTR_RET(devm_regmap_init_i2c(ac107->i2c, &ac107_regmap_config));
 	if(ret){
-		dev_err(codec->dev, "AC107 regmap init I2C Failed: %d\n", ret);
+		dev_err(component->dev, "AC107 regmap init I2C Failed: %d\n", ret);
 		return ret;
 	}
-	ac107->codec = codec;
+	ac107->component = component;
 
 #if AC107_KCONTROL_EN
 	ac107_multi_chips_update_bits(ANA_ADC1_CTRL3, 0x1f<<RX1_PGA_GAIN_CTRL, AC107_PGA_GAIN<<RX1_PGA_GAIN_CTRL);	//ADC1 PGA Gain default
 	ac107_multi_chips_update_bits(ANA_ADC2_CTRL3, 0x1f<<RX2_PGA_GAIN_CTRL, AC107_PGA_GAIN<<RX2_PGA_GAIN_CTRL);	//ADC2 PGA Gain default
-	snd_soc_add_codec_controls(codec, ac107_volume_controls, 	AC107_CHIP_NUMS*2);	//PGA Gain Control
-	snd_soc_add_codec_controls(codec, ac107_volume_controls+16, AC107_CHIP_NUMS*2);	//Digital Volume Control
+	snd_soc_add_component_controls(component, ac107_volume_controls, 	AC107_CHIP_NUMS*2);	//PGA Gain Control
+	snd_soc_add_component_controls(component, ac107_volume_controls+16, AC107_CHIP_NUMS*2);	//Digital Volume Control
 #endif
 
 #if AC107_DAPM_EN
@@ -1572,14 +1572,14 @@ static int ac107_probe(struct snd_soc_codec *codec)
 	return 0;
 }
 
-static int ac107_remove(struct snd_soc_codec *codec)
+static void ac107_remove(struct snd_soc_component *component)
 {
-	return 0;
+	//return 0;
 }
 
-static int ac107_suspend(struct snd_soc_codec *codec)
+static int ac107_suspend(struct snd_soc_component *component)
 {
-	struct ac107_priv *ac107 = dev_get_drvdata(codec->dev);
+	struct ac107_priv *ac107 = dev_get_drvdata(component->dev);
 #if AC107_MATCH_DTS_EN
 
 	if ((ac107_regulator_en&0x1) && !IS_ERR(ac107->vol_supply.dvcc_1v8)) {
@@ -1598,10 +1598,10 @@ static int ac107_suspend(struct snd_soc_codec *codec)
 	return 0;
 }
 
-static int ac107_resume(struct snd_soc_codec *codec)
+static int ac107_resume(struct snd_soc_component *component)
 {
 #if AC107_MATCH_DTS_EN
-	struct ac107_priv *ac107 = dev_get_drvdata(codec->dev);
+	struct ac107_priv *ac107 = dev_get_drvdata(component->dev);
 	int ret;
 
 
@@ -1624,17 +1624,17 @@ static int ac107_resume(struct snd_soc_codec *codec)
 }
 
 
-static unsigned int ac107_codec_read(struct snd_soc_codec *codec, unsigned int reg)
+static unsigned int ac107_codec_read(struct snd_soc_component *component, unsigned int reg)
 {
 	//AC107_DEBUG("\n--->%s\n",__FUNCTION__);
 	u8 val_r;
-	struct ac107_priv *ac107 = dev_get_drvdata(codec->dev);
+	struct ac107_priv *ac107 = dev_get_drvdata(component->dev);
 
 	ac107_read(reg, &val_r, ac107->i2c);
 	return val_r;
 }
 
-static int ac107_codec_write(struct snd_soc_codec *codec, unsigned int reg, unsigned int value)
+static int ac107_codec_write(struct snd_soc_component *component, unsigned int reg, unsigned int value)
 {
 	//AC107_DEBUG("\n--->%s\n",__FUNCTION__);
 	ac107_multi_chips_write(reg, value);
@@ -1643,7 +1643,7 @@ static int ac107_codec_write(struct snd_soc_codec *codec, unsigned int reg, unsi
 
 
 /*** define  ac107  codec_driver struct ***/
- const struct snd_soc_codec_driver ac107_soc_codec_driver = {
+ const struct snd_soc_component_driver ac107_soc_component_driver = {
 	.probe = ac107_probe,
 	.remove = ac107_remove,
 	.suspend = ac107_suspend,
@@ -1780,7 +1780,7 @@ static int ac107_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *i
 	}
 #endif
 
-			ac107->vol_supply.avcc_vccio_3v3= regulator_get(NULL, "vcn33_wifi");
+			/*ac107->vol_supply.avcc_vccio_3v3= regulator_get(NULL, "vcn33_wifi");
 			if (IS_ERR(ac107->vol_supply.avcc_vccio_3v3) || !ac107->vol_supply.avcc_vccio_3v3) {
 				pr_err("get ac107 avcc_vccio_3v3 failed, return!\n");
 				return -EFAULT;
@@ -1788,13 +1788,13 @@ static int ac107_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *i
 			regulator_set_voltage(ac107->vol_supply.avcc_vccio_3v3, 3300000, 3300000);
 			ret = regulator_enable(ac107->vol_supply.avcc_vccio_3v3);
 			if(ret != 0)
-				pr_err("[AC107] %s: some error happen, fail to enable regulator avcc_vccio_3v3!\n", __func__);
+				pr_err("[AC107] %s: some error happen, fail to enable regulator avcc_vccio_3v3!\n", __func__);*/
 
 		
 #if  0 // rm by dengzy
 	if (i2c_id->driver_data < AC107_CHIP_NUMS) {
 		i2c_ctrl[i2c_id->driver_data] = i2c;
-		ret = snd_soc_register_codec(&i2c->dev, &ac107_soc_codec_driver, ac107_dai[i2c_id->driver_data], 1);//(struct snd_soc_dai_driver *)
+		ret = snd_soc_register_component(&i2c->dev, &ac107_soc_component_driver, ac107_dai[i2c_id->driver_data], 1);//(struct snd_soc_dai_driver *)
 		if (ret < 0) {
 			dev_err(&i2c->dev, "Failed to register ac107 codec: %d\n", ret);
 		}

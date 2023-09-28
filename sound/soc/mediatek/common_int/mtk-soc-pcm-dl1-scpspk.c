@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -119,7 +108,7 @@ atomic_t scp_reset_done = ATOMIC_INIT(1);
  */
 static int mtk_dl1spk_probe(struct platform_device *pdev);
 static int mtk_pcm_dl1spk_close(struct snd_pcm_substream *substream);
-static int mtk_afe_dl1spk_probe(struct snd_soc_platform *platform);
+static int mtk_afe_dl1spk_component_probe(struct snd_soc_component *component);
 static void set_dl1_spkbuffer(struct snd_pcm_substream *substream,
 			      struct snd_pcm_hw_params *hw_params);
 static void stop_spki2s2adc2_hardware(struct snd_pcm_substream *substream);
@@ -441,8 +430,8 @@ static void set_dl1_spkbuffer(struct snd_pcm_substream *substream,
 	pblock->u4DataRemained = 0;
 	pblock->u4fsyncflag = false;
 	pblock->uResetFlag = true;
-	pr_debug("set_dl1_spkbuffer u4BufferSize = %d pucVirtBufAddr = %p pucPhysBufAddr = 0x%x\n",
-		pblock->u4BufferSize, pblock->pucVirtBufAddr,
+	pr_debug("%s(), u4BufferSize = %d pucVirtBufAddr = %p pucPhysBufAddr = 0x%x\n",
+		__func__, pblock->u4BufferSize, pblock->pucVirtBufAddr,
 		pblock->pucPhysBufAddr);
 }
 
@@ -978,22 +967,24 @@ static int mtk_pcm_dl1spk_trigger(struct snd_pcm_substream *substream, int cmd)
 	return -EINVAL;
 }
 
-static int mtk_pcm_dl1spk_copy(struct snd_pcm_substream *substream, int channel,
-			       snd_pcm_uframes_t pos, void __user *dst,
-			       snd_pcm_uframes_t count)
+static int mtk_pcm_dl1spk_copy(struct snd_pcm_substream *substream,
+			       int channel,
+			       unsigned long pos,
+			       void __user *buf,
+			       unsigned long bytes)
 {
 	int ret = 0;
 	unsigned int payloadlen = 0;
 	int acktype = AUDIO_IPI_MSG_DIRECT_SEND;
-	snd_pcm_uframes_t framecount = count;
+	snd_pcm_uframes_t frames = audio_bytes_to_frame(substream, bytes);
 
 	vcore_dvfs(&vcore_dvfs_enable, false);
-	ret = mtk_memblk_copy(substream, channel, pos, dst, count,
+	ret = mtk_memblk_copy(substream, channel, pos, buf, bytes,
 			      pdl1spkMemControl, Soc_Aud_Digital_Block_MEM_DL1);
 
 #ifdef CONFIG_MTK_TINYSYS_SCP_SUPPORT
 	payloadlen = spkproc_ipi_pack_payload(SPK_PROTECT_DLCOPY, pos,
-					      framecount, NULL, substream);
+					      frames, NULL, substream);
 	if (substream->runtime->status->state != SNDRV_PCM_STATE_RUNNING)
 		acktype = AUDIO_IPI_MSG_NEED_ACK;
 
@@ -1006,8 +997,9 @@ static int mtk_pcm_dl1spk_copy(struct snd_pcm_substream *substream, int channel,
 }
 
 static int mtk_pcm_dl1spk_silence(struct snd_pcm_substream *substream,
-				  int channel, snd_pcm_uframes_t pos,
-				  snd_pcm_uframes_t count)
+				  int channel,
+				  unsigned long pos,
+				  unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -1029,29 +1021,35 @@ static struct snd_pcm_ops mtk_dl1spk_ops = {
 	.prepare = mtk_pcm_dl1spk_prepare,
 	.trigger = mtk_pcm_dl1spk_trigger,
 	.pointer = mtk_pcm_dl1spk_pointer,
-	.copy = mtk_pcm_dl1spk_copy,
-	.silence = mtk_pcm_dl1spk_silence,
+	.copy_user = mtk_pcm_dl1spk_copy,
+	.fill_silence = mtk_pcm_dl1spk_silence,
 	.page = mtk_dl1spk_pcm_page,
 };
 
-static struct snd_soc_platform_driver mtk_dl1spk_soc_platform = {
-	.ops = &mtk_dl1spk_ops, .probe = mtk_afe_dl1spk_probe,
+static const struct snd_soc_component_driver mtk_dl1spk_soc_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_dl1spk_ops,
+	.probe = mtk_afe_dl1spk_component_probe,
 };
 
 static int mtk_dl1spk_probe(struct platform_device *pdev)
 {
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node)
 		dev_set_name(&pdev->dev, "%s", MT_SOC_DL1SCPSPK_PCM);
+	pdev->name = pdev->dev.kobj.name;
 
 	pr_info("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 
 	mDev = &pdev->dev;
 
-	return snd_soc_register_platform(&pdev->dev, &mtk_dl1spk_soc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_dl1spk_soc_component,
+					  NULL,
+					  0);
 }
 
 static struct spk_dump_ops dump_ops = {
@@ -1090,20 +1088,20 @@ static struct notifier_block smartpa_scp_ready_notifier = {
 };
 #endif
 
-static int mtk_afe_dl1spk_probe(struct snd_soc_platform *platform)
+static int mtk_afe_dl1spk_component_probe(struct snd_soc_component *component)
 {
 	pr_info("mtk_afe_dl1spk_probe\n");
-	snd_soc_add_platform_controls(platform, Audio_snd_dl1spk_controls,
+	snd_soc_add_component_controls(component, Audio_snd_dl1spk_controls,
 				      ARRAY_SIZE(Audio_snd_dl1spk_controls));
 	/* allocate dram */
 	Dl1Spk_Playback_dma_buf.area = dma_alloc_coherent(
-		platform->dev, SCPDL1_MAX_BUFFER_SIZE,
+		component->dev, SCPDL1_MAX_BUFFER_SIZE,
 		&Dl1Spk_Playback_dma_buf.addr, GFP_KERNEL | GFP_DMA);
 	if (!Dl1Spk_Playback_dma_buf.area)
 		return -ENOMEM;
 	/* allocate dram */
 	Dl1Spk_feedback_dma_buf.area = dma_alloc_coherent(
-		platform->dev, SCPDL1_MAX_BUFFER_SIZE * 8,
+		component->dev, SCPDL1_MAX_BUFFER_SIZE * 8,
 		&Dl1Spk_feedback_dma_buf.addr, GFP_KERNEL | GFP_DMA);
 	if (!Dl1Spk_feedback_dma_buf.area)
 		return -ENOMEM;
@@ -1137,7 +1135,7 @@ static int mtk_dl1spk_remove(struct platform_device *pdev)
 	aud_wake_lock_destroy(&scp_spk_suspend_lock);
 #endif
 	audio_ipi_client_spkprotect_deinit();
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

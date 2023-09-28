@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -17,6 +9,7 @@
 #include <linux/delay.h>
 #include <linux/platform_device.h>
 #include <linux/sched.h>
+#include <linux/sched/clock.h>
 #include <linux/mutex.h>
 #include <linux/kthread.h>
 #include "inc/pd_dbg_info.h"
@@ -34,7 +27,7 @@ static struct {
 
 static struct mutex buff_lock;
 static unsigned int using_buf;
-static bool event_loop_thead_stop;
+static bool event_loop_thread_stop;
 static wait_queue_head_t event_loop_wait_que;
 static atomic_t busy = ATOMIC_INIT(0);
 static atomic_t pending_event = ATOMIC_INIT(0);
@@ -65,7 +58,8 @@ static inline bool pd_dbg_print_out(void)
 	if (used == 0)
 		return false;
 
-	pd_dbg_buffer[index].buf[used] = '\0';
+	if (used < (PD_INFO_BUF_SIZE + 1 + OUT_BUF_MAX))
+		pd_dbg_buffer[index].buf[used] = '\0';
 
 	pr_info("///PD dbg info %ud\n", used);
 
@@ -76,7 +70,7 @@ static inline bool pd_dbg_print_out(void)
 		while (atomic_read(&busy))
 			usleep_range(1000, 2000);
 
-		printk(pd_dbg_buffer[index].buf + i);
+		pr_notice("%s", pd_dbg_buffer[index].buf + i);
 		pd_dbg_buffer[index].buf[OUT_BUF_MAX + i] = temp;
 	}
 
@@ -91,8 +85,8 @@ static int print_out_thread_fn(void *arg)
 	while (true) {
 		wait_event_interruptible(event_loop_wait_que,
 				atomic_read(&pending_event) |
-				event_loop_thead_stop);
-		if (kthread_should_stop() || event_loop_thead_stop)
+				event_loop_thread_stop);
+		if (kthread_should_stop() || event_loop_thread_stop)
 			break;
 		do {
 			atomic_dec_if_positive(&pending_event);
@@ -154,7 +148,7 @@ int pd_dbg_info_init(void)
 
 void pd_dbg_info_exit(void)
 {
-	event_loop_thead_stop = true;
+	event_loop_thread_stop = true;
 	wake_up_interruptible(&event_loop_wait_que);
 	kthread_stop(print_out_tsk);
 	mutex_destroy(&buff_lock);

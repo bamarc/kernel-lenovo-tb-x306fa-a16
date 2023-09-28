@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2016 MediaTek Inc.
- * Author: Jungchang Tsao <jungchang.tsao@mediatek.com>
- *         PC Chen <pc.chen@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/slab.h>
@@ -339,7 +329,7 @@ static void move_fb_list_use_to_free(struct vdec_vp8_inst *inst)
 	struct vdec_fb_node *node, *tmp;
 
 	list_for_each_entry_safe(node, tmp, &inst->fb_use_list, list)
-	list_move_tail(&node->list, &inst->fb_free_list);
+		list_move_tail(&node->list, &inst->fb_free_list);
 }
 
 static void init_list(struct vdec_vp8_inst *inst)
@@ -498,7 +488,8 @@ static int vdec_vp8_decode(unsigned long h_vdec, struct mtk_vcodec_mem *bs,
 	}
 
 	/* wait decoder done interrupt */
-	mtk_vcodec_wait_for_done_ctx(inst->ctx, MTK_INST_IRQ_RECEIVED,
+	mtk_vcodec_wait_for_done_ctx(inst->ctx, 0,
+		MTK_INST_IRQ_RECEIVED,
 		WAIT_INTR_TIMEOUT_MS);
 
 	if (inst->vsi->load_data)

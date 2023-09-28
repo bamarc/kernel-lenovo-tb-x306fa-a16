@@ -1,17 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -22,32 +11,26 @@
 #include <linux/err.h>
 #include <linux/syscalls.h>
 #include <linux/slab.h>
-#include <linux/debugfs.h>
 #include <linux/sort.h>
 #include <linux/string.h>
 #include <linux/average.h>
 #include <linux/topology.h>
 #include <linux/vmalloc.h>
+#include <linux/sched/clock.h>
 #include <asm/div64.h>
 #include <mt-plat/fpsgo_common.h>
 #include "../fbt/include/fbt_cpu.h"
 #include "../fbt/include/xgf.h"
 #include "fpsgo_base.h"
+#include "fpsgo_sysfs.h"
 #include "fstb.h"
 #include "fstb_usedext.h"
-#include "../fbt/include/fbt_fteh.h"
-#include "eara_job.h"
 #include "fpsgo_usedext.h"
 
-#include <mt-plat/mtk_perfobserver.h>
 
-#ifdef CONFIG_MTK_GPU_SUPPORT
+#define API_READY 0
+#if IS_ENABLED(CONFIG_MTK_GPU_SUPPORT)
 #include "ged_kpi.h"
-#endif
-
-#ifdef CONFIG_MTK_DYNAMIC_FPS_FRAMEWORK_SUPPORT
-#include "dfrc.h"
-#include "dfrc_drv.h"
 #endif
 
 #define mtk_fstb_dprintk_always(fmt, args...) \
@@ -63,16 +46,27 @@
 	fpsgo_systrace_c(FPSGO_DEBUG_MANDATORY, pid, val, fmt)
 
 
+static struct kobject *fstb_kobj;
+static int max_fps_limit = DEFAULT_DFPS;
+static int dfps_ceiling = DEFAULT_DFPS;
+static int min_fps_limit = CFG_MIN_FPS_LIMIT;
+static int fps_error_threshold = 10;
+static int QUANTILE = 50;
+static long long FRAME_TIME_WINDOW_SIZE_US = 1000000;
+static long long ADJUST_INTERVAL_US = 1000000;
+static int margin_mode;
+static int margin_mode_dbnc_a = 9;
+static int margin_mode_dbnc_b = 1;
+static int JUMP_CHECK_NUM = DEFAULT_JUMP_CHECK_NUM;
+
 static void fstb_fps_stats(struct work_struct *work);
 static DECLARE_WORK(fps_stats_work,
 		(void *) fstb_fps_stats);
 static HLIST_HEAD(fstb_frame_infos);
 static HLIST_HEAD(fstb_render_target_fps);
-static HLIST_HEAD(fstb_fteh_list);
 
 static struct hrtimer hrt;
 static struct workqueue_struct *wq;
-static struct dentry *fstb_debugfs_dir;
 
 static struct fps_level fps_levels[MAX_NR_FPS_LEVELS];
 static int nr_fps_levels = MAX_NR_FPS_LEVELS;
@@ -88,6 +82,8 @@ static int set_soft_fps_level(int nr_level,
 static DEFINE_MUTEX(fstb_lock);
 static DEFINE_MUTEX(fstb_fps_active_time);
 static DEFINE_MUTEX(fstb_cam_active_time);
+
+void (*gbe_fstb2gbe_poll_fp)(struct hlist_head *list);
 
 static void enable_fstb_timer(void)
 {
@@ -161,7 +157,7 @@ int fpsgo_ctrl2fstb_gblock(int tid, int start)
 		return 0;
 	}
 
-	fpsgo_systrace_c_fstb(tid, start, "gblock");
+	fpsgo_systrace_c_fstb(tid, 0, start, "gblock");
 
 	/* end */
 	if (!start && iter->gblock_b)
@@ -187,7 +183,7 @@ int fpsgo_ctrl2fstb_switch_fstb(int enable)
 	}
 
 	fstb_enable = enable;
-	fpsgo_systrace_c_fstb(-200, fstb_enable, "fstb_enable");
+	fpsgo_systrace_c_fstb(-200, 0, fstb_enable, "fstb_enable");
 
 	mtk_fstb_dprintk_always("%s %d\n", __func__, fstb_enable);
 	if (!fstb_enable) {
@@ -196,7 +192,6 @@ int fpsgo_ctrl2fstb_switch_fstb(int enable)
 			hlist_del(&iter->hlist);
 			vfree(iter);
 		}
-		pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_DELALL, NULL);
 	} else {
 
 		if (wq) {
@@ -217,7 +212,7 @@ int fpsgo_ctrl2fstb_switch_fstb(int enable)
 
 static void switch_fstb_active(void)
 {
-	fpsgo_systrace_c_fstb(-200,
+	fpsgo_systrace_c_fstb(-200, 0,
 			fstb_active, "fstb_active");
 
 	mtk_fstb_dprintk_always("%s %d\n",
@@ -238,7 +233,7 @@ int switch_sample_window(long long time_usec)
 
 int switch_margin_mode(int mode)
 {
-	if (mode > 1 || mode < 0)
+	if (mode > 2 || mode < 0)
 		return -EINVAL;
 
 	mutex_lock(&fstb_lock);
@@ -249,34 +244,43 @@ int switch_margin_mode(int mode)
 	return 0;
 }
 
-int switch_dfps_ceiling(int fps)
+int switch_margin_mode_dbnc_a(int val)
 {
-#ifdef CONFIG_MTK_DYNAMIC_FPS_FRAMEWORK_SUPPORT
-	int ret = 0;
+	if (val < 1)
+		return -EINVAL;
 
 	mutex_lock(&fstb_lock);
+	if (val != margin_mode_dbnc_a)
+		margin_mode_dbnc_a = val;
+	mutex_unlock(&fstb_lock);
 
-	if (fps <= CFG_MAX_FPS_LIMIT && fps >= CFG_MIN_FPS_LIMIT) {
-		ret = dfrc_set_kernel_policy(DFRC_DRV_API_LOADING,
-				((fps != 60) ? fps : -1),
-				DFRC_DRV_MODE_INTERNAL_SW, 0, 0);
+	return 0;
+}
 
-		dfps_ceiling = fps;
-		max_fps_limit = min(dfps_ceiling,
-				fps_levels[0].start);
-		min_fps_limit =	min(dfps_ceiling,
-				fps_levels[nr_fps_levels - 1].end);
+int switch_margin_mode_dbnc_b(int val)
+{
+	if (val < 1)
+		return -EINVAL;
 
-		mutex_unlock(&fstb_lock);
-	} else {
-		mutex_unlock(&fstb_lock);
-		return -1;
-	}
+	mutex_lock(&fstb_lock);
+	if (val != margin_mode_dbnc_b)
+		margin_mode_dbnc_b = val;
+	mutex_unlock(&fstb_lock);
 
-	return ret;
-#endif
-	return -1;
+	return 0;
+}
 
+int switch_jump_check_num(int val)
+{
+	if (val < 1 || val > JUMP_VOTE_MAX_I)
+		return -EINVAL;
+
+	mutex_lock(&fstb_lock);
+	if (val != JUMP_CHECK_NUM)
+		JUMP_CHECK_NUM = val;
+	mutex_unlock(&fstb_lock);
+
+	return 0;
 }
 
 int switch_fps_range(int nr_level, struct fps_level *level)
@@ -284,96 +288,10 @@ int switch_fps_range(int nr_level, struct fps_level *level)
 	if (nr_level != 1)
 		return 1;
 
-	if (!set_soft_fps_level(nr_level, level) &&
-			!switch_dfps_ceiling(level[0].start))
+	if (!set_soft_fps_level(nr_level, level))
 		return 0;
 	else
 		return 1;
-}
-
-int fpsgo_fbt2fstb_query_fteh_list(int tid)
-{
-	struct FSTB_FTEH_LIST *iter;
-	struct task_struct *tsk, *gtsk;
-	char proc_name[16], thrd_name[16];
-	int ret = 0;
-
-	rcu_read_lock();
-	tsk = find_task_by_vpid(tid);
-	if (tsk) {
-		get_task_struct(tsk);
-		gtsk = find_task_by_vpid(tsk->tgid);
-		if (!strncpy(thrd_name, tsk->comm, 16)) {
-			put_task_struct(tsk);
-			goto out;
-		}
-		put_task_struct(tsk);
-		if (gtsk) {
-			get_task_struct(gtsk);
-			if (!strncpy(proc_name, gtsk->comm, 16)) {
-				put_task_struct(gtsk);
-				goto out;
-			}
-			put_task_struct(gtsk);
-		} else
-			goto out;
-	} else
-		goto out;
-	rcu_read_unlock();
-
-	hlist_for_each_entry(iter, &fstb_fteh_list, hlist) {
-		if (!strncmp(proc_name, iter->process_name,
-				strlen(iter->process_name)) &&
-			!strncmp(thrd_name, iter->thread_name,
-				strlen(iter->thread_name))) {
-			ret = 1;
-			break;
-		}
-	}
-
-	return ret;
-
-out:
-	rcu_read_unlock();
-	return ret;
-}
-
-#define MAX_FTEH_LENGTH 20
-static int fteh_list_length;
-static int set_fteh_list(char *proc_name,
-	char *thrd_name)
-{
-	struct FSTB_FTEH_LIST *new_fteh_list;
-
-	if (fteh_list_length >= MAX_FTEH_LENGTH)
-		return -ENOMEM;
-
-	new_fteh_list =
-		kzalloc(sizeof(*new_fteh_list), GFP_KERNEL);
-	if (new_fteh_list == NULL)
-		return -ENOMEM;
-
-	if (!strncpy(
-				new_fteh_list->process_name,
-				proc_name, 16)) {
-		kfree(new_fteh_list);
-		return -ENOMEM;
-	}
-
-	if (!strncpy(
-				new_fteh_list->thread_name,
-				thrd_name, 16)) {
-		kfree(new_fteh_list);
-		return -ENOMEM;
-	}
-
-	hlist_add_head(&new_fteh_list->hlist,
-			&fstb_fteh_list);
-
-	fteh_list_length++;
-
-	return 0;
-
 }
 
 static int switch_redner_fps_range(char *proc_name,
@@ -495,11 +413,26 @@ int switch_percentile_frametime(int ratio)
 	return 0;
 }
 
-void (*update_lppcap)(unsigned int cap);
-
 static int cmplonglong(const void *a, const void *b)
 {
 	return *(long long *)a - *(long long *)b;
+}
+
+void fpsgo_ctrl2fstb_dfrc_fps(int fps)
+{
+	mutex_lock(&fstb_lock);
+
+	if (fps <= CFG_MAX_FPS_LIMIT && fps >= CFG_MIN_FPS_LIMIT &&
+		nr_fps_levels >= 1) {
+		dfps_ceiling = fps;
+		max_fps_limit = min(dfps_ceiling,
+				fps_levels[0].start);
+		min_fps_limit =	min(dfps_ceiling,
+				fps_levels[nr_fps_levels - 1].end);
+
+		mutex_unlock(&fstb_lock);
+	} else
+		mutex_unlock(&fstb_lock);
 }
 
 void gpu_time_update(long long t_gpu, unsigned int cur_freq,
@@ -589,7 +522,7 @@ void gpu_time_update(long long t_gpu, unsigned int cur_freq,
 				cur_max_freq);
 		iter->weighted_gpu_time_ts[iter->weighted_gpu_time_end] =
 			cur_time_us;
-		fpsgo_systrace_c_fstb_man(iter->pid,
+		fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid,
 		(int)iter->weighted_gpu_time[iter->weighted_gpu_time_end],
 		"weighted_gpu_time");
 		iter->weighted_gpu_time_end++;
@@ -600,19 +533,11 @@ void gpu_time_update(long long t_gpu, unsigned int cur_freq,
 	cur_time_us, ktime_to_us(ktime_get())-cur_time_us,
 	t_gpu, cur_freq, cur_max_freq);
 
-	fpsgo_systrace_c_fstb_man(iter->pid, (int)t_gpu, "t_gpu");
-	fpsgo_systrace_c_fstb(iter->pid, (int)cur_freq, "cur_gpu_cap");
-	fpsgo_systrace_c_fstb(iter->pid, (int)cur_max_freq, "max_gpu_cap");
-
-	{
-		struct pob_fpsgo_qtsk_info pfqi = {0};
-
-		pfqi.tskid = iter->pid;
-		pfqi.cur_gpu_cap = cur_freq;
-		pfqi.max_gpu_cap = cur_max_freq;
-
-		pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_GPUCAP_UPDATE, &pfqi);
-	}
+	fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, (int)t_gpu, "t_gpu");
+	fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+			(int)cur_freq, "cur_gpu_cap");
+	fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+			(int)cur_max_freq, "max_gpu_cap");
 
 	mutex_unlock(&fstb_lock);
 }
@@ -653,12 +578,13 @@ static int get_gpu_frame_time(struct FSTB_FRAME_INFO *iter)
 	} else
 		ret = -1;
 
-	fpsgo_systrace_c_fstb_man(iter->pid, ret, "quantile_weighted_gpu_time");
+	fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, ret,
+			"quantile_weighted_gpu_time");
 	return ret;
 
 }
 
-void (*eara_thrm_frame_start_fp)(int pid,
+void (*eara_thrm_frame_start_fp)(int pid, unsigned long long bufID,
 	int cpu_time, int vpu_time, int mdla_time,
 	int cpu_cap, int vpu_cap, int mdla_cap,
 	int queuefps, unsigned long long q2q_time,
@@ -667,6 +593,7 @@ void (*eara_thrm_frame_start_fp)(int pid,
 
 int fpsgo_fbt2fstb_update_cpu_frame_info(
 		int pid,
+		unsigned long long bufID,
 		int tgid,
 		int frame_type,
 		unsigned long long Q2Q_time,
@@ -700,31 +627,13 @@ int fpsgo_fbt2fstb_update_cpu_frame_info(
 	}
 
 	hlist_for_each_entry(iter, &fstb_frame_infos, hlist) {
-		if (iter->pid == pid)
+		if (iter->pid == pid && iter->bufid == bufID)
 			break;
 	}
 
 	if (iter == NULL) {
 		mutex_unlock(&fstb_lock);
 		return 0;
-	}
-
-	{
-		struct pob_fpsgo_qtsk_info pfqi = {0};
-
-		pfqi.tskid = pid;
-		pfqi.cur_cpu_cap = Curr_cap;
-		pfqi.max_cpu_cap = Max_cap;
-		pfqi.rescue_cpu = 0;
-
-		pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_CPUCAP_UPDATE, &pfqi);
-	}
-
-	if (mid) {
-		fpsgo_fstb2eara_get_exec_time(tgid, mid,
-			&vpu_time_ns, &mdla_time_ns);
-		fpsgo_fstb2eara_get_boost_value(tgid, mid,
-			&vpu_boost, &mdla_boost);
 	}
 
 	mtk_fstb_dprintk(
@@ -785,18 +694,21 @@ int fpsgo_fbt2fstb_update_cpu_frame_info(
 	} else
 		wct = cpu_time_ns;
 
-	fpsgo_systrace_c_fstb_man(pid, (int)wct, "weighted_cpu_time");
+	fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)wct,
+		"weighted_cpu_time");
 
 	if (vpu_time_ns && vpu_boost > 0 && vpu_boost <= VPU_MAX_CAP) {
 		wvt = vpu_time_ns * vpu_boost;
 		do_div(wvt, VPU_MAX_CAP);
-		fpsgo_systrace_c_fstb_man(pid, (int)wvt, "weighted_vpu_time");
+		fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)wvt,
+			"weighted_vpu_time");
 	}
 
 	if (mdla_time_ns && mdla_boost > 0 && mdla_boost <= MDLA_MAX_CAP) {
 		wmt = mdla_time_ns * mdla_boost;
 		do_div(wmt, MDLA_MAX_CAP);
-		fpsgo_systrace_c_fstb_man(pid, (int)wmt, "weighted_mdla_time");
+		fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)wmt,
+			"weighted_mdla_time");
 	}
 
 	iter->weighted_cpu_time[iter->weighted_cpu_time_end] =
@@ -818,46 +730,51 @@ int fpsgo_fbt2fstb_update_cpu_frame_info(
 	iter->m_m_time = (iter->m_m_time + mdla_time_ns) / 2;
 	iter->m_m_cap = (iter->m_m_cap + mdla_boost) / 2;
 
-	fpsgo_systrace_c_fstb_man(pid, (int)cpu_time_ns, "t_cpu");
-	fpsgo_systrace_c_fstb(pid, (int)max_current_cap, "cur_cpu_cap");
-	fpsgo_systrace_c_fstb(pid, (int)max_cpu_cap, "max_cpu_cap");
+	fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)cpu_time_ns, "t_cpu");
+	fpsgo_systrace_c_fstb(pid, iter->bufid, (int)max_current_cap,
+			"cur_cpu_cap");
+	fpsgo_systrace_c_fstb(pid, iter->bufid, (int)max_cpu_cap,
+			"max_cpu_cap");
 
 	if (mid) {
-		fpsgo_systrace_c_fstb_man(pid, (int)vpu_time_ns, "t_vpu");
-		fpsgo_systrace_c_fstb(pid, (int)vpu_boost, "cur_vpu_cap");
-		fpsgo_systrace_c_fstb_man(pid, (int)mdla_time_ns, "t_mdla");
-		fpsgo_systrace_c_fstb(pid, (int)mdla_boost, "cur_mdla_cap");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_c_time,
+		fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)vpu_time_ns,
+			"t_vpu");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)vpu_boost,
+			"cur_vpu_cap");
+		fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)mdla_time_ns,
+			"t_mdla");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)mdla_boost,
+			"cur_mdla_cap");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_c_time,
 			"avg_cpu_time");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_c_cap, "avg_cpu_cap");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_v_time,
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_c_cap,
+			"avg_cpu_cap");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_v_time,
 			"avg_vpu_time");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_v_cap, "avg_vpu_cap");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_m_time,
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_v_cap,
+			"avg_vpu_cap");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_m_time,
 			"avg_mdla_time");
-		fpsgo_systrace_c_fstb(pid, (int)iter->m_m_cap, "avg_mdla_cap");
+		fpsgo_systrace_c_fstb(pid, iter->bufid, (int)iter->m_m_cap,
+			"avg_mdla_cap");
 	}
 
 	if (eara_thrm_frame_start_fp) {
-		int vpu_cross, mdla_cross, vpu_bg, mdla_bg;
-
-		fpsgo_fstb2eara_get_jobs_status(&vpu_cross,
-			&mdla_cross, &vpu_bg, &mdla_bg);
-
-		eara_thrm_frame_start_fp(pid, (int)Runnging_time,
+		eara_thrm_frame_start_fp(pid, bufID, (int)Runnging_time,
 			(int)vpu_time_ns, (int)mdla_time_ns, Curr_cap,
 			vpu_boost, mdla_boost, iter->queue_fps,
-			Q2Q_time, vpu_cross, mdla_cross,
-			vpu_bg, mdla_bg, cur_time);
+			Q2Q_time, 0, 0,
+			0, 0, cur_time);
 	}
 
 	mutex_unlock(&fstb_lock);
 	return 0;
 }
 
-void (*eara_thrm_enqueue_end_fp)(int pid, int gpu_time, int gpu_freq,
-	unsigned long long enq);
-int fpsgo_comp2fstb_enq_end(int pid, unsigned long long enq)
+void (*eara_thrm_enqueue_end_fp)(int pid, unsigned long long bufID,
+	int gpu_time, int gpu_freq, unsigned long long enq);
+int fpsgo_comp2fstb_enq_end(int pid, unsigned long long bufID,
+		unsigned long long enq)
 {
 	struct FSTB_FRAME_INFO *iter;
 
@@ -869,7 +786,7 @@ int fpsgo_comp2fstb_enq_end(int pid, unsigned long long enq)
 	}
 
 	hlist_for_each_entry(iter, &fstb_frame_infos, hlist) {
-		if (iter->pid == pid)
+		if (iter->pid == pid && iter->bufid == bufID)
 			break;
 	}
 
@@ -879,7 +796,7 @@ int fpsgo_comp2fstb_enq_end(int pid, unsigned long long enq)
 	}
 
 	if (eara_thrm_enqueue_end_fp)
-		eara_thrm_enqueue_end_fp(pid,
+		eara_thrm_enqueue_end_fp(pid, bufID,
 			iter->gpu_time, iter->gpu_freq, enq);
 
 	mutex_unlock(&fstb_lock);
@@ -923,7 +840,8 @@ static long long get_cpu_frame_time(struct FSTB_FRAME_INFO *iter)
 	} else
 		ret = -1;
 
-	fpsgo_systrace_c_fstb_man(iter->pid, ret, "quantile_weighted_cpu_time");
+	fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, ret,
+		"quantile_weighted_cpu_time");
 	return ret;
 
 }
@@ -941,7 +859,7 @@ void fpsgo_comp2fstb_camera_active(int pid)
 	mutex_unlock(&fstb_cam_active_time);
 
 	mtk_fstb_dprintk("camera_api pid %d\n", pid);
-	fpsgo_systrace_c_fstb(pid, pid, "camera_active");
+	fpsgo_systrace_c_fstb(pid, 0, pid, "camera_active");
 }
 
 static void fstb_set_cam_active(int active)
@@ -963,13 +881,58 @@ static void fstb_check_cam_status(void)
 	mutex_unlock(&fstb_cam_active_time);
 }
 
-void fpsgo_comp2fstb_queue_time_update(int pid,
+static int fstb_get_queue_fps2(struct FSTB_FRAME_INFO *iter)
+{
+	unsigned long long retval = 0;
+	unsigned long long duration = 0;
+
+
+	duration =
+		iter->queue_time_ts[iter->queue_time_end - 1] -
+		iter->queue_time_ts[iter->queue_time_end - JUMP_CHECK_NUM];
+	do_div(duration, JUMP_CHECK_NUM - 1);
+
+	retval = 1000000000ULL;
+	do_div(retval, duration);
+
+	return (int)retval;
+}
+
+
+static int calculate_fps_limit(struct FSTB_FRAME_INFO *iter, int target_fps);
+
+static int mode(int a[], int n)
+{
+	int maxValue = 0, maxCount = 0, i, j;
+
+	for (i = 0; i < n; ++i) {
+		int count = 0;
+
+		for (j = 0; j < n; ++j) {
+			if (a[j] == a[i])
+				++count;
+		}
+
+		if (count > maxCount) {
+			maxCount = count;
+			maxValue = a[i];
+		}
+	}
+
+	if (maxCount)
+		return maxValue;
+	else
+		return a[n-1];
+}
+
+void fpsgo_comp2fstb_queue_time_update(int pid, unsigned long long bufID,
 	int frame_type, unsigned long long ts,
-	unsigned long long bufferid, int api)
+	int api)
 {
 	struct FSTB_FRAME_INFO *iter;
 	ktime_t cur_time;
 	long long cur_time_us = 0;
+	struct task_struct *tsk = NULL, *gtsk = NULL;
 
 	mutex_lock(&fstb_lock);
 
@@ -987,7 +950,7 @@ void fpsgo_comp2fstb_queue_time_update(int pid,
 	cur_time_us = ktime_to_us(cur_time);
 
 	hlist_for_each_entry(iter, &fstb_frame_infos, hlist) {
-		if (iter->pid == pid)
+		if (iter->pid == pid && iter->bufid == bufID)
 			break;
 	}
 
@@ -1002,10 +965,11 @@ void fpsgo_comp2fstb_queue_time_update(int pid,
 		new_frame_info->pid = pid;
 		new_frame_info->target_fps = max_fps_limit;
 		new_frame_info->target_fps_margin = 0;
-		new_frame_info->queue_fps = CFG_MAX_FPS_LIMIT;
-		new_frame_info->bufid = bufferid;
-		new_frame_info->asfc_flag = 0;
-		new_frame_info->check_asfc = 0;
+		new_frame_info->target_fps_margin2 = 0;
+		new_frame_info->target_fps_margin_dbnc_a = margin_mode_dbnc_a;
+		new_frame_info->target_fps_margin_dbnc_b = margin_mode_dbnc_b;
+		new_frame_info->queue_fps = max_fps_limit;
+		new_frame_info->bufid = bufID;
 		new_frame_info->queue_time_begin = 0;
 		new_frame_info->queue_time_end = 0;
 		new_frame_info->weighted_cpu_time_begin = 0;
@@ -1021,15 +985,30 @@ void fpsgo_comp2fstb_queue_time_update(int pid,
 		new_frame_info->m_m_cap = 0;
 		new_frame_info->gblock_b = 0ULL;
 		new_frame_info->gblock_time = 0ULL;
+		new_frame_info->fps_raise_flag = 0;
+		new_frame_info->vote_i = 0;
+
+		rcu_read_lock();
+		tsk = find_task_by_vpid(pid);
+		if (tsk) {
+			get_task_struct(tsk);
+			gtsk = find_task_by_vpid(tsk->tgid);
+			put_task_struct(tsk);
+			if (gtsk)
+				get_task_struct(gtsk);
+		}
+		rcu_read_unlock();
+
+		if (gtsk) {
+			strncpy(new_frame_info->proc_name, gtsk->comm, 16);
+			new_frame_info->proc_name[15] = '\0';
+			put_task_struct(gtsk);
+		} else {
+			new_frame_info->proc_name[0] = '\0';
+		}
+
 		iter = new_frame_info;
 		hlist_add_head(&iter->hlist, &fstb_frame_infos);
-		{
-			struct pob_fpsgo_qtsk_info pffi = {iter->pid};
-
-			pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_ADD, &pffi);
-		}
-	} else {
-		iter->bufid = bufferid;
 	}
 
 	if (iter->queue_time_begin < 0 ||
@@ -1070,6 +1049,50 @@ void fpsgo_comp2fstb_queue_time_update(int pid,
 	iter->queue_time_ts[iter->queue_time_end] = ts;
 	iter->queue_time_end++;
 
+	if (!JUMP_CHECK_NUM)
+		goto out;
+
+	if (iter->queue_time_end - iter->queue_time_begin >= JUMP_CHECK_NUM) {
+		int tmp_q_fps = fstb_get_queue_fps2(iter);
+		int tmp_target_fps = iter->target_fps;
+		int tmp_vote_fps = iter->target_fps;
+
+		fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, tmp_q_fps,
+			"tmp_q_fps");
+
+		if (tmp_q_fps >= iter->target_fps +
+			iter->target_fps_margin2) {
+			tmp_target_fps =
+				calculate_fps_limit(iter, tmp_q_fps);
+		}
+
+		if (iter->vote_i < JUMP_VOTE_MAX_I) {
+			iter->vote_fps[iter->vote_i] = tmp_target_fps;
+			iter->vote_i++;
+		} else {
+			memmove(iter->vote_fps,
+			&(iter->vote_fps[JUMP_VOTE_MAX_I - JUMP_CHECK_NUM + 1]),
+			sizeof(int) * (JUMP_CHECK_NUM - 1));
+			iter->vote_i = JUMP_CHECK_NUM - 1;
+			iter->vote_fps[iter->vote_i] = tmp_target_fps;
+			iter->vote_i++;
+		}
+
+		if (iter->vote_i >= JUMP_CHECK_NUM) {
+			tmp_vote_fps =
+			mode(
+			&(iter->vote_fps[iter->vote_i - JUMP_CHECK_NUM]),
+			JUMP_CHECK_NUM);
+			fpsgo_main_trace("fstb_vote_target_fps %d",
+			tmp_vote_fps);
+		}
+
+		if (tmp_vote_fps > iter->target_fps) {
+			iter->fps_raise_flag = 1;
+			iter->target_fps = tmp_vote_fps;
+		}
+	}
+
 out:
 	mutex_unlock(&fstb_lock);
 
@@ -1079,13 +1102,12 @@ out:
 	mutex_unlock(&fstb_fps_active_time);
 }
 
-static int fstb_get_queue_fps(struct FSTB_FRAME_INFO *iter,
+static int fstb_get_queue_fps1(struct FSTB_FRAME_INFO *iter,
 		long long interval)
 {
 	int i = iter->queue_time_begin, j;
 	unsigned long long queue_fps;
 	unsigned long long frame_interval_count = 0;
-	unsigned long long above_asfc_ths_count = 0;
 	unsigned long long avg_frame_interval = 0;
 	unsigned long long retval = 0;
 
@@ -1107,31 +1129,6 @@ static int fstb_get_queue_fps(struct FSTB_FRAME_INFO *iter,
 				 iter->queue_time_ts[j - 1]);
 			frame_interval_count++;
 		}
-
-		if (iter->asfc_flag &&
-			(iter->queue_time_ts[j] - iter->queue_time_ts[j - 1])
-			< ASFC_THRESHOLD_NS)
-			above_asfc_ths_count++;
-	}
-
-	if (iter->asfc_flag) {
-		unsigned long long result = above_asfc_ths_count * 100ULL;
-		int queue_cnt = iter->queue_time_end - i;
-
-		fpsgo_systrace_c_fstb(iter->pid,
-			(int)above_asfc_ths_count, "above_asfc_ths_count");
-		fpsgo_systrace_c_fstb(iter->pid,
-			queue_cnt, "queue_cnt");
-
-		if (queue_cnt > 0) {
-			do_div(result, queue_cnt);
-			iter->check_asfc =
-				result > ASFC_THRESHOLD_PERCENTAGE;
-		} else if (queue_cnt == 0)
-			iter->check_asfc = 0;
-
-		fpsgo_systrace_c_fstb(iter->pid,
-			(int)(iter->check_asfc), "check_asfc");
 	}
 
 	queue_fps = (long long)(iter->queue_time_end - i) * 1000000LL;
@@ -1140,13 +1137,14 @@ static int fstb_get_queue_fps(struct FSTB_FRAME_INFO *iter,
 	if (avg_frame_interval != 0) {
 		retval = 1000000000ULL * frame_interval_count;
 		do_div(retval, avg_frame_interval);
-		mtk_fstb_dprintk_always("%s  %d %llu\n",
+		mtk_fstb_dprintk("%s  %d %llu\n",
 				__func__, iter->pid, retval);
-		fpsgo_systrace_c_fstb_man(iter->pid, (int)retval, "queue_fps");
+		fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, (int)retval,
+			"queue_fps");
 		return retval;
 	}
-	mtk_fstb_dprintk_always("%s  %d %d\n", __func__, iter->pid, 0);
-	fpsgo_systrace_c_fstb_man(iter->pid, 0, "queue_fps");
+	mtk_fstb_dprintk("%s  %d %d\n", __func__, iter->pid, 0);
+	fpsgo_systrace_c_fstb_man(iter->pid, iter->bufid, 0, "queue_fps");
 
 	return 0;
 }
@@ -1154,7 +1152,7 @@ static int fstb_get_queue_fps(struct FSTB_FRAME_INFO *iter,
 static int fps_update(struct FSTB_FRAME_INFO *iter)
 {
 	iter->queue_fps =
-		fstb_get_queue_fps(iter, FRAME_TIME_WINDOW_SIZE_US);
+		fstb_get_queue_fps1(iter, FRAME_TIME_WINDOW_SIZE_US);
 
 	return iter->queue_fps;
 }
@@ -1172,43 +1170,17 @@ static int fps_update(struct FSTB_FRAME_INFO *iter)
 static int calculate_fps_limit(struct FSTB_FRAME_INFO *iter, int target_fps)
 {
 	int ret_fps = target_fps;
-	int margin = 0;
+	int asfc_turn = 0;
 	int i;
-	struct task_struct *tsk, *gtsk;
 	struct FSTB_RENDER_TARGET_FPS *rtfiter = NULL;
-	char proc_name[16];
-
-	rcu_read_lock();
-	tsk = find_task_by_vpid(iter->pid);
-	if (tsk) {
-		get_task_struct(tsk);
-		gtsk = find_task_by_vpid(tsk->tgid);
-		put_task_struct(tsk);
-		if (gtsk)
-			get_task_struct(gtsk);
-		else {
-			rcu_read_unlock();
-			goto out;
-		}
-	} else {
-		rcu_read_unlock();
-		goto out;
-	}
-	rcu_read_unlock();
-	if (!strncpy(proc_name, gtsk->comm, 16)) {
-		mtk_fstb_dprintk_always("%s strncpy null\n", __func__);
-		goto out;
-	}
-	proc_name[15] = '\0';
-	put_task_struct(gtsk);
 
 
 	hlist_for_each_entry(rtfiter, &fstb_render_target_fps, hlist) {
 		mtk_fstb_dprintk("%s %s %d %s %d\n",
-				__func__, proc_name, iter->pid,
+				__func__, iter->proc_name, iter->pid,
 				rtfiter->process_name, rtfiter->pid);
 
-		if (!strncmp(proc_name, rtfiter->process_name, 16)
+		if (!strncmp(iter->proc_name, rtfiter->process_name, 16)
 				|| rtfiter->pid == iter->pid) {
 
 			for (i = rtfiter->nr_level - 1; i >= 0; i--) {
@@ -1223,23 +1195,86 @@ static int calculate_fps_limit(struct FSTB_FRAME_INFO *iter, int target_fps)
 			}
 
 			if (i < 0)
-				/* no need to set margin to reset fps*/
 				ret_fps = rtfiter->level[0].start;
 			else if (i && ret_fps == rtfiter->level[i].start)
-				margin = RESET_TOLERENCE;
+				asfc_turn = 1;
 
 			break;
 		}
 	}
 
-	if (ret_fps == 30)
-		margin = RESET_TOLERENCE;
-	else if (ret_fps == CFG_MAX_FPS_LIMIT)
-		margin = 0;
+	if (ret_fps == 30 && max_fps_limit > 30) {
+		if (rtfiter && rtfiter->level[0].start > 30)
+			asfc_turn = 1;
+		else if (!rtfiter)
+			asfc_turn = 1;
+	} else if (ret_fps == 60 && max_fps_limit > 60) {
+		if (rtfiter && rtfiter->level[0].start > 60)
+			asfc_turn = 1;
+		else if (!rtfiter)
+			asfc_turn = 1;
+	} else if (ret_fps == 90 && max_fps_limit > 90) {
+		if (rtfiter && rtfiter->level[0].start > 90)
+			asfc_turn = 1;
+		else if (!rtfiter)
+			asfc_turn = 1;
+	}
 
-	iter->target_fps_margin = margin;
+	switch (margin_mode) {
+	case 0:
+		iter->target_fps_margin =
+			ret_fps >= max_fps_limit ? 0 : RESET_TOLERENCE;
+		break;
+	case 1:
+		if (ret_fps >= max_fps_limit)
+			iter->target_fps_margin = 0;
+		else if (asfc_turn)
+			iter->target_fps_margin = RESET_TOLERENCE;
+		else
+			iter->target_fps_margin = 0;
+		break;
+	case 2:
+		if (ret_fps >= max_fps_limit) {
+			iter->target_fps_margin = 0;
+			iter->target_fps_margin_dbnc_a =
+				margin_mode_dbnc_a;
+			iter->target_fps_margin_dbnc_b =
+				margin_mode_dbnc_b;
+		} else if (asfc_turn) {
+			if (iter->target_fps_margin_dbnc_a > 0) {
+				iter->target_fps_margin = 0;
+				iter->target_fps_margin_dbnc_a--;
+			} else if (iter->target_fps_margin_dbnc_b > 0) {
+				iter->target_fps_margin = RESET_TOLERENCE;
+				iter->target_fps_margin_dbnc_b--;
+				if (iter->target_fps_margin_dbnc_b <= 0) {
+					iter->target_fps_margin_dbnc_a =
+						margin_mode_dbnc_a;
+					iter->target_fps_margin_dbnc_b =
+						margin_mode_dbnc_b;
+				}
+			} else {
+				iter->target_fps_margin = RESET_TOLERENCE;
+				iter->target_fps_margin_dbnc_a =
+					margin_mode_dbnc_a;
+				iter->target_fps_margin_dbnc_b =
+					margin_mode_dbnc_b;
+			}
+		} else {
+			iter->target_fps_margin = 0;
+			iter->target_fps_margin_dbnc_a =
+				margin_mode_dbnc_a;
+			iter->target_fps_margin_dbnc_b =
+				margin_mode_dbnc_b;
+		}
+		break;
+	default:
+		iter->target_fps_margin =
+			ret_fps >= max_fps_limit ? 0 : RESET_TOLERENCE;
+		break;
+	}
 
-out:
+	iter->target_fps_margin2 = asfc_turn ? RESET_TOLERENCE : 0;
 
 	if (ret_fps >= max_fps_limit)
 		return max_fps_limit;
@@ -1252,15 +1287,14 @@ out:
 
 static int cal_target_fps(struct FSTB_FRAME_INFO *iter)
 {
-	long long target_limit = 60;
-	unsigned long long tmp_target_limit = 60;
+	long long target_limit = max_fps_limit;
 	int cur_cpu_time, cur_gpu_time;
-	long long cur_pipe_time;
 
 	cur_cpu_time = get_cpu_frame_time(iter);
 	cur_gpu_time = get_gpu_frame_time(iter);
 
-	if (iter->new_info == 0) {
+#if API_READY
+	{
 		struct pob_fpsgo_fpsstats_info pffi = {0};
 
 		pffi.quantile_weighted_cpu_time = cur_cpu_time;
@@ -1268,93 +1302,37 @@ static int cal_target_fps(struct FSTB_FRAME_INFO *iter)
 
 		pob_fpsgo_fstb_stats_update(POB_FPSGO_FSTB_STATS_UPDATE, &pffi);
 	}
+#endif
 
-	if (iter->new_info == 1) {
-		iter->new_info = 0;
-		target_limit = max_fps_limit;
-		iter->asfc_flag = 0;
-		iter->check_asfc = 0;
-		fpsgo_systrace_c_fstb(iter->pid, iter->asfc_flag, "asfc_flag");
+	if (iter->fps_raise_flag == 1) {
+		target_limit = iter->target_fps;
 		/*decrease*/
 	} else if (iter->target_fps - iter->queue_fps >
 			iter->target_fps * fps_error_threshold / 100) {
+#if API_READY
 		fpsgo_fstb2eara_notify_fps_bound();
+#endif
 
-		if (iter->queue_fps < iter->target_fps)
-			target_limit = iter->queue_fps;
-		else
-			target_limit = iter->target_fps;
-		fpsgo_systrace_c_fstb(iter->pid,
+		target_limit = iter->queue_fps;
+
+		fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
 				(int)target_limit, "tmp_target_limit");
-		/*increase*/
-	} else if (iter->queue_fps >=
-		iter->target_fps + iter->target_fps_margin) {
-
-		tmp_target_limit = 1000000000LL;
-		cur_pipe_time = (long long)max(cur_cpu_time, cur_gpu_time);
-
-		if (cur_pipe_time > 0)
-			do_div(tmp_target_limit, cur_pipe_time);
-		else
-			tmp_target_limit = CFG_MAX_FPS_LIMIT;
-
-		fpsgo_systrace_c_fstb(iter->pid,
-				(int)tmp_target_limit, "tmp_target_limit");
-
-		if ((int)tmp_target_limit - iter->target_fps >
-				iter->target_fps * fps_error_threshold / 100) {
-			if (iter->target_fps >= 48)
-				target_limit = clamp((int)tmp_target_limit,
-						48, CFG_MAX_FPS_LIMIT);
-			else if (iter->target_fps >= 45)
-				target_limit = clamp((int)tmp_target_limit,
-						45, 48);
-			else if (iter->target_fps >= 36)
-				target_limit = clamp((int)tmp_target_limit,
-						36, 45);
-			else if (iter->target_fps > 30)
-				target_limit = clamp((int)tmp_target_limit,
-						30, 36);
-			else if (iter->target_fps == 30)
-				target_limit = 60;
-			else if (iter->target_fps >= 27)
-				target_limit = clamp((int)tmp_target_limit,
-						27, 30);
-			else if (iter->target_fps >= 24)
-				target_limit = clamp((int)tmp_target_limit,
-						24, 27);
-			else
-				target_limit = clamp((int)tmp_target_limit,
-						CFG_MIN_FPS_LIMIT, 24);
-
-		} else
-			target_limit = iter->target_fps;
-
-		if (iter->asfc_flag == 1 &&
-			(iter->queue_fps >= 33 || iter->check_asfc))
-			iter->asfc_flag = 0;
-
-		/*stable state*/
 	} else {
 		target_limit = iter->target_fps;
 	}
 
-	if (iter->asfc_flag && target_limit > 30)
-		target_limit = 30;
-
-	if (target_limit == 30) {
-		iter->asfc_flag = 1;
-		fpsgo_systrace_c_fstb(iter->pid, iter->asfc_flag, "asfc_flag");
-	}
+	iter->fps_raise_flag = 0;
 
 	return target_limit;
 
 }
 
-void (*eara_thrm_gblock_bypass_fp)(int pid, int bypass);
+void (*eara_thrm_gblock_bypass_fp)(int pid, unsigned long long bufid,
+					int bypass);
 #define FSTB_SEC_DIVIDER 1000000000
-void fpsgo_fbt2fstb_query_fps(int pid, int *target_fps,
-	int *target_cpu_time, int tgid, unsigned long long mid)
+void fpsgo_fbt2fstb_query_fps(int pid, unsigned long long bufID,
+	int *target_fps, int *target_cpu_time,
+	int tgid, unsigned long long mid)
 {
 	struct FSTB_FRAME_INFO *iter = NULL;
 	unsigned long long total_time, v_c_time;
@@ -1363,53 +1341,46 @@ void fpsgo_fbt2fstb_query_fps(int pid, int *target_fps,
 	mutex_lock(&fstb_lock);
 
 	hlist_for_each_entry(iter, &fstb_frame_infos, hlist) {
-		if (iter->pid == pid)
+		if (iter->pid == pid && iter->bufid == bufID)
 			break;
 	}
 
 	if (!iter) {
 		*target_fps = max_fps_limit;
-		if (!margin_mode)
-			tolerence_fps = RESET_TOLERENCE;
+		tolerence_fps = 0;
 		total_time = (int)FSTB_SEC_DIVIDER;
 		total_time =
 			div64_u64(total_time,
-			(*target_fps) + tolerence_fps > CFG_MAX_FPS_LIMIT ?
-			CFG_MAX_FPS_LIMIT : (*target_fps) + tolerence_fps);
+			(*target_fps) + tolerence_fps > max_fps_limit ?
+			max_fps_limit : (*target_fps) + tolerence_fps);
 		v_c_time = total_time;
 
 	} else {
 
 		*target_fps = iter->target_fps;
 		tolerence_fps = iter->target_fps_margin;
-		if (!margin_mode)
-			tolerence_fps = RESET_TOLERENCE;
 		total_time = (int)FSTB_SEC_DIVIDER;
 		total_time =
 			div64_u64(total_time,
-			(*target_fps) + tolerence_fps > CFG_MAX_FPS_LIMIT ?
-			CFG_MAX_FPS_LIMIT : (*target_fps) + tolerence_fps);
+			(*target_fps) + tolerence_fps > max_fps_limit ?
+			max_fps_limit : (*target_fps) + tolerence_fps);
 
 		if (total_time > 1000000ULL + iter->gblock_time &&
 				iter->gblock_time > 1000000ULL) {
-			fpsgo_systrace_c_fstb(pid,
+			fpsgo_systrace_c_fstb(pid, iter->bufid,
 					iter->gblock_time, "gblock_time");
 			total_time -= iter->gblock_time;
 			if (eara_thrm_gblock_bypass_fp)
-				eara_thrm_gblock_bypass_fp(iter->pid, 1);
+				eara_thrm_gblock_bypass_fp(iter->pid,
+							iter->bufid, 1);
 		} else {
 			if (eara_thrm_gblock_bypass_fp)
-				eara_thrm_gblock_bypass_fp(iter->pid, 0);
+				eara_thrm_gblock_bypass_fp(iter->pid,
+							iter->bufid, 0);
 		}
 
 		iter->gblock_time = 0ULL;
 
-		if (mid)
-			fpsgo_fstb2eara_optimize_power(mid, tgid,
-				&v_c_time, total_time, iter->m_c_time,
-				iter->m_v_time, iter->m_m_time, iter->m_c_cap,
-				iter->m_v_cap, iter->m_m_cap);
-		else
 			v_c_time = total_time;
 
 	}
@@ -1426,13 +1397,17 @@ static void fstb_fps_stats(struct work_struct *work)
 	int target_fps = max_fps_limit;
 	int idle = 1;
 	int fstb_active2xgf;
+	int max_target_fps = min_fps_limit;
 
 	if (work != &fps_stats_work)
 		kfree(work);
 
 	mutex_lock(&fstb_lock);
 
+
+#if API_READY
 	pob_fpsgo_fstb_stats_update(POB_FPSGO_FSTB_STATS_START, NULL);
+#endif
 
 	hlist_for_each_entry_safe(iter, n, &fstb_frame_infos, hlist) {
 		/* if this process did queue buffer while last polling window */
@@ -1444,28 +1419,40 @@ static void fstb_fps_stats(struct work_struct *work)
 
 			iter->target_fps =
 				calculate_fps_limit(iter, target_fps);
-			fpsgo_systrace_c_fstb(iter->pid,
+			iter->vote_i = 0;
+			fpsgo_systrace_c_fstb_man(iter->pid, 0,
+					dfps_ceiling, "dfrc");
+			fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+				iter->target_fps, "fstb_target_fps1");
+			fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
 				iter->target_fps_margin, "target_fps_margin");
+			fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+				iter->target_fps_margin2, "target_fps_margin2");
+			fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+				iter->target_fps_margin_dbnc_a,
+				"target_fps_margin_dbnc_a");
+			fpsgo_systrace_c_fstb(iter->pid, iter->bufid,
+				iter->target_fps_margin_dbnc_b,
+				"target_fps_margin_dbnc_b");
+
 			ged_kpi_set_target_FPS_margin(iter->bufid,
-				iter->target_fps, iter->target_fps_margin);
-			mtk_fstb_dprintk_always(
+			iter->target_fps, iter->target_fps_margin);
+
+			mtk_fstb_dprintk(
 			"%s pid:%d target_fps:%d\n",
 			__func__, iter->pid,
 			iter->target_fps);
+
+			if (max_target_fps < iter->target_fps)
+				max_target_fps = iter->target_fps;
 			/* if queue fps == 0, we delete that frame_info */
 		} else {
 			hlist_del(&iter->hlist);
 
-			{
-				struct pob_fpsgo_qtsk_info pffi = {iter->pid};
-
-				pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_DEL,
-							&pffi);
-			}
-
 			vfree(iter);
 		}
 	}
+
 
 	/* check idle twice to avoid fstb_active ping-pong */
 	if (idle)
@@ -1487,11 +1474,6 @@ static void fstb_fps_stats(struct work_struct *work)
 		enable_fstb_timer();
 	else
 		disable_fstb_timer();
-
-	fpsgo_fstb2eara_notify_fps_active(fstb_active);
-	pob_fpsgo_fstb_stats_update(POB_FPSGO_FSTB_STATS_END, NULL);
-	if (fstb_active == 0)
-		pob_fpsgo_qtsk_update(POB_FPSGO_QTSK_DELALL, NULL);
 
 
 	mutex_unlock(&fstb_lock);
@@ -1535,645 +1517,453 @@ static void reset_fps_level(void)
 	level[0].end = CFG_MIN_FPS_LIMIT;
 
 	set_soft_fps_level(1, level);
-	switch_dfps_ceiling(level[0].start);
 }
 
-static int fstb_soft_level_read(struct seq_file *m, void *v)
+static ssize_t jump_check_num_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
+	return scnprintf(buf, PAGE_SIZE, "%d\n", JUMP_CHECK_NUM);
+}
+
+static ssize_t jump_check_num_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
+{
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	int arg;
+
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_jump_check_num(arg);
+		}
+	}
+
+	return count;
+}
+
+static KOBJ_ATTR_RW(jump_check_num);
+
+static ssize_t fstb_soft_level_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
+{
+	char temp[FPSGO_SYSFS_MAX_BUFF_SIZE] = "";
+	int pos = 0;
+	int length;
 	int i;
 
-	seq_printf(m, "%d ", nr_fps_levels);
-	for (i = 0; i < nr_fps_levels; i++)
-		seq_printf(m, "%d-%d ", fps_levels[i].start, fps_levels[i].end);
-	seq_puts(m, "\n");
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"%d ", nr_fps_levels);
+	pos += length;
 
-	return 0;
+	for (i = 0; i < nr_fps_levels; i++) {
+		length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"%d-%d ", fps_levels[i].start, fps_levels[i].end);
+		pos += length;
+	}
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"\n");
+	pos += length;
+
+	return scnprintf(buf, PAGE_SIZE, "%s", temp);
 }
 
-/* format example: 1 60-45
- * compatible: 1 45
- */
-static ssize_t fstb_soft_level_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
+static ssize_t fstb_soft_level_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	char *buf, *sepstr, *substr;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	char *sepstr, *substr;
 	int ret = -EINVAL, new_nr_fps_levels, i, start_fps, end_fps;
 	struct fps_level *new_levels;
 
-	/* we do not allow change fps_level during fps throttling,
-	 * because fps_levels would be changed.
-	 */
-
-	if (count > 256)
-		return -ENOMEM;
-
-	buf = kmalloc(count + 1, GFP_KERNEL);
-	if (buf == NULL)
-		return -ENOMEM;
-
 	new_levels = kmalloc(sizeof(fps_levels), GFP_KERNEL);
 	if (new_levels == NULL) {
-		ret = -ENOMEM;
-		goto err_freebuf;
+		return count;
 	}
 
-	if (copy_from_user(buf, buffer, count)) {
-		ret = -EFAULT;
-		goto err;
-	}
-	buf[count] = '\0';
-	sepstr = buf;
 
-	substr = strsep(&sepstr, " ");
-	if (!substr || kstrtoint(substr, 10, &new_nr_fps_levels) != 0 ||
-			new_nr_fps_levels > MAX_NR_FPS_LEVELS) {
-		ret = -EINVAL;
-		goto err;
-	}
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			acBuffer[count] = '\0';
+			sepstr = acBuffer;
 
-	for (i = 0; i < new_nr_fps_levels; i++) {
-		substr = strsep(&sepstr, " ");
-		if (!substr) {
-			ret = -EINVAL;
-			goto err;
-		}
-		if (strchr(substr, '-')) { /* maybe contiguous */
-			if (sscanf(substr, "%d-%d",
-				&start_fps, &end_fps) != 2) {
+			substr = strsep(&sepstr, " ");
+			if (!substr ||
+					kstrtoint(substr, 10,
+					&new_nr_fps_levels) != 0 ||
+					new_nr_fps_levels > MAX_NR_FPS_LEVELS) {
 				ret = -EINVAL;
 				goto err;
 			}
-			new_levels[i].start = start_fps;
-			new_levels[i].end = end_fps;
-		} else { /* discrete */
-			if (kstrtoint(substr, 10, &start_fps) != 0) {
-				ret = -EINVAL;
-				goto err;
+
+			for (i = 0; i < new_nr_fps_levels; i++) {
+				substr = strsep(&sepstr, " ");
+				if (!substr) {
+					ret = -EINVAL;
+					goto err;
+				}
+				/* maybe contiguous */
+				if (strchr(substr, '-')) {
+					if (sscanf(substr, "%d-%d",
+						&start_fps, &end_fps) != 2) {
+						ret = -EINVAL;
+						goto err;
+					}
+					new_levels[i].start = start_fps;
+					new_levels[i].end = end_fps;
+				} else { /* discrete */
+					if (kstrtoint(substr,
+						10, &start_fps) != 0) {
+						ret = -EINVAL;
+						goto err;
+					}
+					new_levels[i].start = start_fps;
+					new_levels[i].end = start_fps;
+				}
 			}
-			new_levels[i].start = start_fps;
-			new_levels[i].end = start_fps;
+
+			ret = !set_soft_fps_level(
+				new_nr_fps_levels, new_levels);
+
+			if (ret == 1)
+				ret = count;
+			else
+				ret = -EINVAL;
 		}
 	}
-
-	ret = !set_soft_fps_level(new_nr_fps_levels, new_levels);
-
-	if (ret == 1)
-		ret = count;
-	else
-		ret = -EINVAL;
 
 err:
 	kfree(new_levels);
-err_freebuf:
-	kfree(buf);
 
-	return ret;
+	return count;
 }
 
-static int fstb_soft_level_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, fstb_soft_level_read, NULL);
-}
+static KOBJ_ATTR_RW(fstb_soft_level);
 
-static const struct file_operations fstb_soft_level_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_soft_level_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_soft_level_write,
-	.release = single_release,
-};
-
-static int fstb_level_read(struct seq_file *m, void *v)
-{
-	seq_printf(m, "%d ", nr_fps_levels);
-	seq_printf(m, "%d-%d ", dfps_ceiling, fps_levels[0].end);
-	seq_puts(m, "\n");
-
-	return 0;
-}
-
-/* format example: 1 60-45
- * compatible: 1 45
- */
-static ssize_t fstb_level_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	char *buf, *sepstr, *substr;
-	int ret = -EINVAL, new_nr_fps_levels, i, start_fps, end_fps;
-	struct fps_level *new_levels;
-
-	/* we do not allow change fps_level during fps throttling,
-	 * because fps_levels would be changed.
-	 */
-
-	if (count > 256)
-		return -ENOMEM;
-
-	buf = kmalloc(count + 1, GFP_KERNEL);
-	if (buf == NULL)
-		return -ENOMEM;
-
-	new_levels = kmalloc(sizeof(fps_levels), GFP_KERNEL);
-	if (new_levels == NULL) {
-		ret = -ENOMEM;
-		goto err_freebuf;
-	}
-
-	if (copy_from_user(buf, buffer, count)) {
-		ret = -EFAULT;
-		goto err;
-	}
-	buf[count] = '\0';
-	sepstr = buf;
-
-	substr = strsep(&sepstr, " ");
-	if (!substr || kstrtoint(substr, 10, &new_nr_fps_levels) != 0 ||
-			new_nr_fps_levels > MAX_NR_FPS_LEVELS) {
-		ret = -EINVAL;
-		goto err;
-	}
-
-	for (i = 0; i < new_nr_fps_levels; i++) {
-		substr = strsep(&sepstr, " ");
-		if (!substr) {
-			ret = -EINVAL;
-			goto err;
-		}
-		if (strchr(substr, '-')) { /* maybe contiguous */
-			if (sscanf(substr, "%d-%d",
-				&start_fps, &end_fps) != 2) {
-				ret = -EINVAL;
-				goto err;
-			}
-			new_levels[i].start = start_fps;
-			new_levels[i].end = end_fps;
-		} else { /* discrete */
-			if (kstrtoint(substr, 10, &start_fps) != 0) {
-				ret = -EINVAL;
-				goto err;
-			}
-			new_levels[i].start = start_fps;
-			new_levels[i].end = start_fps;
-		}
-	}
-
-	if (switch_fps_range(new_nr_fps_levels, new_levels)) {
-		ret = -EINVAL;
-		goto err;
-	} else
-		ret = count;
-
-err:
-	kfree(new_levels);
-err_freebuf:
-	kfree(buf);
-
-	return ret;
-}
-
-static int fstb_level_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, fstb_level_read, NULL);
-}
-
-static const struct file_operations fstb_level_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_level_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_level_write,
-	.release = single_release,
-};
-
-static int fstb_fteh_list_read(struct seq_file *m, void *v)
-{
-	struct FSTB_FTEH_LIST *ftehiter = NULL;
-
-	hlist_for_each_entry(ftehiter, &fstb_fteh_list, hlist) {
-		seq_printf(m, "%s %s\n",
-				ftehiter->process_name, ftehiter->thread_name);
-	}
-
-	return 0;
-}
-
-static ssize_t fstb_fteh_list_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret = count;
-	char *buf;
-	char proc_name[16], thrd_name[16];
-
-	if (count > 256)
-		return -ENOMEM;
-
-	buf = kmalloc(count + 1, GFP_KERNEL);
-	if (buf == NULL)
-		return -ENOMEM;
-
-	if (copy_from_user(buf, buffer, count)) {
-		ret = -EFAULT;
-		goto err;
-	}
-	buf[count] = '\0';
-
-	if (sscanf(buf, "%15s %15s", proc_name, thrd_name) != 2) {
-		ret = -EINVAL;
-		goto err;
-	}
-
-	if (set_fteh_list(proc_name, thrd_name))
-		ret = -EINVAL;
-
-err:
-	kfree(buf);
-	return ret;
-}
-
-static int fstb_fteh_list_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, fstb_fteh_list_read, NULL);
-}
-
-static const struct file_operations fstb_fteh_list_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_fteh_list_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_fteh_list_write,
-	.release = single_release,
-};
-
-static int fstb_fps_list_read(struct seq_file *m, void *v)
+static ssize_t fstb_fps_list_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
 	int i;
 	struct FSTB_RENDER_TARGET_FPS *rtfiter = NULL;
+	char temp[FPSGO_SYSFS_MAX_BUFF_SIZE] = "";
+	int pos = 0;
+	int length;
+
 
 	hlist_for_each_entry(rtfiter, &fstb_render_target_fps, hlist) {
-		seq_printf(m, "%s %d %d ",
-			rtfiter->process_name, rtfiter->pid, rtfiter->nr_level);
-		for (i = 0; i < rtfiter->nr_level; i++)
-			seq_printf(m, "%d-%d ",
-				rtfiter->level[i].start, rtfiter->level[i].end);
-		seq_puts(m, "\n");
+		length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"%s %d %d ",
+			rtfiter->process_name,
+			rtfiter->pid,
+			rtfiter->nr_level);
+		pos += length;
+		for (i = 0; i < rtfiter->nr_level; i++) {
+			length = scnprintf(temp + pos,
+				FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+				"%d-%d ",
+				rtfiter->level[i].start,
+				rtfiter->level[i].end);
+			pos += length;
+		}
+		length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+				"\n");
+		pos += length;
 	}
 
-	return 0;
+	return scnprintf(buf, PAGE_SIZE, "%s", temp);
 }
 
-static ssize_t fstb_fps_list_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
+static ssize_t fstb_fps_list_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	int ret = count;
-	char *sepstr, *substr, *buf;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	char *sepstr, *substr;
 	char proc_name[16];
 	int i;
 	int  nr_level, start_fps, end_fps;
 	int mode = 1;
 	int pid = 0;
+	int ret = 0;
 	struct fps_level level[MAX_NR_RENDER_FPS_LEVELS];
 
-	if (count > 256)
-		return -ENOMEM;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			acBuffer[count] = '\0';
+			sepstr = acBuffer;
 
-	buf = kmalloc(count + 1, GFP_KERNEL);
-	if (buf == NULL)
-		return -ENOMEM;
+			substr = strsep(&sepstr, " ");
+			if (!substr || !strncpy(proc_name, substr, 16)) {
+				ret = -EINVAL;
+				goto err;
+			}
+			proc_name[15] = '\0';
 
+			if (kstrtoint(proc_name, 10, &pid) != 0)
+				mode = 0; /* process mode*/
 
-	if (copy_from_user(buf, buffer, count)) {
-		ret = -EFAULT;
-		goto err;
-	}
-	buf[count] = '\0';
-	sepstr = buf;
+			substr = strsep(&sepstr, " ");
 
-	substr = strsep(&sepstr, " ");
-	if (!substr || !strncpy(proc_name, substr, 16)) {
-		ret = -EINVAL;
-		goto err;
-	}
-	proc_name[15] = '\0';
+			if (!substr || kstrtoint(substr, 10, &nr_level) != 0 ||
+					nr_level > MAX_NR_RENDER_FPS_LEVELS ||
+					nr_level < 0) {
+				ret = -EINVAL;
+				goto err;
+			}
 
-	if (kstrtoint(proc_name, 10, &pid) != 0)
-		mode = 0; /* process mode*/
+			for (i = 0; i < nr_level; i++) {
+				substr = strsep(&sepstr, " ");
+				if (!substr) {
+					ret = -EINVAL;
+					goto err;
+				}
 
-	substr = strsep(&sepstr, " ");
+				if (sscanf(substr, "%d-%d",
+					&start_fps, &end_fps) != 2) {
+					ret = -EINVAL;
+					goto err;
+				}
+				level[i].start = start_fps;
+				level[i].end = end_fps;
+			}
 
-	if (!substr || kstrtoint(substr, 10, &nr_level) != 0 ||
-			nr_level > MAX_NR_RENDER_FPS_LEVELS ||
-			nr_level < 0) {
-		ret = -EINVAL;
-		goto err;
-	}
+			if (mode == 0) {
+				if (switch_process_fps_range(proc_name,
+					nr_level, level))
+					ret = -EINVAL;
+			} else {
+				if (switch_thread_fps_range(pid,
+					nr_level, level))
+					ret = -EINVAL;
+			}
 
-	for (i = 0; i < nr_level; i++) {
-		substr = strsep(&sepstr, " ");
-		if (!substr) {
-			ret = -EINVAL;
-			goto err;
 		}
-
-		if (sscanf(substr, "%d-%d", &start_fps, &end_fps) != 2) {
-			ret = -EINVAL;
-			goto err;
-		}
-		level[i].start = start_fps;
-		level[i].end = end_fps;
-	}
-
-	if (mode == 0) {
-		if (switch_process_fps_range(proc_name, nr_level, level))
-			ret = -EINVAL;
-	} else {
-		if (switch_thread_fps_range(pid, nr_level, level))
-			ret = -EINVAL;
 	}
 
 err:
-	kfree(buf);
-	return ret;
+	return count;
 }
 
-static int fstb_fps_list_open(struct inode *inode, struct file *file)
+static KOBJ_ATTR_RW(fstb_fps_list);
+
+static ssize_t fstb_tune_window_size_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	return single_open(file, fstb_fps_list_read, NULL);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", FRAME_TIME_WINDOW_SIZE_US);
 }
 
-static const struct file_operations fstb_fps_list_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_fps_list_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_fps_list_write,
-	.release = single_release,
-};
-
-static int fstb_tune_window_size_read(struct seq_file *m, void *v)
+static ssize_t fstb_tune_window_size_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	seq_printf(m, "%lld ", FRAME_TIME_WINDOW_SIZE_US);
-	return 0;
-}
-
-static ssize_t fstb_tune_window_size_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret;
-	long long arg;
-
-	if (!kstrtoll_from_user(buffer, count, 0, &arg))
-		ret = switch_sample_window(arg);
-	else
-		ret = -EINVAL;
-
-	return (ret < 0) ? ret : count;
-}
-
-static int fstb_tune_window_size_open(struct inode *inode,
-		struct file *file)
-{
-	return single_open(file, fstb_tune_window_size_read, NULL);
-}
-
-static const struct file_operations fstb_tune_window_size_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_tune_window_size_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_tune_window_size_write,
-	.release = single_release,
-};
-
-static int fstb_margin_mode_read(struct seq_file *m, void *v)
-{
-	seq_printf(m, "%d\n", margin_mode);
-	return 0;
-}
-
-static ssize_t fstb_margin_mode_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
 	int arg;
 
-	if (!kstrtoint_from_user(buffer, count, 0, &arg))
-		ret = switch_margin_mode(arg);
-	else
-		ret = -EINVAL;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_sample_window(arg);
+		}
+	}
 
-	return (ret < 0) ? ret : count;
+	return count;
 }
 
-static int fstb_margin_mode_open(struct inode *inode,
-		struct file *file)
+static KOBJ_ATTR_RW(fstb_tune_window_size);
+
+static ssize_t margin_mode_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	return single_open(file, fstb_margin_mode_read, NULL);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", margin_mode);
 }
 
-static const struct file_operations fstb_margin_mode_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_margin_mode_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_margin_mode_write,
-	.release = single_release,
-};
-
-static int fstb_tune_dfps_ceiling_read(struct seq_file *m, void *v)
+static ssize_t margin_mode_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	seq_printf(m, "%d\n", dfps_ceiling);
-	return 0;
-}
-
-static ssize_t fstb_tune_dfps_ceiling_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
 	int arg;
 
-	if (!kstrtoint_from_user(buffer, count, 0, &arg))
-		ret = switch_dfps_ceiling(arg);
-	else
-		ret = -EINVAL;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_margin_mode(arg);
+		}
+	}
 
-	return (ret < 0) ? ret : count;
+	return count;
 }
 
-static int fstb_tune_dfps_ceiling_open(struct inode *inode,
-		struct file *file)
+static KOBJ_ATTR_RW(margin_mode);
+
+static ssize_t margin_mode_dbnc_a_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	return single_open(file, fstb_tune_dfps_ceiling_read, NULL);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", margin_mode_dbnc_a);
 }
 
-static const struct file_operations fstb_tune_dfps_ceiling_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_tune_dfps_ceiling_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_tune_dfps_ceiling_write,
-	.release = single_release,
-};
-
-static int fstb_tune_quantile_read(struct seq_file *m, void *v)
+static ssize_t margin_mode_dbnc_a_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	seq_printf(m, "%d ", QUANTILE);
-	return 0;
-}
-
-static ssize_t fstb_tune_quantile_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
 	int arg;
 
-	if (!kstrtoint_from_user(buffer, count, 0, &arg))
-		ret = switch_percentile_frametime(arg);
-	else
-		ret = -EINVAL;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_margin_mode_dbnc_a(arg);
+		}
+	}
 
-	return (ret < 0) ? ret : count;
+	return count;
 }
 
-static int fstb_tune_quantile_open(struct inode *inode, struct file *file)
+static KOBJ_ATTR_RW(margin_mode_dbnc_a);
+
+static ssize_t margin_mode_dbnc_b_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	return single_open(file, fstb_tune_quantile_read, NULL);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", margin_mode_dbnc_b);
 }
 
-static const struct file_operations fstb_tune_quantile_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_tune_quantile_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_tune_quantile_write,
-	.release = single_release,
-};
-
-static int fstb_tune_error_threshold_read(struct seq_file *m, void *v)
+static ssize_t margin_mode_dbnc_b_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	seq_printf(m, "%d ", fps_error_threshold);
-	return 0;
-}
-
-static ssize_t fstb_tune_error_threshold_write(struct file *file,
-		const char __user *buffer,
-		size_t count, loff_t *data)
-{
-	int ret;
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
 	int arg;
 
-	if (!kstrtoint_from_user(buffer, count, 0, &arg))
-		ret = switch_fps_error_threhosld(arg);
-	else
-		ret = -EINVAL;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_margin_mode_dbnc_b(arg);
+		}
+	}
 
-	return (ret < 0) ? ret : count;
+	return count;
 }
 
-static int fstb_tune_error_threshold_open(struct inode *inode,
-		struct file *file)
+static KOBJ_ATTR_RW(margin_mode_dbnc_b);
+
+static ssize_t fstb_tune_quantile_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	return single_open(file, fstb_tune_error_threshold_read, NULL);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", QUANTILE);
 }
 
-static const struct file_operations fstb_tune_error_threshold_fops = {
-	.owner = THIS_MODULE,
-	.open = fstb_tune_error_threshold_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fstb_tune_error_threshold_write,
-	.release = single_release,
-};
-
-static int mtk_fstb_fps_proc_read(struct seq_file *m, void *v)
+static ssize_t fstb_tune_quantile_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
 {
-	/**
-	 * The format to print out:
-	 *  fstb_enable <0 or 1>
-	 *  kernel_log <0 or 1>
-	 */
-	seq_printf(m, "fstb_enable %d\n", fstb_enable);
-	seq_printf(m, "fstb_log %d\n", fstb_fps_klog_on);
-	seq_printf(m, "fstb_active %d\n", fstb_active);
-	seq_printf(m, "fstb_idle_cnt %d\n", fstb_idle_cnt);
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	int arg;
 
-	return 0;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_percentile_frametime(arg);
+		}
+	}
+
+	return count;
 }
 
-static ssize_t mtk_fstb_fps_proc_write(struct file *filp,
-		const char __user *buffer, size_t count, loff_t *data)
+static KOBJ_ATTR_RW(fstb_tune_quantile);
+
+static ssize_t fstb_tune_error_threshold_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
-	int len = 0;
-	char desc[128];
+	return scnprintf(buf, PAGE_SIZE, "%d\n", fps_error_threshold);
+}
+
+static ssize_t fstb_tune_error_threshold_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
+{
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	int arg;
+
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (kstrtoint(acBuffer, 0, &arg) == 0)
+				switch_fps_error_threhosld(arg);
+		}
+	}
+
+	return count;
+}
+
+static KOBJ_ATTR_RW(fstb_tune_error_threshold);
+
+static ssize_t fstb_debug_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
+{
+	char temp[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	int pos = 0;
+	int length;
+
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"fstb_enable %d\n", fstb_enable);
+	pos += length;
+
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"fstb_log %d\n", fstb_fps_klog_on);
+	pos += length;
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"fstb_active %d\n", fstb_active);
+	pos += length;
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"fstb_idle_cnt %d\n", fstb_idle_cnt);
+	pos += length;
+
+	return scnprintf(buf, PAGE_SIZE, "%s", temp);
+}
+
+static ssize_t fstb_debug_store(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		const char *buf, size_t count)
+{
+	char acBuffer[FPSGO_SYSFS_MAX_BUFF_SIZE];
 	int k_enable, klog_on;
 
-	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);
-	if (copy_from_user(desc, buffer, len))
-		return 0;
+	if ((count > 0) && (count < FPSGO_SYSFS_MAX_BUFF_SIZE)) {
+		if (scnprintf(acBuffer, FPSGO_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
+			if (sscanf(acBuffer, "%d %d",
+				&k_enable, &klog_on) >= 1) {
+				if (k_enable == 0 || k_enable == 1)
+					fpsgo_ctrl2fstb_switch_fstb(k_enable);
 
-	desc[len] = '\0';
-
-	/**
-	 * sscanf format <fstb_enable> <klog_on>
-	 * <klog_on> can only be 0 or 1
-	 */
-
-	if (data == NULL) {
-		mtk_fstb_dprintk("[%s] null data\n", __func__);
-		return -EINVAL;
+				if (klog_on == 0 || klog_on == 1)
+					fstb_fps_klog_on = klog_on;
+			}
+		}
 	}
 
-	if (sscanf(desc, "%d %d", &k_enable, &klog_on) >= 1) {
-		if (k_enable == 0 || k_enable == 1)
-			fpsgo_ctrl2fstb_switch_fstb(k_enable);
-
-		if (klog_on == 0 || klog_on == 1)
-			fstb_fps_klog_on = klog_on;
-
-		return count;
-	}
-
-	mtk_fstb_dprintk("[%s] bad arg\n", __func__);
-	return -EINVAL;
+	return count;
 }
+static KOBJ_ATTR_RW(fstb_debug);
 
-static int mtk_fstb_fps_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, mtk_fstb_fps_proc_read, NULL);
-}
 
-static const struct file_operations fstb_fps_fops = {
-	.owner = THIS_MODULE,
-	.open = mtk_fstb_fps_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = mtk_fstb_fps_proc_write,
-	.release = single_release,
-};
-
-static ssize_t fpsgo_status_write(struct file *filp,
-		const char __user *buf, size_t len, loff_t *data)
-{
-	char tmp[32] = {0};
-
-	len = (len < (sizeof(tmp) - 1)) ? len : (sizeof(tmp) - 1);
-	return len;
-}
-
-static int fpsgo_status_read(struct seq_file *m, void *v)
+static ssize_t fpsgo_status_show(struct kobject *kobj,
+		struct kobj_attribute *attr,
+		char *buf)
 {
 	struct FSTB_FRAME_INFO *iter;
-	struct task_struct *tsk, *gtsk;
-	int fteh_pid;
-	int fteh_state;
+	char temp[FPSGO_SYSFS_MAX_BUFF_SIZE];
+	int pos = 0;
+	int length;
 
 	mutex_lock(&fstb_lock);
 
@@ -2182,72 +1972,38 @@ static int fpsgo_status_read(struct seq_file *m, void *v)
 		return 0;
 	}
 
-	seq_puts(m,
-	"tid\tname\t\tcurrentFPS\ttargetFPS\tFPS_margin\tfteh_list\n"
-	);
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+	"tid\tbufID\tname\t\tcurrentFPS\ttargetFPS\tFPS_margin\n");
+	pos += length;
 
 	hlist_for_each_entry(iter, &fstb_frame_infos, hlist) {
-		rcu_read_lock();
-		tsk = find_task_by_vpid(iter->pid);
-		if (tsk) {
-			get_task_struct(tsk);
-			gtsk = find_task_by_vpid(tsk->tgid);
-			put_task_struct(tsk);
-			if (gtsk)
-				get_task_struct(gtsk);
-			else {
-				rcu_read_unlock();
-				continue;
-			}
-		} else {
-			rcu_read_unlock();
-			continue;
-		}
-		rcu_read_unlock();
-
-		seq_printf(m, "%d\t", iter->pid);
-		seq_printf(m, "%s\t", gtsk->comm);
-		put_task_struct(gtsk);
-
-		seq_printf(m, "%d\t\t",
-				iter->queue_fps > CFG_MAX_FPS_LIMIT ?
-				CFG_MAX_FPS_LIMIT : iter->queue_fps);
-
-		seq_printf(m, "%d\t\t", iter->target_fps);
-
-		seq_printf(m, "%d\t\t", iter->target_fps_margin);
-
-		seq_printf(m, "%d\t\t",
-			fpsgo_fbt2fstb_query_fteh_list(iter->pid));
-
-		seq_puts(m, "\n");
+		length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+				"%d\t0x%llx\t%s\t%d\t\t%d\t\t%d\n",
+				iter->pid,
+				iter->bufid,
+				iter->proc_name,
+				iter->queue_fps > max_fps_limit ?
+				max_fps_limit : iter->queue_fps,
+				iter->target_fps,
+				iter->target_fps_margin);
+		pos += length;
 
 	}
 
 	mutex_unlock(&fstb_lock);
 
-	fteh_state = fpsgo_fteh_get_state(&fteh_pid);
-	seq_puts(m, "\nFTEH\tstate\tcur_pid\n");
-	seq_printf(m, "\t%d\t%d\n", fteh_state, fteh_pid);
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"fstb_is_cam_active:%d\n", fstb_is_cam_active);
+	pos += length;
 
-	seq_printf(m, "fstb_is_cam_active:%d\n", fstb_is_cam_active);
+	length = scnprintf(temp + pos, FPSGO_SYSFS_MAX_BUFF_SIZE - pos,
+			"dfps_ceiling:%d\n", dfps_ceiling);
+	pos += length;
 
-	return 0;
+
+	return scnprintf(buf, PAGE_SIZE, "%s", temp);
 }
-
-static int fpsgo_status_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, fpsgo_status_read, NULL);
-}
-
-static const struct file_operations fpsgo_status_fops = {
-	.owner = THIS_MODULE,
-	.open = fpsgo_status_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = fpsgo_status_write,
-	.release = single_release,
-};
+static KOBJ_ATTR_RO(fpsgo_status);
 
 int mtk_fstb_init(void)
 {
@@ -2255,89 +2011,35 @@ int mtk_fstb_init(void)
 
 	mtk_fstb_dprintk_always("init\n");
 
-	num_cluster = arch_get_nr_clusters();
+	num_cluster = arch_nr_clusters();
 
 	ged_kpi_output_gfx_info2_fp = gpu_time_update;
 
 
-	/* create debugfs file */
-	if (!fpsgo_debugfs_dir)
-		goto err;
-
-	fstb_debugfs_dir = debugfs_create_dir("fstb",
-			fpsgo_debugfs_dir);
-	if (!fstb_debugfs_dir) {
-		mtk_fstb_dprintk_always(
-				"[%s]: mkdir /sys/kernel/debug/fpsgo/fstb failed\n",
-				__func__);
-		goto err;
+	if (!fpsgo_sysfs_create_dir(NULL, "fstb", &fstb_kobj)) {
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fpsgo_status);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_debug);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_tune_error_threshold);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_tune_quantile);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_margin_mode_dbnc_b);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_margin_mode_dbnc_a);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_margin_mode);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_tune_window_size);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_fps_list);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_fstb_soft_level);
+		fpsgo_sysfs_create_file(fstb_kobj,
+				&kobj_attr_jump_check_num);
 	}
-
-	debugfs_create_file("fpsgo_status",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fpsgo_status_fops);
-
-	debugfs_create_file("fstb_debug",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_fps_fops);
-
-	debugfs_create_file("fstb_soft_level",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_soft_level_fops);
-
-	debugfs_create_file("fstb_level",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_level_fops);
-
-	debugfs_create_file("fstb_fps_list",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_fps_list_fops);
-
-	debugfs_create_file("fstb_fteh_list",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_fteh_list_fops);
-
-	debugfs_create_file("fstb_tune_error_threshold",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_tune_error_threshold_fops);
-
-	debugfs_create_file("fstb_tune_quantile",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_tune_quantile_fops);
-
-	debugfs_create_file("fstb_tune_window_size",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_tune_window_size_fops);
-
-	debugfs_create_file("fstb_tune_dfps_ceiling",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_tune_dfps_ceiling_fops);
-
-	debugfs_create_file("margin_mode",
-			0664,
-			fstb_debugfs_dir,
-			NULL,
-			&fstb_margin_mode_fops);
 
 	reset_fps_level();
 
@@ -2362,7 +2064,30 @@ int __exit mtk_fstb_exit(void)
 
 	disable_fstb_timer();
 
-	/* remove the debugfs file */
-	debugfs_remove_recursive(fstb_debugfs_dir);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fpsgo_status);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_debug);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_tune_error_threshold);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_tune_quantile);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_margin_mode_dbnc_b);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_margin_mode_dbnc_a);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_margin_mode);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_tune_window_size);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_fps_list);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_fstb_soft_level);
+	fpsgo_sysfs_remove_file(fstb_kobj,
+			&kobj_attr_jump_check_num);
+
+	fpsgo_sysfs_remove_dir(&fstb_kobj);
+
 	return 0;
 }

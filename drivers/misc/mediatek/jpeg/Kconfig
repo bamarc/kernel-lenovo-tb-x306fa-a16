@@ -1,8 +1,8 @@
 config MTK_JPEG
-	bool "determine whether to enable JPEG driver or not"
+	bool "MTK_JPEG"
 	default n
 	help
-	  This option enables mtk jpeg driver,
-	  if yes, it means this platform supports mtk jpeg encoder or decoder HW,
-	  if no, it means this platform supports only SW jpeg encoder and decoder.
-	  The option default disabled.
+	  Control the jpeg encode driver, which is used to enable jpeg encode
+          Its default value is no, would
+           be set to yes by RD when needed. It's scenario
+           is image capture

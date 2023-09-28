@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2011-2015 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/types.h>
@@ -29,11 +21,8 @@
 #include <linux/io.h>
 #include <linux/types.h>
 #include <linux/atomic.h>
-#include <mt-plat/sync_write.h>
 #include "sspm_define.h"
 #include "sspm_ipi.h"
-#include "sspm_reservedmem.h"
-#include "sspm_reservedmem_define.h"
 #include "sspm_sysfs.h"
 #include "sspm_logger.h"
 
@@ -46,7 +35,6 @@
 #endif
 #define LBUF_LEN			(4 * 1024)
 #define SSPM_TIMER_TIMEOUT	(1 * HZ) /* 1 seconds*/
-#define ROUNDUP(a, b)		(((a) + ((b)-1)) & ~((b)-1))
 
 struct log_ctrl_s {
 	unsigned int base;
@@ -55,11 +43,6 @@ struct log_ctrl_s {
 	unsigned int info_ofs;
 	unsigned int buff_ofs;
 	unsigned int buff_size;
-#if SSPM_LASTK_SUPPORT
-	unsigned int linfo_ofs;
-	unsigned int lbuff_ofs;
-	unsigned int lbuff_size;
-#endif
 };
 
 struct buffer_info_s {
@@ -71,9 +54,6 @@ static unsigned int sspm_logger_inited;
 static struct log_ctrl_s *log_ctl;
 static struct buffer_info_s *buf_info, *lbuf_info;
 static struct timer_list sspm_log_timer;
-#if SSPM_LASTK_SUPPORT
-static unsigned int sspm_logger_lastk_exists;
-#endif
 static DEFINE_MUTEX(sspm_log_mutex);
 
 static inline void sspm_log_timer_add(void)
@@ -84,7 +64,7 @@ static inline void sspm_log_timer_add(void)
 	}
 }
 
-static void sspm_log_timeout(unsigned long data)
+static void sspm_log_timeout(struct timer_list *unused)
 {
 	if (buf_info->r_pos != buf_info->w_pos) {
 		sspm_log_if_wake();
@@ -188,37 +168,6 @@ error:
 	return 0;
 }
 
-#if SSPM_LASTK_SUPPORT
-static unsigned int sspm_log_lastk_get(char *buf)
-{
-	unsigned int ret, w_pos;
-	char *lbuf;
-
-	ret = 0;
-
-	if (sspm_logger_inited && sspm_logger_lastk_exists) {
-		w_pos = lbuf_info->w_pos;
-
-		lbuf = ((char *) log_ctl) + log_ctl->lbuff_ofs;
-
-		ret = w_pos;
-
-#if 0	/* TODO: memcpy ? */
-		while (w_pos-- > 0)
-			*(buf++) = *(lbuf++);
-#endif
-		memcpy_fromio(buf, lbuf, w_pos);
-	}
-
-	return ret;
-}
-
-void sspm_log_lastk_recv(unsigned int exists)
-{
-	sspm_logger_lastk_exists = exists;
-}
-#endif
-
 static ssize_t sspm_mobile_log_show(struct device *kobj,
 	struct device_attribute *attr, char *buf)
 {
@@ -244,22 +193,7 @@ static ssize_t sspm_mobile_log_store(struct device *kobj,
 
 	return n;
 }
-
-DEVICE_ATTR(sspm_mobile_log, 0644, sspm_mobile_log_show, sspm_mobile_log_store);
-
-#if SSPM_LASTK_SUPPORT
-static ssize_t sspm_log_lastk_show(struct device *kobj,
-	struct device_attribute *attr, char *buf)
-{
-	unsigned int ret;
-
-	ret = sspm_log_lastk_get(buf);
-
-	return ret;
-}
-
-DEVICE_ATTR(sspm_log_lastk, 0444, sspm_log_lastk_show, NULL);
-#endif
+static DEVICE_ATTR_RW(sspm_mobile_log);
 
 unsigned int __init sspm_logger_init(phys_addr_t start, phys_addr_t limit)
 {
@@ -276,7 +210,7 @@ unsigned int __init sspm_logger_init(phys_addr_t start, phys_addr_t limit)
 	log_ctl->info_ofs = last_ofs;
 
 	last_ofs += sizeof(*buf_info);
-	last_ofs = ROUNDUP(last_ofs, 4);
+	last_ofs = roundup(last_ofs, 4);
 	log_ctl->buff_ofs = last_ofs;
 	log_ctl->buff_size = BUF_LEN;
 
@@ -286,22 +220,6 @@ unsigned int __init sspm_logger_init(phys_addr_t start, phys_addr_t limit)
 	buf_info->w_pos = 0;
 
 	last_ofs += log_ctl->buff_size;
-
-#if SSPM_LASTK_SUPPORT
-	log_ctl->linfo_ofs = last_ofs;
-
-	last_ofs += sizeof(*lbuf_info);
-	last_ofs = ROUNDUP(last_ofs, 4);
-	log_ctl->lbuff_ofs = last_ofs;
-	log_ctl->lbuff_size = LBUF_LEN;
-
-	lbuf_info = (struct buffer_info_s *) (((unsigned char *) log_ctl) +
-						log_ctl->linfo_ofs);
-	lbuf_info->r_pos = 0;
-	lbuf_info->w_pos = 0;
-
-	last_ofs += log_ctl->lbuff_size;
-#endif
 
 	if (last_ofs >= limit) {
 		pr_err("SSPM:%s() initial fail, last_ofs=%u, limit=%u\n",
@@ -325,17 +243,10 @@ int __init sspm_logger_init_done(void)
 	if (log_ctl) {
 		ret = sspm_sysfs_create_file(&dev_attr_sspm_mobile_log);
 
-		if (unlikely(ret != 0))
+		if (ret)
 			return ret;
 
-#if SSPM_LASTK_SUPPORT
-		ret = sspm_sysfs_create_file(&dev_attr_sspm_log_lastk);
-
-		if (unlikely(ret != 0))
-			return ret;
-#endif
-
-		setup_timer(&sspm_log_timer, &sspm_log_timeout, 0);
+		timer_setup(&sspm_log_timer, &sspm_log_timeout, 0);
 		sspm_log_timer.expires = 0;
 
 		sspm_logger_inited = 1;

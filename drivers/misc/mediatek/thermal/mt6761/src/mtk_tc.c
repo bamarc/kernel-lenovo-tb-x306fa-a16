@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -29,6 +21,7 @@
 #include <linux/slab.h>
 #include "mach/mtk_thermal.h"
 #include <linux/bug.h>
+#include <linux/nvmem-consumer.h>
 
 #if defined(CONFIG_MTK_CLKMGR)
 #include <mach/mtk_clkmgr.h>
@@ -36,8 +29,8 @@
 #include <linux/clk.h>
 #endif
 
-
-#include <mt-plat/mtk_wd_api.h>
+//TODO
+//#include <mt-plat/mtk_wd_api.h>
 #include <linux/time.h>
 
 #define __MT_MTK_TS_CPU_C__
@@ -65,6 +58,10 @@
 #if DEBUG_THERMAL_SSPM
 #include "mtk_thermal_ipi.h"
 #endif
+
+static struct device *tscpu_dev;
+int g_turbo_bin;
+EXPORT_SYMBOL_GPL(g_turbo_bin);
 
 /*=============================================================
  * Local variable definition
@@ -225,14 +222,60 @@ mt_ptp_unlock(unsigned long *flags)
 	pr_notice("[Power/CPU_Thermal]%s doesn't exist\n", __func__);
 }
 
-	int __attribute__ ((weak))
-get_wd_api(struct wd_api **obj)
-{
-	pr_notice("[Power/CPU_Thermal]%s doesn't exist\n", __func__);
-	return -1;
-}
-
 /*=============================================================*/
+static int read_nvmem_cell(char *cell_name, u8 *buf, int len)
+{
+	struct nvmem_cell *cell;
+	size_t size = 0;
+	u8 *tmp = NULL;
+
+	if (IS_ERR(buf)) {
+		tscpu_warn("[%s] buffer fail\n", __func__);
+		return -EINVAL;
+	}
+
+	cell = nvmem_cell_get(tscpu_dev, cell_name);
+	if ((cell == NULL) || (IS_ERR(cell))) {
+		tscpu_warn("[%s] nvmem_cell_get fail\n", __func__);
+		return -EINVAL;
+	}
+
+	tmp = (u8 *)nvmem_cell_read(cell, &size);
+	if ((tmp == NULL) || (size <= 0)) {
+		tscpu_warn("[%s] nvmem_cell_read error\n", __func__);
+		return -EINVAL;
+	}
+
+	nvmem_cell_put(cell);
+
+	if (len < size) {
+		tscpu_warn("[%s] buffer too small(%d<%d)\n",
+			__func__, len, size);
+		kfree(tmp);
+		return -EINVAL;
+	}
+
+	memcpy(buf, tmp, size);
+
+	kfree(tmp);
+
+	return 0;
+}
+#if defined(CATM_TPCB_EXTEND)
+#define CPUFREQ_SEG_CODE_IDX_0 7
+
+void mtk_thermal_get_turbo(void)
+{
+	int cpu_freq_segment_len = 4;
+	u32 cpu_freq_segment[1] = {0};
+
+	tscpu_dev = &tscpu_pdev->dev;
+	read_nvmem_cell("cpu_freq_segment_cell",
+		(u8 *)&cpu_freq_segment, cpu_freq_segment_len);
+	g_turbo_bin = (cpu_freq_segment[0] >> 3) & 0x1;
+	tscpu_printk("%s: turbo: %d\n", __func__, g_turbo_bin);
+}
+#endif
 
 /* chip dependent */
 int tscpu_thermal_clock_on(void)
@@ -276,7 +319,7 @@ thermal_bank_name ts_bank)
 	struct TS_PTPOD ts_ptpod;
 	__s32 x_roomt;
 
-	tscpu_dprintk("get_thermal_slope_intercept\n");
+	tscpu_dprintk("%s\n", __func__);
 
 	/*
 	 *Bank0: CA7L (TSMCU1)
@@ -408,15 +451,17 @@ void eDataCorrector(void)
 void tscpu_thermal_cal_prepare(void)
 {
 	__u32 temp0, temp1, temp2;
+	int efuse_len = 12;
+	__u32 thermal_efuse[3] = {0};
 #if CFG_THERM_LVTS
 	__u32 lvtsdevinfo1, lvtsdevinfo2, lvtsdevinfo3;
+	__u32 lvts_efuse[3] = {0};
 #endif
-
-
-	temp0 = get_devinfo_with_index(ADDRESS_INDEX_0);
-	temp1 = get_devinfo_with_index(ADDRESS_INDEX_1);
-	temp2 = get_devinfo_with_index(ADDRESS_INDEX_2);
-
+	tscpu_dev = &tscpu_pdev->dev;
+	read_nvmem_cell("thermal_efuse_cell", (u8 *)&thermal_efuse, efuse_len);
+	temp1 = thermal_efuse[0];
+	temp0 = thermal_efuse[1];
+	temp2 = thermal_efuse[2];
 	pr_notice("[calibration] temp0=0x%x, temp1=0x%x, temp2=0x%x\n",
 							temp0, temp1, temp2);
 	/*
@@ -803,7 +848,7 @@ static void thermal_interrupt_handler(int tc_num)
 	/* write to clear interrupt status */
 	mt_reg_sync_writel(ret, offset + TEMPMONINTSTS);
 	tscpu_dprintk(
-		"[tIRQ] thermal_interrupt_handler,tc_num=0x%08x,ret=0x%08x\n",
+		"[tIRQ] %s,tc_num=0x%08x,ret=0x%08x\n", __func__,
 		tc_num, ret);
 
 	if (ret & THERMAL_MON_CINTSTS0)
@@ -961,8 +1006,13 @@ static void set_tc_trigger_hw_protect
 
 	offset = tscpu_g_tc[tc_num].tc_offset;
 
+	/* set temp offset to 0x3FF to avoid interrupt false triggered */
+	mt_reg_sync_writel(
+			readl(offset + TEMPPROTCTL) | 0x3FF,
+				offset + TEMPPROTCTL);
+
 	/* temperature2=80000;  test only */
-	tscpu_dprintk("set_tc_trigger_hw_protect t1=%d t2=%d\n",
+	tscpu_dprintk("%s t1=%d t2=%d\n", __func__,
 					temperature, temperature2);
 
 	ts_name = tscpu_g_tc[tc_num].ts[0];
@@ -982,11 +1032,19 @@ static void set_tc_trigger_hw_protect
 
 	/* enable trigger Hot SPM interrupt */
 	mt_reg_sync_writel(temp | 0x80000000, offset + TEMPMONINT);
+
+	/* clear temp offset */
+	mt_reg_sync_writel(
+			readl(offset + TEMPPROTCTL) & ~0xFFF,
+				offset + TEMPPROTCTL);
 }
 
 static int read_tc_raw_and_temp(u32 *tempmsr_name, enum thermal_sensor ts_name)
 {
 	int temp = 0, raw = 0;
+
+	if (thermal_base == 0)
+		return 0;
 
 	if (tempmsr_name == 0)
 		return 0;
@@ -1340,11 +1398,9 @@ void tscpu_thermal_initial_all_tc(void)
 void tscpu_config_all_tc_hw_protect(int temperature, int temperature2)
 {
 	int i = 0;
-	int wd_api_ret;
-	struct wd_api *wd_api;
 
 	tscpu_dprintk(
-	"tscpu_config_all_tc_hw_protect,temperature=%d,temperature2=%d,\n",
+	"%s,temperature=%d,temperature2=%d,\n", __func__,
 	temperature, temperature2);
 
 #if THERMAL_PERFORMANCE_PROFILE
@@ -1357,14 +1413,7 @@ void tscpu_config_all_tc_hw_protect(int temperature, int temperature2)
 	/* Thermal need to config to direct reset mode
 	 * this API provide by Weiqi Fu(RGU SW owner).
 	 */
-	wd_api_ret = get_wd_api(&wd_api);
-	if (wd_api_ret >= 0) {
-		wd_api->wd_thermal_direct_mode_config(WD_REQ_DIS,
-					WD_REQ_RST_MODE);	/* reset mode */
-	} else {
-		tscpu_warn("%d FAILED TO GET WD API\n", __LINE__);
-		WARN_ON_ONCE(1);
-	}
+	//TODO
 #if THERMAL_PERFORMANCE_PROFILE
 	do_gettimeofday(&end);
 
@@ -1384,13 +1433,7 @@ void tscpu_config_all_tc_hw_protect(int temperature, int temperature2)
 	/*Thermal need to config to direct reset mode
 	 *  this API provide by Weiqi Fu(RGU SW owner).
 	 */
-	if (wd_api_ret >= 0) {
-		wd_api->wd_thermal_direct_mode_config(WD_REQ_EN,
-					WD_REQ_RST_MODE);	/* reset mode */
-	} else {
-		tscpu_warn("%d FAILED TO GET WD API\n", __LINE__);
-		WARN_ON_ONCE(1);
-	}
+	//TODO
 }
 
 void tscpu_reset_thermal(void)
@@ -1539,7 +1582,7 @@ int get_io_reg_base(void)
 		return 0;
 	}
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,auxadc");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6765-auxadc");
 	WARN_ON_ONCE(node == 0);
 	if (node) {
 		/* Setup IO addresses */
@@ -1553,7 +1596,7 @@ int get_io_reg_base(void)
 		return 0;
 	}
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,infracfg_ao");
+	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6761-infracfg");
 	WARN_ON_ONCE(node == 0);
 	if (node) {
 		/* Setup IO addresses */
@@ -1563,7 +1606,8 @@ int get_io_reg_base(void)
 		 */
 	}
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,apmixed");
+	node = of_find_compatible_node(NULL, NULL,
+					"mediatek,mt6761-apmixedsys");
 	WARN_ON_ONCE(node == 0);
 	if (node) {
 		/* Setup IO addresses */

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "RDMA"
@@ -520,7 +512,7 @@ void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 }
 
 #else
-/* new from bianco */
+/* new from mt6763 */
 /* set ultra registers */
 void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 	struct golden_setting_context *p_golden_setting)
@@ -543,6 +535,7 @@ void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 	unsigned long long consume_rate = 0;
 	unsigned long long consume_rate_div_tmp = 0;
 	unsigned long long consume_rate_div = 0;
+	unsigned int if_fps = 60;
 	unsigned int fifo_valid_size = 384;
 	unsigned int fifo_off_drs_enter = 0;
 	unsigned int fifo_off_drs_leave = 0;
@@ -659,7 +652,7 @@ void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 			fifo_off_ultra = 0;
 		consume_rate = rdma_golden_setting->dst_width;
 		consume_rate = consume_rate * rdma_golden_setting->dst_height
-				*frame_rate * Bytes_per_sec;
+				*if_fps * Bytes_per_sec;
 		do_div(consume_rate, 1000);
 
 	} else {
@@ -671,10 +664,11 @@ void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 		consume_rate = rdma_golden_setting->ext_dst_width;
 		consume_rate = consume_rate *
 				rdma_golden_setting->ext_dst_height
-				* frame_rate * Bytes_per_sec;
+				* if_fps * Bytes_per_sec;
 
 		do_div(consume_rate, 1000);
 	}
+
 	consume_rate *= 1250;
 	do_div(consume_rate, 16*1000);
 	consume_rate_div_tmp = consume_rate;
@@ -702,7 +696,6 @@ void rdma_set_ultra_l(unsigned int idx, unsigned int bpp, void *handle,
 	issue_req_threshold =
 		(fifo_valid_size - preultra_low) < 255
 				? (fifo_valid_size - preultra_low) : 255;
-
 
 	/* output valid should < total rdma data size, or hang will happen */
 	temp = rdma_golden_setting->rdma_width;

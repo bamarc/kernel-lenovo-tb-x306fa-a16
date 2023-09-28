@@ -1,15 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0
+
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
+
 
 /********************************************************************
  * camera_isp.c - MT6761 Linux ISP Device Driver
@@ -37,14 +31,23 @@
 #include <linux/uaccess.h>
 /* #include     <mach/mt6593_pll.h>     */
 #include "inc/camera_isp.h"
+//#define EP_STAGE
+#ifdef EP_STAGE
+#define EP_MARK_MMDVFS
+#define EP_MARK_SMI
+#define EP_NO_CLKMGR
+#endif
+#ifndef EP_MARK_MMDVFS
 #include <mmdvfs_pmqos.h>
-#include <linux/pm_qos.h>
+#endif
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 /* Use this qos request to control camera dynamic frequency change */
-struct pm_qos_request isp_qos;
-struct pm_qos_request camsys_qos_request[ISP_PASS1_PATH_TYPE_AMOUNT];
+struct mtk_pm_qos_request isp_qos;
+struct mtk_pm_qos_request camsys_qos_request[ISP_PASS1_PATH_TYPE_AMOUNT];
 struct ISP_PM_QOS_STRUCT G_PM_QOS[ISP_PASS1_PATH_TYPE_AMOUNT];
+#ifndef EP_MARK_MMDVFS
 static u32 PMQoS_BW_value;
-
+#endif
 
 /*#include <mach/irqs.h>*/
 /* For clock mgr APIS. enable_clock()/disable_clock(). */
@@ -60,11 +63,12 @@ static u32 PMQoS_BW_value;
 #else
 #include "mach/mt_iommu.h"
 #endif
-// #define EP_NO_CLKMGR
+#ifdef CONFIG_MTK_CMDQ_V3
 #include <cmdq_core.h>
-
+#endif
+#ifndef EP_MARK_SMI
 #include <smi_public.h>
-
+#endif
 #ifdef CONFIG_COMPAT
 /* 64 bit */
 #include <linux/compat.h>
@@ -72,10 +76,8 @@ static u32 PMQoS_BW_value;
 #endif
 
 /*      */
-#ifdef CONFIG_PM_WAKELOCKS
+#ifdef CONFIG_PM_SLEEP
 #include <linux/pm_wakeup.h>
-#else
-#include <linux/wakelock.h>
 #endif
 
 
@@ -85,7 +87,12 @@ static u32 PMQoS_BW_value;
 #endif
 /* #define ISP_DEBUG */
 
+#ifdef CONFIG_LOG_TOO_MUCH_WARNING
 #define LOG_CONSTRAINT_ADJ (1)
+#else
+#define LOG_CONSTRAINT_ADJ (0)
+#endif
+
 #if (LOG_CONSTRAINT_ADJ == 1)
 /* for kernel log reduction */
 #include <linux/printk.h>
@@ -242,10 +249,8 @@ struct ISP_CLK_STRUCT isp_clk;
 static unsigned long gISPSYS_Irq[ISP_CAM_IRQ_IDX_NUM];
 static unsigned long gISPSYS_Reg[ISP_CAM_BASEADDR_NUM];
 
-#ifdef CONFIG_PM_WAKELOCKS
-struct wakeup_source isp_wake_lock;
-#else
-struct wake_lock isp_wake_lock;
+#ifdef CONFIG_PM_SLEEP
+struct wakeup_source *isp_wake_lock;
 #endif
 
 static int g_bWaitLock;
@@ -355,7 +360,7 @@ static unsigned int g_log_def_constraint;
 #define ISP_REG_ADDR_TG_RRZ_CROP_IN (ISP_IMGSYS_BASE + 0x75E0)
 #define ISP_REG_ADDR_TG_RRZ_CROP_IN_D (ISP_IMGSYS_BASE + 0x75E8)
 
-/* Zion top registers */
+/* top registers */
 #define IMGSYS_REG_CG_SET (ISP_IMGSYS_BASE + 0x4)
 #define IMGSYS_REG_CG_CLR (ISP_IMGSYS_BASE + 0x8)
 
@@ -795,9 +800,9 @@ static spinlock_t SpinLock_UserKey;
 /*m4u_callback_ret_t \ */
 /* ISP_M4U_TF_callback \*/
 /* (int port, unsigned int mva, void *data);*/
-
+#ifndef EP_MARK_SMI
 static bool dump_smi_debug = MFALSE;
-
+#endif
 /*********************************************************************
  *
  **********************************************************************/
@@ -980,9 +985,8 @@ static struct SV_LOG_STR gSvLog[_IRQ_MAX];
 /* static struct SV_LOG_STR gSvLog_CAMSV_D_IRQ= {0};*/
 static bool g_bDmaERR_p1 = MFALSE;
 static bool g_bDmaERR_p1_d = MFALSE;
-#if 0 /* K49 unused ERROR */
-static bool g_bDmaERR_p2 = MFALSE;
-#endif
+/* K49 unused ERROR */
+// static bool g_bDmaERR_p2 = MFALSE;
 static bool g_bDmaERR_deepDump = MFALSE;
 static unsigned int g_ISPIntErr[_IRQ_MAX] = {0};
 
@@ -1001,17 +1005,18 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = {0};
 	{                                                                      \
 		ktime_t time;                                                  \
 		time = ktime_get();                                            \
-		sec = time.tv64;                                               \
+		sec = time;                                                    \
 		do_div(sec, 1000);                                             \
 		usec = do_div(sec, 1000000);                                   \
 	}
-#if 1
+
 /* snprintf: avaLen, 1 for null termination*/
-#define IRQ_LOG_KEEPER(irq, ppb, logT, fmt, ...)                               \
+#define IRQ_LOG_KEEPER(irq_in, ppb_in, logT_in, fmt, ...)                      \
 	do {                                                                   \
 		char *ptr;                                                     \
 		char *pDes;                                                    \
 		signed int avaLen;                                             \
+		unsigned int irq = irq_in, ppb = ppb_in, logT = logT_in;       \
 		unsigned int *ptr2 = &gSvLog[irq]._cnt[ppb][logT];             \
 		unsigned int str_leng;                                         \
 		if (logT == _LOG_ERR) {                                        \
@@ -1028,9 +1033,13 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = {0};
 					[gSvLog[irq]._cnt[ppb][logT]]);        \
 		avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];           \
 		if (avaLen > 1) {                                              \
-			snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);  \
+			if (snprintf((char *)(pDes), avaLen,                   \
+					fmt, ##__VA_ARGS__)  < 0) {            \
+				log_err("[Error] %s: snprintf failed\n",       \
+					__func__);                             \
+			}                                                      \
 			if ('\0' !=                                            \
-			    gSvLog[irq]._str[ppb][logT][str_leng - 1]) {       \
+				gSvLog[irq]._str[ppb][logT][str_leng - 1]) {   \
 				log_err("(%d)(%d)log str over flow", irq,      \
 					logT);                                 \
 			}                                                      \
@@ -1041,18 +1050,16 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = {0};
 			log_err("(%d)(%d)log str avalible=0", irq, logT);      \
 		}                                                              \
 	} while (0)
-#else
-#define IRQ_LOG_KEEPER(irq, ppb, logT, fmt, args...) pr_info(IRQTag fmt, ##args)
-#endif
+// #define IRQ_LOG_KEEPER(irq, ppb, logT, fmt, args...)
+// pr_info(IRQTag fmt, ##args)
 
-#if 1
 #define IRQ_LOG_PRINTER(irq, ppb_in, logT_in)                                  \
 	do {                                                                   \
 		struct SV_LOG_STR *pSrc = &gSvLog[irq];                        \
 		char *ptr;                                                     \
 		unsigned int i;                                                \
-		signed int ppb = 0;                                            \
-		signed int logT = 0;                                           \
+		unsigned int ppb = 0;                                          \
+		unsigned int logT = 0;                                         \
 		if (ppb_in > 1) {                                              \
 			ppb = 1;                                               \
 		} else {                                                       \
@@ -1120,10 +1127,8 @@ static unsigned int g_DmaErr_p1[nDMA_ERR] = {0};
 			pSrc->_cnt[ppb][logT] = 0;                             \
 		}                                                              \
 	} while (0)
+// #define IRQ_LOG_PRINTER(irq, ppb, logT)
 
-#else
-#define IRQ_LOG_PRINTER(irq, ppb, logT)
-#endif
 
 #define SUPPORT_MAX_IRQ 32
 struct ISP_INFO_STRUCT {
@@ -1317,6 +1322,7 @@ static inline unsigned int ISP_GetEDBufQueWaitDequeState(signed int idx)
 	unsigned int ret = MFALSE;
 	/*      */
 	spin_lock(&(SpinLockEDBufQueList));
+
 	if (P2_EDBUF_RingList[idx].bufSts == ISP_ED_BUF_STATE_RUNNING)
 		ret = MTRUE;
 
@@ -1331,6 +1337,7 @@ static inline unsigned int ISP_GetEDBufQueWaitFrameState(signed int idx)
 	unsigned int ret = MFALSE;
 	/*      */
 	spin_lock(&(SpinLockEDBufQueList));
+
 	if (P2_EDBUF_MgrList[idx].dequedNum == P2_EDBUF_MgrList[idx].frameNum)
 		ret = MTRUE;
 
@@ -1391,94 +1398,6 @@ static unsigned int ISP_DumpDmaDeepDbg(void)
 			g_DmaErr_p1[18]);
 		g_bDmaERR_p1_d = MFALSE;
 	}
-#if 0
-	if (g_bDmaERR_p2) {
-		log_err("vipi:0x%xVIPI:0x%xVIP2I=0x%xVIP3I=0x%xMFBO=0x%xIMG3BO=0x%x, IMG3CO:0x%x,IMG2O:0x%x,IMG3O:0x%x,FEO:0x%x",
-		 ISP_RD32(ISP_ADDR + 0x3574), ISP_RD32(ISP_ADDR + 0x3580),
-		 ISP_RD32(ISP_ADDR + 0x3584), ISP_RD32(ISP_ADDR + 0x3588),
-		 ISP_RD32(ISP_ADDR + 0x35a4), ISP_RD32(ISP_ADDR + 0x35a8),
-		 ISP_RD32(ISP_ADDR + 0x35ac), ISP_RD32(ISP_ADDR + 0x35b0),
-		 ISP_RD32(ISP_ADDR + 0x35b4), ISP_RD32(ISP_ADDR + 0x35b8));
-		g_bDmaERR_p2 = MFALSE;
-	}
-
-	if (g_bDmaERR_deepDump) {
-		ISP_WR32((ISP_ADDR + 0x160), 0x0);
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1E);
-		log_err("imgi_debug_0 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x11E);
-		log_err("imgi_debug_1 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x21E);
-		log_err("imgi_debug_2 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x31E);
-		log_err("imgi_debug_3 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* vipi */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x41E);
-		log_err("vipi_debug_0 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x51E);
-		log_err("vipi_debug_1 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x61E);
-		log_err("vipi_debug_2 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x71E);
-		log_err("vipi_debug_3 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* imgo */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x81E);
-		log_err("imgo_debug_0 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x91E);
-		log_err("imgo_debug_1 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xa1E);
-		log_err("imgo_debug_2 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xb1E);
-		log_err("imgo_debug_3 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* imgo_d */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xc1E);
-		log_err("imgo_d_debug_0	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xd1E);
-		log_err("imgo_d_debug_1	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xe1E);
-		log_err("imgo_d_debug_2	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0xf1E);
-		log_err("imgo_d_debug_3	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* rrzo */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x101E);
-		log_err("rrzo_debug_0 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x111E);
-		log_err("rrzo_debug_1 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x121E);
-		log_err("rrzo_debug_2 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x131E);
-		log_err("rrzo_debug_3 =	0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* rrzo_d */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x151E);
-		log_err("rrzo_d_debug_0	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x161E);
-		log_err("rrzo_d_debug_1	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x171E);
-		log_err("rrzo_d_debug_2	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x181E);
-		log_err("rrzo_d_debug_3	= 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* img3o */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x181E);
-		log_err("img3o_debug_0 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x191E);
-		log_err("img3o_debug_1 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1a1E);
-		log_err("img3o_debug_2 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1b1E);
-		log_err("img3o_debug_3 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		/* img2o */
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1c1E);
-		log_err("img3o_debug_0 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1d1E);
-		log_err("img3o_debug_1 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1e1E);
-		log_err("img3o_debug_2 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		ISP_WR32((ISP_ADDR + 0x35f4), 0x1f1E);
-		log_err("img3o_debug_3 = 0x%x\n", ISP_RD32(ISP_ADDR + 0x164));
-		g_bDmaERR_deepDump = MFALSE;
-	}
-#endif
-
 	return 0;
 }
 
@@ -2000,17 +1919,16 @@ AF_EXIT:
 
 
 /*Check AE setting */
-#if 0
-		unsigned int cam_aao_xsize;  /*7390 */
-		unsigned int cam_aao_ysize;  /*7394 */
-		unsigned int cam_awb_win_num;        /*45BC */
-		unsigned int cam_ae_hst_ctl; /*4650 */
+		// unsigned int cam_aao_xsize;  /*7390 */
+		// unsigned int cam_aao_ysize;  /*7394 */
+		// unsigned int cam_awb_win_num;        /*45BC */
+		// unsigned int cam_ae_hst_ctl; /*4650 */
 
-		unsigned int AAO_XSIZE;
-		unsigned int AWB_W_HNUM;
-		unsigned int AWB_W_VNUM;
-		unsigned int histogramen_num;
-#endif
+		// unsigned int AAO_XSIZE;
+		// unsigned int AWB_W_HNUM;
+		// unsigned int AWB_W_VNUM;
+		// unsigned int histogramen_num;
+
 		{
 
 			cam_awb_win_num = ISP_RD32(ISP_ADDR + 0x5BC);
@@ -2093,35 +2011,35 @@ AF_EXIT:
 
 
 /*Check EIS Setting */
-#if 0
-		unsigned int rrz_out_width;
-		unsigned int rrz_out_height;
-		unsigned int scenario;
 
-		unsigned int cam_rrz_out_img;        /*47A8 */
-		unsigned int cam_ctl_scenario;       /*4024 */
+		// unsigned int rrz_out_width;
+		// unsigned int rrz_out_height;
+		// unsigned int scenario;
 
-		unsigned int EIS_RP_VOFST;
-		unsigned int EIS_RP_HOFST;
-		unsigned int EIS_WIN_VSIZE;
-		unsigned int EIS_WIN_HSIZE;
+		// unsigned int cam_rrz_out_img;        /*47A8 */
+		// unsigned int cam_ctl_scenario;       /*4024 */
 
-		unsigned int EIS_OP_HORI;
-		unsigned int EIS_OP_VERT;
+		// unsigned int EIS_RP_VOFST;
+		// unsigned int EIS_RP_HOFST;
+		// unsigned int EIS_WIN_VSIZE;
+		// unsigned int EIS_WIN_HSIZE;
 
-		unsigned int EIS_NUM_HRP;
-		unsigned int EIS_NUM_VRP;
-		unsigned int EIS_NUM_HWIN;
-		unsigned int EIS_NUM_VWIN;
+		// unsigned int EIS_OP_HORI;
+		// unsigned int EIS_OP_VERT;
 
-		unsigned int EIS_IMG_WIDTH;
-		unsigned int EIS_IMG_HEIGHT;
-		unsigned int EISO_XSIZE;
+		// unsigned int EIS_NUM_HRP;
+		// unsigned int EIS_NUM_VRP;
+		// unsigned int EIS_NUM_HWIN;
+		// unsigned int EIS_NUM_VWIN;
 
-		bool bError = MFALSE;
-#else
+		// unsigned int EIS_IMG_WIDTH;
+		// unsigned int EIS_IMG_HEIGHT;
+		// unsigned int EISO_XSIZE;
+
+		// bool bError = MFALSE;
+
 		bError = MFALSE;
-#endif
+
 		cam_ctl_scenario = ISP_RD32(ISP_ADDR + 0x24);
 		scenario = cam_ctl_scenario & 0x7;
 
@@ -2134,12 +2052,12 @@ AF_EXIT:
 
 		EISO_XSIZE = (ISP_RD32(ISP_ADDR + 0x3360)) & 0x3ff;
 
-#if 0
-		unsigned int CAM_EIS_PREP_ME_CTRL1;  /*4DC0 */
-		unsigned int CAM_EIS_MB_OFFSET;      /*4DD0 */
-		unsigned int CAM_EIS_MB_INTERVAL;    /*4DD4 */
-		unsigned int CAM_EIS_IMAGE_CTRL;     /*4DE0 */
-#endif
+
+		// unsigned int CAM_EIS_PREP_ME_CTRL1;  /*4DC0 */
+		// unsigned int CAM_EIS_MB_OFFSET;      /*4DD0 */
+		// unsigned int CAM_EIS_MB_INTERVAL;    /*4DD4 */
+		// unsigned int CAM_EIS_IMAGE_CTRL;     /*4DE0 */
+
 		CAM_EIS_PREP_ME_CTRL1 = ISP_RD32(ISP_ADDR + 0xDC0);
 		CAM_EIS_MB_OFFSET = ISP_RD32(ISP_ADDR + 0xDD0);
 		CAM_EIS_MB_INTERVAL = ISP_RD32(ISP_ADDR + 0xDD4);
@@ -2625,17 +2543,16 @@ AF_D_EXIT:
 			log_inf("af check fail:cur mux:0x%x\n", sgg_sel);
 
 /*Chek AE_D setting */
-#if 0
-		unsigned int cam_aao_xsize;  /*7554 */
-		unsigned int cam_aao_ysize;  /*7558 */
-		unsigned int cam_awb_win_num;        /*65BC */
-		unsigned int cam_ae_hst_ctl; /*6650 */
+		// unsigned int cam_aao_xsize;  /*7554 */
+		// unsigned int cam_aao_ysize;  /*7558 */
+		// unsigned int cam_awb_win_num;        /*65BC */
+		// unsigned int cam_ae_hst_ctl; /*6650 */
 
-		unsigned int AAO_XSIZE;
-		unsigned int AWB_W_HNUM;
-		unsigned int AWB_W_VNUM;
-		unsigned int histogramen_num;
-#endif
+		// unsigned int AAO_XSIZE;
+		// unsigned int AWB_W_HNUM;
+		// unsigned int AWB_W_VNUM;
+		// unsigned int histogramen_num;
+
 		{
 
 			cam_awb_win_num = ISP_RD32(ISP_ADDR + 0x25BC);
@@ -2663,17 +2580,15 @@ AF_D_EXIT:
 					histogramen_num);
 		}
 /*Chek AWB_D setting */
-#if 0
-		unsigned int cam_awb_win_org;        /*65B0 */
-		unsigned int cam_awb_win_pit;        /*65B8 */
+		// unsigned int cam_awb_win_org;        /*65B0 */
+		// unsigned int cam_awb_win_pit;        /*65B8 */
 
-		unsigned int AAO_InWidth;
-		unsigned int AAO_InHeight;
-		unsigned int AWB_W_HPIT;
-		unsigned int AWB_W_VPIT;
-		unsigned int AWB_W_HORG;
-		unsigned int AWB_W_VORG;
-#endif
+		// unsigned int AAO_InWidth;
+		// unsigned int AAO_InHeight;
+		// unsigned int AWB_W_HPIT;
+		// unsigned int AWB_W_VPIT;
+		// unsigned int AWB_W_HORG;
+		// unsigned int AWB_W_VORG;
 		cam_awb_win_num = ISP_RD32(ISP_ADDR + 0x25BC);
 		cam_awb_d_win_siz = ISP_RD32(ISP_ADDR + 0x25B4);
 		cam_awb_win_pit = ISP_RD32(ISP_ADDR + 0x25B8);
@@ -2760,11 +2675,11 @@ static signed int ISP_DumpReg(void)
 	RegDump(0x3300, 0x3400);
 	/* dump all     isp     dma     err     reg     */
 	RegDump(0x3560, 0x35e0);
-#if 0
-	g_bDmaERR_p1 = g_bDmaERR_p1_d = MTRUE;
-	g_bDmaERR_p2 = g_bDmaERR_deepDump = MTRUE;
-	ISP_DumpDmaDeepDbg();
-#endif
+
+	// g_bDmaERR_p1 = g_bDmaERR_p1_d = MTRUE;
+	// g_bDmaERR_p2 = g_bDmaERR_deepDump = MTRUE;
+	// ISP_DumpDmaDeepDbg();
+
 	/* TG1 */
 	RegDump(0x410, 0x4a0);
 	/* TG2 */
@@ -3087,38 +3002,6 @@ static signed int ISP_DumpReg(void)
 
 	ISP_chkModuleSetting();
 
-#if 0 /* _mt6593fpga_dvt_use_ */
-	{
-		int tpipePA = ISP_RD32(ISP_ADDR + 0x204);
-		int ctlStart = ISP_RD32(ISP_ADDR + 0x000);
-		int ctlTcm = ISP_RD32(ISP_ADDR + 0x054);
-		int map_va = 0, map_size;
-		int i;
-		int *pMapVa;
-#define TPIPE_DUMP_SIZE 200
-
-	if ((ctlStart & 0x01) && (tpipePA) && (ctlTcm & 0x80000000)) {
-		map_va = 0;
-		m4u_mva_map_kernel(tpipePA, TPIPE_DUMP_SIZE, 0,
-			&map_va, &map_size);
-		pMapVa = map_va;
-		log_dbg("pMapVa(0x%x),map_size(0x%x)", pMapVa, map_size);
-		log_dbg("ctlStart(0x%x),tpipePA(0x%x),ctlTcm(0x%x)",
-		ctlStart, tpipePA, ctlTcm);
-		if (pMapVa) {
-			for (i = 0; i < TPIPE_DUMP_SIZE; i += 10) {
-				log_dbg("[idx(%d)]%08X-%08X-%08X-%08X-%08X-%08X-%08X-%08X-%08X-%08X",
-				 i, pMapVa[i], pMapVa[i + 1], pMapVa[i + 2],
-				 pMapVa[i + 3], pMapVa[i + 4], pMapVa[i + 5],
-				 pMapVa[i + 6], pMapVa[i + 7], pMapVa[i + 8],
-				 pMapVa[i + 9]);
-			}
-		}
-		m4u_mva_unmap_kernel(tpipePA, map_size, map_va);
-	}
-	}
-#endif
-
 	/* spin_unlock_irqrestore(&(IspInfo.SpinLock), flags); */
 	/*      */
 	log_err("- X.");
@@ -3135,24 +3018,16 @@ static inline void Prepare_Enable_ccf_clock(void)
 	 * enable through smi API : CG_IMG_LARB2_SMI, CG_MM_SMI_COMMON
 	 */
 	// before smi drv ready
-	smi_bus_prepare_enable(SMI_LARB2_REG_INDX, ISP_DEV_NAME, true);
-
-// smi_bus_enable would do following
-#if 0
-	ret = clk_prepare_enable(isp_clk.CG_SCP_SYS_DIS);
-	if (ret)
-		log_err("cannot get CG_SCP_SYS_DIS clock\n");
-
+#ifndef EP_MARK_SMI
+	smi_bus_prepare_enable(SMI_LARB2, ISP_DEV_NAME);
+#endif
 	ret = clk_prepare_enable(isp_clk.CG_SCP_SYS_CAM);
 	if (ret)
 		log_err("cannot get CG_SCP_SYS_CAM clock\n");
 
-
 	ret = clk_prepare_enable(isp_clk.CG_CAM_LARB2);
 	if (ret)
 		log_err("cannot get CG_CAM_LARB2 clock\n");
-#endif
-
 
 	ret = clk_prepare_enable(isp_clk.CG_CAM);
 	if (ret)
@@ -3177,23 +3052,6 @@ static inline void Prepare_Enable_ccf_clock(void)
 	ret = clk_prepare_enable(isp_clk.CG_CAMSV1);
 	if (ret)
 		log_err("cannot get CG_CAMSV1 clock\n");
-
-// smi_bus_enable would do following
-#if 0
-	ret = clk_prepare_enable(isp_clk.CG_MM_SMI_COMM0);
-	if (ret)
-		log_err("cannot get CG_MM_SMI_COMM0 clock\n");
-
-	ret = clk_prepare_enable(isp_clk.CG_MM_SMI_COMM1);
-	if (ret)
-		log_err("cannot get CG_MM_SMI_COMM1 clock\n");
-
-	ret = clk_prepare_enable(isp_clk.CG_MM_SMI_COMMON);
-	if (ret)
-		log_err("cannot get CG_MM_SMI_COMMON clock\n");
-#endif
-
-
 }
 
 static inline void Disable_Unprepare_ccf_clock(void)
@@ -3203,11 +3061,9 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	 */
 
 // smi_bus_disable would do following
-#if 0
 	// clk_disable_unprepare(isp_clk.CG_MM_SMI_COMM0);
 	// clk_disable_unprepare(isp_clk.CG_MM_SMI_COMM1);
 	// clk_disable_unprepare(isp_clk.CG_MM_SMI_COMMON);
-#endif
 	clk_disable_unprepare(isp_clk.CG_CAMSV1);
 	clk_disable_unprepare(isp_clk.CG_CAMSV0);
 	clk_disable_unprepare(isp_clk.CG_CAM_SENINF);
@@ -3218,12 +3074,14 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	/* disable through smi API : CG_IMG_LARB2_SMI, CG_MM_SMI_COMMON*/
 	// before smi drv ready
 // smi_bus_disable would do following
-#if 0
-	// clk_disable_unprepare(isp_clk.CG_CAM_LARB2);
+
+	clk_disable_unprepare(isp_clk.CG_CAM_LARB2);
 	clk_disable_unprepare(isp_clk.CG_SCP_SYS_CAM);
-	clk_disable_unprepare(isp_clk.CG_SCP_SYS_DIS);
+	// clk_disable_unprepare(isp_clk.CG_SCP_SYS_DIS);
+
+#ifndef EP_MARK_SMI
+	smi_bus_disable_unprepare(SMI_LARB2, ISP_DEV_NAME);
 #endif
-	smi_bus_disable_unprepare(SMI_LARB2_REG_INDX, ISP_DEV_NAME, true);
 }
 
 #endif
@@ -3350,7 +3208,6 @@ static inline void ISP_Reset(signed int rst_path)
 
 	if (rst_path == ISP_REG_SW_CTL_RST_CAM_P1) {
 /* ISP Soft     SW reset process */
-#if 1
 		Reg = ISP_RD32(ISP_REG_ADDR_CAM_SW_CTL);
 		setReg = (Reg & (~ISP_REG_SW_CTL_SW_RST_P1_MASK)) |
 			 (ISP_REG_SW_CTL_SW_RST_TRIG &
@@ -3371,17 +3228,7 @@ static inline void ISP_Reset(signed int rst_path)
 		setReg = (Reg & (~ISP_REG_SW_CTL_SW_RST_P1_MASK)) |
 			 (0x00 & ISP_REG_SW_CTL_SW_RST_P1_MASK);
 		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, setReg);
-#else
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, ISP_REG_SW_CTL_SW_RST_TRIG);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, 0);
-		do {
-			Reg = ISP_RD32(ISP_REG_ADDR_CAM_SW_CTL);
-		} while ((!Reg) & ISP_REG_SW_CTL_SW_RST_STATUS);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, ISP_REG_SW_CTL_HW_RST);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, 0);
-#endif
 	} else if (rst_path == ISP_REG_SW_CTL_RST_CAM_P2) {
-#if 1
 		Reg = ISP_RD32(ISP_REG_ADDR_CAM_SW_CTL);
 		setReg = (Reg & (~ISP_REG_SW_CTL_SW_RST_P2_MASK)) |
 			 (ISP_REG_SW_CTL_SW_RST_P2_TRIG &
@@ -3402,17 +3249,6 @@ static inline void ISP_Reset(signed int rst_path)
 		setReg = (Reg & (~ISP_REG_SW_CTL_SW_RST_P2_MASK)) |
 			 (0x00 & ISP_REG_SW_CTL_SW_RST_P2_MASK);
 		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, setReg);
-
-#else
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL,
-			 ISP_REG_SW_CTL_SW_RST_P2_TRIG);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, 0);
-		do {
-			Reg = ISP_RD32(ISP_REG_ADDR_CAM_SW_CTL);
-		} while ((!Reg) & ISP_REG_SW_CTL_SW_RST_P2_STATUS);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, ISP_REG_SW_CTL_HW_RST_P2);
-		ISP_WR32(ISP_REG_ADDR_CAM_SW_CTL, 0);
-#endif
 	} else if (rst_path == ISP_REG_SW_CTL_RST_CAMSV) {
 		ISP_WR32(ISP_REG_ADDR_CAMSV_SW_CTL,
 				ISP_REG_CAMSV_SW_CTL_IMGO_RST_TRIG);
@@ -3441,38 +3277,32 @@ static inline void ISP_Reset(signed int rst_path)
 				ISP_REG_CAMSV_SW_CTL_SW_RST);
 		ISP_WR32(ISP_REG_ADDR_CAMSV2_SW_CTL, 0);
 	}
-#if 0
+
 	/* need modify here     */
-	for (i = 0; i < _IRQ_MAX; i++)
-		spin_lock_irqsave(&(IspInfo.SpinLockIrq[i]), flags);
+	/* for (i = 0; i < _IRQ_MAX; i++)
+	 * spin_lock_irqsave(&(IspInfo.SpinLockIrq[i]), flags);
+	 */
 
-
-#endif
-#if 0
-	spin_lock_irqsave(&(IspInfo.SpinLockIrq[_IRQ]), flags);
-	spin_lock_irqsave(&(IspInfo.SpinLockIrq[_IRQ_D]), flags);
-	spin_lock_irqsave(&(IspInfo.SpinLockIrq[_CAMSV_IRQ]), flags);
-	spin_lock_irqsave(&(IspInfo.SpinLockIrq[_CAMSV_D_IRQ]), flags);
-	for (i = 0; i < ISP_IRQ_TYPE_AMOUNT; i++)
-		IspInfo.IrqInfo.Status[i] = 0;
-
-
-	for (i = 0; i < _ChannelMax; i++)
-		PrvAddr[i] = 0;
-
-
-#if 0
-	for (i = 0; i < _IRQ_MAX; i++)
-		spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[i]), flags);
-
-
-#endif
-	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_CAMSV_D_IRQ]), flags);
-	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_CAMSV_IRQ]), flags);
-	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_IRQ_D]), flags);
-	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_IRQ]), flags);
-	/*      */
-#endif
+	/* spin_lock_irqsave(&(IspInfo.SpinLockIrq[_IRQ]), flags);
+	 * spin_lock_irqsave(&(IspInfo.SpinLockIrq[_IRQ_D]), flags);
+	 * spin_lock_irqsave(&(IspInfo.SpinLockIrq[_CAMSV_IRQ]), flags);
+	 * spin_lock_irqsave(&(IspInfo.SpinLockIrq[_CAMSV_D_IRQ]), flags);
+	 * for (i = 0; i < ISP_IRQ_TYPE_AMOUNT; i++)
+	 * IspInfo.IrqInfo.Status[i] = 0;
+	 *
+	 *
+	 * for (i = 0; i < _ChannelMax; i++)
+	 * PrvAddr[i] = 0;
+	 *
+	 *
+	 * for (i = 0; i < _IRQ_MAX; i++)
+	 * spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[i]), flags);
+	 *
+	 * spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_CAMSV_D_IRQ]), flags);
+	 * spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_CAMSV_IRQ]), flags);
+	 * spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_IRQ_D]), flags);
+	 * spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[_IRQ]), flags);
+	 */
 
 	/*      */
 	log_dbg("- X.");
@@ -3644,7 +3474,9 @@ static void ISP_BufWrite_Free(void)
 static bool ISP_BufWrite_Alloc(void)
 {
 	unsigned int i;
+	unsigned int ISP_TOTAL_BUF_SIZE_WRITE;
 	/*      */
+	ISP_TOTAL_BUF_SIZE_WRITE = ISP_BUF_SIZE_WRITE * sizeof(unsigned char);
 	if (IspInfo.DebugMask & ISP_DBG_BUF_WRITE)
 		log_dbg("- E.");
 
@@ -3655,7 +3487,7 @@ static bool ISP_BufWrite_Alloc(void)
 		IspInfo.BufInfo.Write[i].Status = ISP_BUF_STATUS_EMPTY;
 		IspInfo.BufInfo.Write[i].Size = 0;
 		IspInfo.BufInfo.Write[i].pData = kmalloc(
-			ISP_BUF_SIZE_WRITE * sizeof(unsigned char), GFP_ATOMIC);
+			ISP_TOTAL_BUF_SIZE_WRITE, GFP_ATOMIC);
 		if (IspInfo.BufInfo.Write[i].pData != NULL)
 			spin_unlock(&(IspInfo.SpinLockIspRef));
 		// if (IspInfo.BufInfo.Write[i].pData == NULL) {
@@ -4332,38 +4164,38 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 				struct ISP_RT_BUF_INFO_STRUCT *prt_buf_info)
 {
 	signed int Ret = 0;
-	signed int rt_dma = dma;
+	unsigned int rt_dma = dma;
 	unsigned int buffer_exist = 0;
 	unsigned int i = 0;
 	unsigned int index = 0;
 
 	/* check max */
-	if (pstRTBuf->ring_buf[rt_dma].total_count == ISP_RT_BUF_SIZE) {
-		log_err("[rtbc][ENQUE]:real	time buffer	number FULL:rt_dma(%d)",
-			rt_dma);
-		Ret = -EFAULT;
-		/* break; */
-	}
+		if (pstRTBuf->ring_buf[rt_dma].total_count == ISP_RT_BUF_SIZE) {
+			log_err("[rtbc][ENQUE]:real	time buffer	number FULL:rt_dma(%d)",
+				rt_dma);
+			Ret = -EFAULT;
+			/* break; */
+		}
 
 	/*      */
 	/* spin_lock_irqsave(&(IspInfo.SpinLockRTBC),g_Flash_SpinLock); */
 	/* check if     buffer exist */
 	for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
 		if (pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr ==
-		    prt_buf_info->base_pAddr) {
+			prt_buf_info->base_pAddr) {
 			buffer_exist = 1;
 			break;
 		}
 		/*      */
 		if (pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr == 0)
 			break;
-
 	}
+
 	/*      */
 	if (buffer_exist) {
 		/*      */
 		if (pstRTBuf->ring_buf[rt_dma].data[i].bFilled !=
-		    ISP_RTBC_BUF_EMPTY) {
+			ISP_RTBC_BUF_EMPTY) {
 			pstRTBuf->ring_buf[rt_dma].data[i].bFilled =
 				ISP_RTBC_BUF_EMPTY;
 			pstRTBuf->ring_buf[rt_dma].empty_count++;
@@ -4419,46 +4251,48 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 	/* count ==1 means DMA stalled already or NOT start     yet     */
 	if (pstRTBuf->ring_buf[rt_dma].empty_count == 1) {
 		if (_imgo_ == rt_dma) {
-			/* set base_addr at     beginning before VF_EN */
+			/* set base_addr at beginning before VF_EN */
 			ISP_WR32(ISP_REG_ADDR_IMGO_BASE_ADDR,
-				 pstRTBuf->ring_buf[rt_dma]
-					 .data[index]
-					 .base_pAddr);
+				pstRTBuf->ring_buf[rt_dma]
+					.data[index]
+					.base_pAddr);
 		} else if (_rrzo_ == rt_dma) {
-			/* set base_addr at     beginning before VF_EN */
+			/* set base_addr at beginning before VF_EN */
 			ISP_WR32(ISP_REG_ADDR_RRZO_BASE_ADDR,
-				 pstRTBuf->ring_buf[rt_dma]
-					 .data[index]
-					 .base_pAddr);
+				pstRTBuf->ring_buf[rt_dma]
+					.data[index]
+					.base_pAddr);
 		}
 #if (ISP_RAW_D_SUPPORT == 1)
 		else if (_imgo_d_ == rt_dma) {
-			/* set base_addr at     beginning before VF_EN */
+			/* set base_addr at beginning before VF_EN */
 			ISP_WR32(ISP_REG_ADDR_IMGO_D_BASE_ADDR,
-				 pstRTBuf->ring_buf[rt_dma]
-					 .data[index]
-					 .base_pAddr);
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index]
+						.base_pAddr);
 		} else if (_rrzo_d_ == rt_dma) {
-			/* set base_addr at     beginning before VF_EN */
+			/* set base_addr at beginning before VF_EN */
 			ISP_WR32(ISP_REG_ADDR_RRZO_D_BASE_ADDR,
-				 pstRTBuf->ring_buf[rt_dma]
-					 .data[index]
-					 .base_pAddr);
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index]
+						.base_pAddr);
 		}
 #endif
 		else if (_camsv_imgo_ == rt_dma) {
-		/*ISP_WR32(ISP_REG_ADDR_IMGO_SV_BASE_ADDR,
-		 *	pstRTBuf->ring_buf[rt_dma].data[index].base_pAddr);
+		/*
+		 * ISP_WR32(ISP_REG_ADDR_IMGO_SV_BASE_ADDR,
+		 *		pstRTBuf->ring_buf[rt_dma].data[index].base_pAddr);
 		 */
 			pr_debug("[rtbc][ENQUE]IMGO_SV:addr should write by MVHDR");
 		} else if (_camsv2_imgo_ == rt_dma) {
-		/*ISP_WR32(ISP_REG_ADDR_IMGO_SV_D_BASE_ADDR,
-		 *	 pstRTBuf->ring_buf[rt_dma].data[index].base_pAddr);
+		/*
+		 * ISP_WR32(ISP_REG_ADDR_IMGO_SV_D_BASE_ADDR,
+		 *		pstRTBuf->ring_buf[rt_dma].data[index].base_pAddr);
 		 */
 			pr_debug("[rtbc][ENQUE]IMGO_SV_D:addr should write by PD");
 		}
 
-/* if(IspInfo.DebugMask & ISP_DBG_BUF_CTRL)     { */
+/* if(IspInfo.DebugMask & ISP_DBG_BUF_CTRL) { */
 #if (ISP_RAW_D_SUPPORT == 1)
 		log_dbg("[rtbc][ENQUE]:dma(%d),base_pAddr(0x%x)/imgo(0x%x)/rrzo(0x%x)/imgo_d(0x%x)/rrzo_d(0x%x)/empty_count(%d)",
 			rt_dma,
@@ -4469,7 +4303,7 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 			ISP_RD32(ISP_REG_ADDR_RRZO_D_BASE_ADDR),
 			pstRTBuf->ring_buf[rt_dma].empty_count);
 #else
-		log_dbg("[rtbc][ENQUE]:dma(%d),base_pAddr(0x%x)/imgo(0x%x)/rrzo(0x%x)/empty_count(%d)    ",
+		log_dbg("[rtbc][ENQUE]:dma(%d),base_pAddr(0x%x)/imgo(0x%x)/rrzo(0x%x)/empty_count(%d)	 ",
 			rt_dma,
 			pstRTBuf->ring_buf[rt_dma].data[index].base_pAddr,
 			ISP_RD32(ISP_REG_ADDR_IMGO_BASE_ADDR),
@@ -4505,6 +4339,8 @@ static signed int ISP_RTBC_ENQUE(signed int dma,
 			pstRTBuf->ring_buf[rt_dma].empty_count;
 	}
 
+
+
 	/*      */
 	/* spin_unlock_irqrestore(&(IspInfo.SpinLockRTBC),g_Flash_SpinLock); */
 	/*      */
@@ -4522,9 +4358,9 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			unsigned int VF_2, unsigned int VF_3, unsigned int VF_4)
 {
 	unsigned int z;
-	char str[128];
+	char str[128] = {'\0'};
 	signed int strLeng = sizeof(str) - 1;
-	char str2[_rt_dma_max_];
+	char str2[_rt_dma_max_] = {'\0'};
 	unsigned int dma;
 
 	log_inf("================================\n");
@@ -4533,7 +4369,10 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 	str[0] = '\0';
 	log_inf("current activated dmaport");
 	for (z = 0; z < _rt_dma_max_; z++) {
-		sprintf(str2, "%d_", pstRTBuf->ring_buf[z].active);
+		if (snprintf(str2, sizeof(str2), "%d_",
+			     pstRTBuf->ring_buf[z].active) < 0) {
+			log_err("[Error] %s: snprintf failed\n", __func__);
+		}
 		strncat(str, str2, strLeng - strlen(str));
 	}
 	log_inf("%s", str);
@@ -4545,8 +4384,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
-				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				pstRTBuf->ring_buf[dma].data[z].bFilled) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4559,7 +4401,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     dma_en_recorder[dma][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4567,7 +4413,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     mFwRcnt.INC[_IRQ][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4586,8 +4436,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
-				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				pstRTBuf->ring_buf[dma].data[z].bFilled) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4600,7 +4453,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     dma_en_recorder[dma][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4608,7 +4465,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     mFwRcnt.INC[_IRQ][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4630,8 +4491,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
-				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				pstRTBuf->ring_buf[dma].data[z].bFilled) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4644,7 +4508,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     dma_en_recorder[dma][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4652,7 +4520,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     mFwRcnt.INC[_IRQ_D][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4668,8 +4540,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
-				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				pstRTBuf->ring_buf[dma].data[z].bFilled) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4682,7 +4557,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     dma_en_recorder[dma][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4690,7 +4569,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_IRQ_D][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     mFwRcnt.INC[_IRQ_D][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4710,9 +4593,12 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("current fillled buffer(%d):\n",
 				pstRTBuf->ring_buf[dma].total_count);
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_", pstRTBuf->ring_buf[dma]
-							     .data[z]
-							     .bFilled);
+				if (snprintf(str2, sizeof(str2), "%d_",
+					     pstRTBuf->ring_buf[dma]
+					     .data[z].bFilled) < 0) {
+					log_err("[Error] %s: snprintf failed\n",
+						__func__);
+				}
 				strncat(str, str2, strLeng - strlen(str));
 			}
 			log_inf("%s", str);
@@ -4727,7 +4613,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 			str[0] = '\0';
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+				if (snprintf(str2, sizeof(str2), "%d_",
+					     dma_en_recorder[dma][z]) < 0) {
+					log_err("[Error] %s: snprintf failed\n",
+						__func__);
+				}
 				strncat(str, str2, strLeng - strlen(str));
 			}
 			log_inf("%s", str);
@@ -4735,8 +4625,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 			log_inf("RCNT_RECORD:inc record\n");
 			str[0] = '\0';
 			for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-				sprintf(str2, "%d_",
-					mFwRcnt.INC[_CAMSV_IRQ][z]);
+				if (snprintf(str2, sizeof(str2), "%d_",
+					    mFwRcnt.INC[_CAMSV_IRQ][z]) < 0) {
+					log_err("[Error] %s: snprintf failed\n",
+						__func__);
+				}
 				strncat(str, str2, strLeng - strlen(str));
 			}
 			log_inf("%s", str);
@@ -4759,8 +4652,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("current fillled buffer(%d):\n",
 			pstRTBuf->ring_buf[dma].total_count);
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_",
-				pstRTBuf->ring_buf[dma].data[z].bFilled);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				pstRTBuf->ring_buf[dma].data[z].bFilled) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4773,7 +4669,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:cur dma_en_recorder\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", dma_en_recorder[dma][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     dma_en_recorder[dma][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4781,7 +4681,11 @@ static void ISP_FBC_DUMP(unsigned int dma_id, unsigned int VF_1,
 		log_inf("RCNT_RECORD:inc record\n");
 		str[0] = '\0';
 		for (z = 0; z < ISP_RT_BUF_SIZE; z++) {
-			sprintf(str2, "%d_", mFwRcnt.INC[_CAMSV_D_IRQ][z]);
+			if (snprintf(str2, sizeof(str2), "%d_",
+				     mFwRcnt.INC[_CAMSV_D_IRQ][z]) < 0) {
+				log_err("[Error] %s: snprintf failed\n",
+					__func__);
+			}
 			strncat(str, str2, strLeng - strlen(str));
 		}
 		log_inf("%s", str);
@@ -4801,7 +4705,7 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 				struct ISP_DEQUE_BUF_INFO_STRUCT *pdeque_buf)
 {
 	signed int Ret = 0;
-	signed int rt_dma = dma;
+	unsigned int rt_dma = dma;
 	unsigned int i = 0;
 	unsigned int index = 0, out = 0;
 
@@ -4823,7 +4727,7 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 			pstRTBuf->ring_buf[rt_dma].total_count;
 
 		if (pstRTBuf->ring_buf[rt_dma].data[index].bFilled ==
-		    ISP_RTBC_BUF_FILLED) {
+			ISP_RTBC_BUF_FILLED) {
 			pstRTBuf->ring_buf[rt_dma].data[index].bFilled =
 				ISP_RTBC_BUF_LOCKED;
 			pdeque_buf->count = P1_DEQUE_CNT;
@@ -4839,14 +4743,16 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 			pstRTBuf->ring_buf[rt_dma].empty_count,
 			pdeque_buf->count);
 		/*      */
-		for (i = 0; i <= pstRTBuf->ring_buf[rt_dma].total_count - 1;
-		     i++) {
-			log_dbg("[rtbc][DEQUE]Buf List:%d/%d/0x%x/0x%llx/0x%x/%d/",
-				i, pstRTBuf->ring_buf[rt_dma].data[i].memID,
-				pstRTBuf->ring_buf[rt_dma].data[i].size,
-				pstRTBuf->ring_buf[rt_dma].data[i].base_vAddr,
-				pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr,
-				pstRTBuf->ring_buf[rt_dma].data[i].bFilled);
+		if ((rt_dma >= 0) && (rt_dma < _rt_dma_max_)) {
+			for (i = 0; i <= pstRTBuf->ring_buf[rt_dma].total_count - 1;
+			     i++) {
+				log_dbg("[rtbc][DEQUE]Buf List:%d/%d/0x%x/0x%llx/0x%x/%d/",
+					i, pstRTBuf->ring_buf[rt_dma].data[i].memID,
+					pstRTBuf->ring_buf[rt_dma].data[i].size,
+					pstRTBuf->ring_buf[rt_dma].data[i].base_vAddr,
+					pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr,
+					pstRTBuf->ring_buf[rt_dma].data[i].bFilled);
+			}
 		}
 	}
 	/*      */
@@ -4861,35 +4767,37 @@ static signed int ISP_RTBC_DEQUE(signed int dma,
 		}
 		/*      */
 		for (i = 0; i < pdeque_buf->count; i++) {
-			pdeque_buf->data[i].memID = pstRTBuf->ring_buf[rt_dma]
-							    .data[index + i]
-							    .memID;
-			pdeque_buf->data[i].size =
-				pstRTBuf->ring_buf[rt_dma].data[index + i].size;
-			pdeque_buf->data[i].base_vAddr =
-				pstRTBuf->ring_buf[rt_dma]
-					.data[index + i]
-					.base_vAddr;
-			pdeque_buf->data[i].base_pAddr =
-				pstRTBuf->ring_buf[rt_dma]
-					.data[index + i]
-					.base_pAddr;
-			pdeque_buf->data[i].timeStampS =
-				pstRTBuf->ring_buf[rt_dma]
-					.data[index + i]
-					.timeStampS;
-			pdeque_buf->data[i].timeStampUs =
-				pstRTBuf->ring_buf[rt_dma]
-					.data[index + i]
-					.timeStampUs;
-			/*      */
-			if (IspInfo.DebugMask & ISP_DBG_BUF_CTRL) {
-				log_dbg("[rtbc][DEQUE]:index(%d)/PA(0x%x)/memID(%d)/size(0x%x)/VA(0x%llx)",
-					index + i,
-					pdeque_buf->data[i].base_pAddr,
-					pdeque_buf->data[i].memID,
-					pdeque_buf->data[i].size,
-					pdeque_buf->data[i].base_vAddr);
+			if ((rt_dma >= 0) && (rt_dma < _rt_dma_max_)) {
+				pdeque_buf->data[i].memID = pstRTBuf->ring_buf[rt_dma]
+								    .data[index + i]
+								    .memID;
+				pdeque_buf->data[i].size =
+					pstRTBuf->ring_buf[rt_dma].data[index + i].size;
+				pdeque_buf->data[i].base_vAddr =
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index + i]
+						.base_vAddr;
+				pdeque_buf->data[i].base_pAddr =
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index + i]
+						.base_pAddr;
+				pdeque_buf->data[i].timeStampS =
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index + i]
+						.timeStampS;
+				pdeque_buf->data[i].timeStampUs =
+					pstRTBuf->ring_buf[rt_dma]
+						.data[index + i]
+						.timeStampUs;
+				/*      */
+				if (IspInfo.DebugMask & ISP_DBG_BUF_CTRL) {
+					log_dbg("[rtbc][DEQUE]:index(%d)/PA(0x%x)/memID(%d)/size(0x%x)/VA(0x%llx)",
+						index + i,
+						pdeque_buf->data[i].base_pAddr,
+						pdeque_buf->data[i].memID,
+						pdeque_buf->data[i].size,
+						pdeque_buf->data[i].base_vAddr);
+				}
 			}
 		}
 		/*      */
@@ -4926,7 +4834,7 @@ static unsigned int m_LastMNum[_rt_dma_max_] = {0}; /* imgo/rrzo */
 static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 {
 	signed int Ret = 0;
-	signed int rt_dma;
+	unsigned int rt_dma;
 	unsigned int reg_val = 0;
 	unsigned int reg_val2 = 0;
 	unsigned int camsv_reg_cal[2] = {0, 0};
@@ -5061,17 +4969,6 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 					ISP_REG_ADDR_IMGO_SV_BASE_ADDR;
 				p1_dma_addr_reg[_camsv2_imgo_] =
 					ISP_REG_ADDR_IMGO_SV_D_BASE_ADDR;
-/*      */
-#if 0
-		if (IspInfo.DebugMask & ISP_DBG_BUF_CTRL) {
-			log_dbg
-			("[rtbc]:ctrl(%d),o(0x%x),zo(0x%x),camsv(0x%x/0x%x)",
-			 rt_buf_ctrl.ctrl, p1_fbc[_imgo_].Reg_val,
-			 p1_fbc[_rrzo_].Reg_val,
-			 p1_fbc[_camsv_imgo_].Reg_val,
-			 p1_fbc[_camsv2_imgo_].Reg_val);
-		}
-#endif
 			}
 		}
 	} else {
@@ -5190,14 +5087,6 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 						rt_dma);
 					break;
 				}
-#if 0
-				static unsigned int RTBC_DBG_test;
-
-				if (RTBC_DBG_test++ > 3) {
-					RTBC_DBG_test -= 3;
-					ISP_FBC_DUMP(rt_dma, 1, 0, 0, 0);
-				}
-#endif
 /*      copy_from_user()/copy_to_user()
  * might sleep when page fault,
  * it can't use in atomic
@@ -5259,25 +5148,13 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 					flags);
 				IRQ_LOG_PRINTER(irqT, 0, _LOG_DBG);
 
-				for (i = 0; i < ISP_RT_BUF_SIZE; i += 4) {
-					log_err("[rtbc][replace2]error idx-(0x%x/0x%x/0x%x/0x%x)\n",
-						pstRTBuf->
-							ring_buf[rt_dma]
-							.data[i + 0]
-							.bufIdx,
-						pstRTBuf->
-							ring_buf[rt_dma]
-							.data[i + 1]
-							.bufIdx,
-						pstRTBuf->
-							ring_buf[rt_dma]
-							.data[i + 2]
-							.bufIdx,
-						pstRTBuf->
-							ring_buf[rt_dma]
-							.data[i + 3]
-							.bufIdx);
-				}
+		for (i = 0; i < ISP_RT_BUF_SIZE; i += 4) {
+			log_err("[rtbc][replace2]error idx-(0x%x/0x%x/0x%x/0x%x)\n",
+				pstRTBuf->ring_buf[rt_dma].data[i + 0].bufIdx,
+				pstRTBuf->ring_buf[rt_dma].data[i + 1].bufIdx,
+				pstRTBuf->ring_buf[rt_dma].data[i + 2].bufIdx,
+				pstRTBuf->ring_buf[rt_dma].data[i + 3].bufIdx);
+			}
 				kfree((unsigned int *)p1_fbc);
 				kfree(p1_fbc_reg);
 				kfree(p1_dma_addr_reg);
@@ -5380,9 +5257,10 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 		 */
 		spin_lock_irqsave(
 			&(IspInfo.SpinLockIrq[irqT_Lock]), flags);
-		for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
-			if (pstRTBuf->ring_buf[rt_dma].data[i]
-				.base_pAddr == rt_buf_info->base_pAddr) {
+for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
+	if (pstRTBuf->ring_buf[rt_dma].data[
+	i].base_pAddr
+	== rt_buf_info->base_pAddr) {
 		/* log_dbg("[rtbc]dma(%d),old(%d)
 		 *  PA(0x%x)
 		 *  VA(0x%x)",
@@ -5397,16 +5275,13 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 		 */
 #if (HAL3_IPBASE == 1)
 	/* update vAddr for deciding which buffer had been changed to dummy fr*/
-		    pstRTBuf->ring_buf[rt_dma].data[i].base_vAddr =
-				rt_buf_info->base_vAddr;
+		pstRTBuf->ring_buf[rt_dma].data[i].base_vAddr =
+		rt_buf_info->base_vAddr;
 #endif
-				pstRTBuf->ring_buf[rt_dma].data[i]
-					.bFilled =
-					ISP_RTBC_BUF_EMPTY;
-				pstRTBuf->ring_buf[rt_dma].data[i]
-					.image
-					.frm_cnt =
-					_INVALID_FRM_CNT_;
+		pstRTBuf->ring_buf[rt_dma].data[i].bFilled =
+			ISP_RTBC_BUF_EMPTY;
+		pstRTBuf->ring_buf[rt_dma].data[i].image.frm_cnt =
+			_INVALID_FRM_CNT_;
 #ifdef _rtbc_buf_que_2_0_
 				if (pstRTBuf->ring_buf
 					    [rt_dma].empty_count <
@@ -5457,16 +5332,16 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 				pstRTBuf->ring_buf[rt_dma].empty_count++;
 #endif
 	/* spin_unlock_irqrestore(&(IspInfo.
-	 *	SpinLockIrq[irqT]), flags);
+	 * SpinLockIrq[irqT]), flags);
 	 * log_dbg("[rtbc]dma(%d),new(%d)
-	 *	PA(0x%x) VA(0x%x)",
-	 *	rt_dma,i,pstRTBuf->ring_buf[rt_dma].
-	 *	data[i].base_pAddr,pstRTBuf->
-	 *	ring_buf[rt_dma].data[i].base_vAddr);
+	 * PA(0x%x) VA(0x%x)",
+	 * rt_dma,i,pstRTBuf->ring_buf[rt_dma].
+	 * data[i].base_pAddr,pstRTBuf->
+	 * ring_buf[rt_dma].data[i].base_vAddr);
 	 */
 				break;
 			}
-		}
+}
 		if (i == ISP_RT_BUF_SIZE) {
 			for (x = 0; x < ISP_RT_BUF_SIZE; x++)
 				log_dbg("[rtbc]dma(%d),idx(%d) PA(0x%x) VA(0x%llx)",
@@ -5574,19 +5449,15 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 			if (MTRUE ==
 			    pstRTBuf->ring_buf[rt_dma].active) {
 				if (rt_buf_ctrl.ex_data_ptr != 0) {
-					if ((p1_fbc[rt_dma]
-						     .Bits
-						     .FB_NUM ==
-					     p1_fbc[rt_dma]
-						     .Bits
-						     .FBC_CNT) ||
-					    ((p1_fbc[rt_dma]
-						      .Bits
-						      .FB_NUM - 1) ==
-					     p1_fbc[rt_dma]
-						     .Bits
-						     .FBC_CNT)) {
-					mFwRcnt.bLoadBaseAddr
+					if ((p1_fbc[
+					rt_dma].Bits.FB_NUM ==
+					p1_fbc[
+					rt_dma].Bits.FBC_CNT) ||
+					((p1_fbc[
+					rt_dma].Bits.FB_NUM - 1) ==
+					p1_fbc[
+					rt_dma].Bits.FBC_CNT)) {
+						mFwRcnt.bLoadBaseAddr
 							[irqT] = MTRUE;
 					}
 				}
@@ -5748,7 +5619,8 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 	 * directly(%d,%d)",rt_dma,p1_fbc[rt_dma].Bits.
 	 * FB_NUM,p1_fbc[rt_dma].Bits.FBC_CNT);
 	 */
-				IRQ_LOG_KEEPER(irqT, 0, _LOG_DBG,
+				if (IspInfo.DebugMask & ISP_DBG_BUF_CTRL)
+					IRQ_LOG_KEEPER(irqT, 0, _LOG_DBG,
 					"[rtbc_%d][ENQUE] write2Phy directly(%d,%d) ",
 					rt_dma,
 					p1_fbc[rt_dma].Bits.FB_NUM,
@@ -5795,6 +5667,8 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 					ISP_WR32(
 						p1_fbc_reg[rt_dma],
 						p1_fbc[rt_dma].Reg_val);
+					if (IspInfo.DebugMask &
+						ISP_DBG_BUF_CTRL)
 					IRQ_LOG_KEEPER(irqT, 0, _LOG_DBG,
 						" RCNT_INC(dma:0x%x)\n",
 						rt_dma);
@@ -5808,18 +5682,21 @@ static long ISP_Buf_CTRL_FUNC(unsigned long Param)
 					ISP_WR32(
 						p1_fbc_reg[ch_rrzo],
 						p1_fbc[ch_rrzo].Reg_val);
-					IRQ_LOG_KEEPER(
+					if (IspInfo.DebugMask &
+						ISP_DBG_BUF_CTRL) {
+						IRQ_LOG_KEEPER(
 						irqT,
 						0,
 						_LOG_DBG,
 						"RCNT_INC(dma:0x%x)",
 						ch_imgo);
-					IRQ_LOG_KEEPER(
+						IRQ_LOG_KEEPER(
 						irqT,
 						0,
 						_LOG_DBG,
 						"RCNT_INC(dma:0x%x)\n",
 						ch_rrzo);
+					}
 				}
 			}
 		}
@@ -6528,25 +6405,7 @@ LOG_BYPASS:
  */
 /* spin_lock_irqsave(&(IspInfo.SpinLockIrq[irqT_Lock]), flags); */
 
-#if 0
-		pstRTBuf->ring_buf[rt_dma].total_count = 0;
-		pstRTBuf->ring_buf[rt_dma].start = 0;
-		pstRTBuf->ring_buf[rt_dma].empty_count = 0;
-		pstRTBuf->ring_buf[rt_dma].active = 0;
 
-		for (i = 0; i < ISP_RT_BUF_SIZE; i++) {
-			if (pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr ==
-			    rt_buf_info->base_pAddr) {
-				buffer_exist = 1;
-				break;
-			}
-			/*      */
-			if (pstRTBuf->ring_buf[rt_dma].data[i].base_pAddr == 0)
-				break;
-
-
-		}
-#else
 		/* if ((_imgo_ == rt_dma)||(_rrzo_ == rt_dma)||(_imgo_d_
 		 * == rt_dma)||(_rrzo_d_ == rt_dma))
 		 */
@@ -6642,7 +6501,6 @@ LOG_BYPASS:
 		m_LastMNum[rt_dma] = 0;
 #endif
 
-#endif
 		/* spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[irqT_Lock]),
 		 * flags);
 		 */
@@ -6700,11 +6558,6 @@ LOG_BYPASS:
 			}
 		} else {
 			log_err("[rtbc][DMA_EN]:copy_from_user failed");
-			kfree((unsigned int *)p1_fbc);
-			kfree(p1_fbc_reg);
-			kfree(p1_dma_addr_reg);
-			kfree(rt_buf_info);
-			kfree(deque_buf);
 			Ret = -EFAULT;
 		}
 		kfree(array);
@@ -6726,29 +6579,29 @@ EXIT:
 	return Ret;
 }
 
-#if 0
 /*
  *rrzo/imgo/rrzo_d/imgo_d have hw cq,
  *if lost p1 done, need to add start index inorder to     match HW CQ
  *camsv have no hw cq, it will refer to WCNT at SOF.
  *WCNT have no change when no p1_done, so start index no need to change.
  */
-static signed int ISP_LostP1Done_ErrHandle(unsigned int dma)
-{
-	switch (dma) {
-	case _imgo_:
-	case _rrzo_:
-	case _imgo_d_:
-	case _rrzo_d_:
-		pstRTBuf->ring_buf[dma].start++;
-		pstRTBuf->ring_buf[dma].start =
-	pstRTBuf->ring_buf[dma].start % pstRTBuf->ring_buf[dma].total_count;
-		break;
-	default:
-		break;
-	}
-}
-#endif
+/* static signed int ISP_LostP1Done_ErrHandle(unsigned int dma)
+ * {
+ * switch (dma) {
+ * case _imgo_:
+ * case _rrzo_:
+ * case _imgo_d_:
+ * case _rrzo_d_:
+ * pstRTBuf->ring_buf[dma].start++;
+ * pstRTBuf->ring_buf[dma].start =
+ * pstRTBuf->ring_buf[dma].start % pstRTBuf->ring_buf[dma].total_count;
+ * break;
+ * default:
+ * break;
+ * }
+ * }
+ */
+
 /* mark the     behavior of     reading FBC     at local. to prevent hw
  * interruptting duing sw isr flow.
  * above behavior will make     FBC     write-buffer-patch fail at p1_done
@@ -6813,16 +6666,6 @@ static signed int ISP_SOF_Buf_Get(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 	}
 
 /*      */
-#if 0 /* this can't be trusted , because rcnt_in is pull high at sof */
-	/* No drop */
-	if (imgo_fbc.Bits.FB_NUM != imgo_fbc.Bits.FBC_CNT) {
-		bDrop = 0;
-	} else {
-		/* dropped */
-		bDrop = 1;
-	}
-#else
-#endif
 /*      */
 /* if(IspInfo.DebugMask & ISP_DBG_INT_2) { */
 /* IRQ_LOG_KEEPER(irqT,m_CurrentPPB,_LOG_INF,"[rtbc]dropCnt(%d)\n",
@@ -7140,29 +6983,6 @@ static signed int ISP_SOF_Buf_Get(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 				(ISP_RD32(ISP_INNER_REG_ADDR_RRZO_YSIZE) &
 				 0x1FFF) +
 				1;
-
-#if 0
-#ifdef _MAGIC_NUM_ERR_HANDLING_
-		log_err("[rtbc][sof0][m_num]:fc(0x%x),m0(0x%x),rrz_src(%d,%d)",
-		pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].image.frm_cnt,
-		pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].image.m_num_0,
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].rrzInfo.srcW,
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].rrzInfo.srcH);
-#endif
-
-if (IspInfo.DebugMask & ISP_DBG_INT_2) {
-	IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_DBG,
-		       "[rtbc]TStamp(%d.%06d),curr(%d),pa(0x%x/0x%x),cq0c(0x%x)\n",
-		       pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].
-		       timeStampS,
-		       pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].
-		       timeStampUs, imgo_idx,
-		       pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].
-		       base_pAddr,
-		       pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].
-		       base_pAddr, ISP_RD32(ISP_ADDR + 0xB4));
-}
-#endif
 		}
 #if (ISP_RAW_D_SUPPORT == 1)
 		else {
@@ -7336,29 +7156,6 @@ if (IspInfo.DebugMask & ISP_DBG_INT_2) {
 				 0x1FFF) +
 				1;
 /*      */
-
-#if 0
-#ifdef _MAGIC_NUM_ERR_HANDLING_
-	log_err("[rtbc][sof0][m_num]:fc(0x%x),m0(0x%x),rrz_src(%d,%d)",
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].image.frm_cnt,
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].image.m_num_0,
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].rrzInfo.srcW,
-		pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].rrzInfo.srcH);
-#endif
-
-if (IspInfo.DebugMask & ISP_DBG_INT_2) {
-IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF,
-	       "[rtbc]TStamp(%d.%06d),curr(%d),pa(0x%x/0x%x),cq0c(0x%x)\n",
-	       pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].
-	       timeStampS,
-	       pstRTBuf->ring_buf[ch_imgo].data[imgo_idx].
-	       timeStampUs, imgo_idx,
-	       pstRTBuf->ring_buf[ch_imgo].data[rrzo_idx].
-	       base_pAddr,
-	       pstRTBuf->ring_buf[ch_rrzo].data[rrzo_idx].
-	       base_pAddr, ISP_RD32(ISP_ADDR + 0xB4));
-}
-#endif
 		}
 #endif
 		/*      */
@@ -7418,15 +7215,6 @@ static signed int ISP_CAMSV_SOF_Buf_Get(unsigned int dma,
 		pstRTBuf->ring_buf[dma].start = camsv_fbc.Bits.WCNT - 1;
 		g1stSof[irqT] = MFALSE;
 	}
-#if 0 /*     this can't be trusted , because rcnt_in is pull high at sof */
-	if (camsv_fbc.Bits.FB_NUM != camsv_fbc.Bits.FBC_CNT)
-		bDrop = 0;
-	else
-		bDrop = 1;
-
-
-#else
-#endif
 
 	if (IspInfo.DebugMask & ISP_DBG_INT_2)
 		IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF,
@@ -7438,6 +7226,7 @@ static signed int ISP_CAMSV_SOF_Buf_Get(unsigned int dma,
 			IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_ERR,
 				       "sv%d overlap prv(0x%x) = Cur(0x%x)\n",
 				       dma, PrvAddr[out], curr_pa);
+
 		/* ISP_DumpReg(); */
 
 		PrvAddr[out] = curr_pa;
@@ -7613,9 +7402,7 @@ static signed int ISP_CAMSV_DONE_Buf_Time(unsigned int dma,
 			pstRTBuf->ring_buf[dma].img_cnt = sof_count[out];
 
 			if (g1stSof[irqT] == MTRUE)
-				log_err("Done&&Sof receive at the same time	in 1st f\n");
-
-
+				log_err("Done&&Sof receive at the same time in 1st f\n");
 			break;
 		}
 		if (IspInfo.DebugMask & ISP_DBG_INT_2) {
@@ -7630,18 +7417,6 @@ static signed int ISP_CAMSV_DONE_Buf_Time(unsigned int dma,
 		/* curr = (curr+1)%pstRTBuf->ring_buf[dma].total_count;
 		 */
 		break;
-#if 0
-if (++loopCount > pstRTBuf->ring_buf[dma].total_count) {
-	IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_ERR,
-		       "sv%d:find	no empty buf in	total_count(%d)\n", dma,
-		       pstRTBuf->ring_buf[dma].total_count);
-	break;
-} else {
-	IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF,
-		       "sv%d:buf is not empty	for	current	p1_done\n",
-									dma);
-}
-#endif
 	}
 
 	/*      */
@@ -7673,7 +7448,7 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 				unsigned long long sec, unsigned long usec)
 {
 	int i, k, m;
-	int i_dma;
+	unsigned int i_dma;
 	unsigned int curr;
 	/* unsigned     int     reg_fbc; */
 	/* unsigned int reg_val = 0; */
@@ -7683,7 +7458,7 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 	union CQ_RTBC_FBC _dma_cur_fbc;
 	unsigned int _working_dma = 0;
 #ifdef _rtbc_buf_que_2_0_
-	/* for isr cb timing shift err hanlde */
+	/* for isr cb timing shift err handle */
 	unsigned int shiftT = 0;
 	unsigned int out = 0;
 #endif
@@ -7786,22 +7561,9 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 						"[rtbc][DONE]:dma(%d)buf num empty,start(%d)\n",
 						i_dma, pstRTBuf->ring_buf[i_dma]
 							       .start);
-
 				/*      */
 				continue;
 			}
-#if 0
-		/* once if buffer put into queue between SOF and ISP_DONE. */
-		if (pstRTBuf->ring_buf[i_dma].active == MFALSE) {
-			/*      */
-			if (IspInfo.DebugMask & ISP_DBG_INT_2)
-				log_dbg("[rtbc][DONE] ERROR: missing SOF ");
-
-
-			/*      */
-			continue;
-		}
-#endif
 			curr = pstRTBuf->ring_buf[i_dma].start;
 			/* unsigned int loopCount = 0; */
 			while (1) {
@@ -7835,45 +7597,29 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 					pstRTBuf->ring_buf[i_dma].empty_count--;
 					/*      */
 					if (g1stSof[irqT] == MTRUE)
-						log_err("Done&&Sof receive at the same time	in 1st f(%d)\n",
+						log_err("Done&&Sof receive at the same time in 1st f(%d)\n",
 							i_dma);
-
 					break;
 				}
 				if (1) {
 			/* (IspInfo.DebugMask & ISP_DBG_INT_2) { */
-					for (m = 0;
-						m <
-						     ISP_RT_BUF_SIZE;) {
-						log_err("dma_%d,cur_%d,bFilled_%d != EMPTY(%d %d %d	%d)\n",
+					for (m = 0; m < ISP_RT_BUF_SIZE; ) {
+						log_err("dma_%d,cur_%d,bFilled_%d != EMPTY(%d %d %d %d)\n",
 							i_dma, curr,
-							pstRTBuf
-								->ring_buf
-									[i_dma]
+							pstRTBuf->ring_buf[i_dma]
 								.data[curr]
 								.bFilled,
-							pstRTBuf
-								->ring_buf
-									[i_dma]
+							pstRTBuf->ring_buf[i_dma]
 								.data[m]
 								.bFilled,
-							pstRTBuf
-								->ring_buf
-									[i_dma]
-								.data[m +
-								      1]
+							pstRTBuf->ring_buf[i_dma]
+								.data[m + 1]
 								.bFilled,
-							pstRTBuf
-								->ring_buf
-									[i_dma]
-								.data[m +
-								      2]
+							pstRTBuf->ring_buf[i_dma]
+								.data[m + 2]
 								.bFilled,
-							pstRTBuf
-								->ring_buf
-									[i_dma]
-								.data[m +
-								      3]
+							pstRTBuf->ring_buf[i_dma]
+								.data[m + 3]
 								.bFilled);
 						m = m + 4;
 					}
@@ -7883,36 +7629,7 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 			/* (curr+1)%pstRTBuf->ring_buf[i_dma].total_count;
 			 */
 				break;
-#if 0
-		loopCount++;
-		if (loopCount > pstRTBuf->ring_buf[i_dma].total_count) {
-			log_err
-			("Can't find	empty dma(%d) buf in total_count(%d)",
-			 i_dma, pstRTBuf->ring_buf[i_dma].total_count);
-			break;
-		}
-#endif
 			}
-#if 0
-	/* enable fbc to stall DMA */
-	if (pstRTBuf->ring_buf[i_dma].empty_count == 0) {
-		if (_imgo_ == i_dma) {
-			reg_val = ISP_RD32(ISP_REG_ADDR_IMGO_FBC);
-			reg_val |= 0x4000;
-			/* ISP_WR32(ISP_REG_ADDR_IMGO_FBC,reg_val); */
-		} else {
-			reg_val = ISP_RD32(ISP_REG_ADDR_IMGO_D_FBC);
-			reg_val |= 0x4000;
-			/* ISP_WR32(ISP_REG_ADDR_IMGO_D_FBC,reg_val); */
-		}
-		/*      */
-		if (IspInfo.DebugMask & ISP_DBG_INT_2)
-			IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF,
-				       "[rtbc][DONE]:dma(%d),en fbc(0x%x)	stalled	DMA	out",
-				       i_dma, ISP_RD32(reg_fbc));
-
-	}
-#endif
 			/*      */
 			if (IspInfo.DebugMask & ISP_DBG_INT_2) {
 				IRQ_LOG_KEEPER(
@@ -7921,16 +7638,6 @@ static signed int ISP_DONE_Buf_Time(enum eISPIrq irqT, union CQ_RTBC_FBC *pFbc,
 					i_dma, pstRTBuf->ring_buf[i_dma].start,
 					pstRTBuf->ring_buf[i_dma].empty_count);
 			}
-#if 0 /* time stamp move to sof     */
-/*      */
-pstRTBuf->ring_buf[i_dma].data[curr].timeStampS = sec;
-pstRTBuf->ring_buf[i_dma].data[curr].timeStampUs = usec;
-/*      */
-if (IspInfo.DebugMask & ISP_DBG_INT_2)
-	log_dbg("[rtbc][DONE]:dma(%d),curr(%d),sec(%lld),usec(%ld) ", i_dma,
-		curr, sec, usec);
-
-#endif
 			/*      */
 			DMA_TRANS(i_dma, out);
 			pstRTBuf->ring_buf[i_dma].img_cnt = sof_count[out];
@@ -7963,12 +7670,10 @@ if (IspInfo.DebugMask & ISP_DBG_INT_2)
  * pstRTBuf->ring_buf[_rrzo_].data[1].bFilled,
  * pstRTBuf->ring_buf[_rrzo_].data[2].bFilled);
  */
-#if 0
-	if (IspInfo.DebugMask & ISP_DBG_INT_2)
-		IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF, "-:[rtbc]");
 
+/* if (IspInfo.DebugMask & ISP_DBG_INT_2) */
+		/* IRQ_LOG_KEEPER(irqT, m_CurrentPPB, _LOG_INF, "-:[rtbc]"); */
 
-#endif
 	/*      */
 	pstRTBuf->state = ISP_RTBC_STATE_DONE;
 	/* spin_unlock_irqrestore(&(IspInfo.SpinLockRTBC),g_Flash_SpinLock); */
@@ -8094,22 +7799,22 @@ static signed int ISP_ED_BufQue_Update_GPtr(int listTag)
 /*******************************************************************************
  *
  ******************************************************************************/
-#if 0 /* disable it to avoid build warning */
-static signed int ISP_ED_BufQue_Set_FailNode(
-			enum ISP_ED_BUF_STATE_ENUM failType, signed int idx)
-{
-	signed int ret = 0;
-
-	spin_lock(&(SpinLockEDBufQueList));
-	/* [1]set fail type */
-	P2_EDBUF_RingList[idx].bufSts = failType;
-
-	/* [2]update global pointer */
-	ISP_ED_BufQue_Update_GPtr(P2_EDBUF_RLIST_TAG);
-	spin_unlock(&(SpinLockEDBufQueList));
-	return ret;
-}
-#endif
+/* disable it to avoid build warning */
+/* static signed int ISP_ED_BufQue_Set_FailNode(
+ * enum ISP_ED_BUF_STATE_ENUM failType, signed int idx)
+ * {
+ * signed int ret = 0;
+ *
+ * spin_lock(&(SpinLockEDBufQueList));
+ * [1]set fail type
+ * P2_EDBUF_RingList[idx].bufSts = failType;
+ *
+ * [2]update global pointer
+ * ISP_ED_BufQue_Update_GPtr(P2_EDBUF_RLIST_TAG);
+ * spin_unlock(&(SpinLockEDBufQueList));
+ * return ret;
+ * }
+ */
 
 /*******************************************************************************
  *
@@ -8134,7 +7839,7 @@ static signed int ISP_ED_BufQue_Erase(signed int idx, int listTag)
 		P2_EDBUF_MgrList[idx].p2Scenario = -1;
 		/* [2] update first     index */
 		if (P2_EDBUF_MgrList[tmpIdx].p2dupCQIdx == -1) {
-			/* traverse     count needed, cuz user may erase the
+			/* traverse count needed, cuz user may erase the
 			 * element
 			 * but not the one at first idx(pip or vss scenario)
 			 */
@@ -8183,7 +7888,7 @@ static signed int ISP_ED_BufQue_Erase(signed int idx, int listTag)
 		EDBufQueRemainNodeCnt--;
 		/* [2]update first index */
 		if (P2_EDBUF_RingList[tmpIdx].bufSts == ISP_ED_BUF_STATE_NONE) {
-			/* traverse     count needed, cuz user may erase the */
+			/* traverse count needed, cuz user may erase the */
 			/* element but not the one at first idx */
 			if (P2_EDBUF_RList_FirstBufIdx <=
 			    P2_EDBUF_RList_LastBufIdx) {
@@ -8194,7 +7899,7 @@ static signed int ISP_ED_BufQue_Erase(signed int idx, int listTag)
 				      P2_EDBUF_RList_FirstBufIdx;
 				cnt += P2_EDBUF_RList_LastBufIdx;
 			}
-			/* to find the newest first     lindex */
+			/* to find the newest first lindex */
 			do {
 				tmpIdx = (tmpIdx + 1) %
 					 _MAX_SUPPORT_P2_FRAME_NUM_;
@@ -8258,28 +7963,28 @@ static signed int ISP_ED_BufQue_Get_FirstMatBuf(
 				}
 			} else {
 				for (i = P2_EDBUF_MList_FirstBufIdx;
-					 i < _MAX_SUPPORT_P2_PACKAGE_NUM_;
-					 i++) {
+				i < _MAX_SUPPORT_P2_PACKAGE_NUM_;
+				 i++) {
 					if (compareMgrNodeLossely(
-						 P2_EDBUF_MgrList[i], param)) {
+						P2_EDBUF_MgrList[i], param)) {
 						idx = i;
 						break;
 					}
 				}
-				if (idx != -1) {
-					i = 0;/*get in the first for loop */
-				} else {
-					for (i = 0;
-						 i <= P2_EDBUF_MList_LastBufIdx;
-						 i++) {
+			if (idx != -1) {
+				i = 0;/*get in the first for loop */
+			} else {
+				for (i = 0;
+				i <= P2_EDBUF_MList_LastBufIdx;
+				 i++) {
 					if (compareMgrNodeLossely(
-						 P2_EDBUF_MgrList[i],
-						 param)) {
+					 P2_EDBUF_MgrList[i],
+					 param)) {
 						idx = i;
 						break;
 					}
-					}
 				}
+			}
 			}
 		} else { /* for buffer node deque done notify */
 			if (P2_EDBUF_MList_FirstBufIdx
@@ -8402,23 +8107,6 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 			log_err("p2	ring buffer	list is	full, enque	Fail.");
 			ret = -EFAULT;
 			return ret;
-		}
-
-		if (P2_EDBUF_MList_LastBufIdx != -1) {
-#if 0
-			IRQ_LOG_KEEPER(_CAMSV_D_IRQ, 0, _LOG_DBG,
-		       "pD(%d_0x%x) MF/L(%d_%d,%d),(%d,%d), RF/C/L(%d,%d,%d),(%d,%d,%d),dCq(%d)/Bq(%d)\n",
-		       param.processID, param.callerID, param.frameNum,
-		       P2_EDBUF_MList_FirstBufIdx, P2_EDBUF_MList_LastBufIdx,
-		       P2_EDBUF_MgrList[P2_EDBUF_MList_FirstBufIdx].p2dupCQIdx,
-		       P2_EDBUF_MgrList[P2_EDBUF_MList_LastBufIdx].p2dupCQIdx,
-		       P2_EDBUF_RList_FirstBufIdx, P2_EDBUF_RList_CurBufIdx,
-		       P2_EDBUF_RList_LastBufIdx,
-		       P2_EDBUF_RingList[P2_EDBUF_RList_FirstBufIdx].bufSts,
-		       P2_EDBUF_RingList[P2_EDBUF_RList_CurBufIdx].bufSts,
-		       P2_EDBUF_RingList[P2_EDBUF_RList_LastBufIdx].bufSts,
-		       param.p2dupCQIdx, param.p2burstQIdx);
-#endif
 		}
 		/* [2] add new element to the last of the list */
 		if (P2_EDBUF_RList_FirstBufIdx ==
@@ -8631,7 +8319,9 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 			ret = -EFAULT;
 			return ret;
 		}
+
 		P2_EDBUF_MgrList[idx].dequedNum++;
+
 		/* [3]update global     pointer */
 		ISP_ED_BufQue_Update_GPtr(P2_EDBUF_RLIST_TAG);
 		/* [4]erase     node in ring buffer     list */
@@ -8729,7 +8419,7 @@ static signed int ISP_ED_BufQue_CTRL_FUNC(struct ISP_ED_BUFQUE_STRUCT param)
 	}
 	return ret;
 }
-
+#ifndef EP_MARK_MMDVFS
 static int ISP_SetPMQOS(unsigned int cmd, unsigned int module)
 {
 	#define bit 8
@@ -8763,7 +8453,7 @@ static int ISP_SetPMQOS(unsigned int cmd, unsigned int module)
 	}
 
 	if (G_PM_QOS[module].upd_flag && G_PM_QOS[module].sof_flag) {
-		pm_qos_update_request(&camsys_qos_request[module], bw_cal);
+		mtk_pm_qos_update_request(&camsys_qos_request[module], bw_cal);
 		G_PM_QOS[module].sof_flag = MFALSE;
 		G_PM_QOS[module].upd_flag = MFALSE;
 	}
@@ -8778,9 +8468,10 @@ static int ISP_SetPMQOS(unsigned int cmd, unsigned int module)
 	}
 	return Ret;
 }
-
+#endif
 static bool ISP_PM_QOS_CTRL_FUNC(unsigned int bIsOn, unsigned int path)
 {
+#ifndef EP_MARK_MMDVFS
 	signed int Ret = 0;
 	static int bw_request[ISP_PASS1_PATH_TYPE_AMOUNT];
 
@@ -8791,17 +8482,19 @@ static bool ISP_PM_QOS_CTRL_FUNC(unsigned int bIsOn, unsigned int path)
 	}
 	if (bIsOn == 1) {
 		if (++bw_request[path] == 1) {
-			pm_qos_add_request(&camsys_qos_request[path],
-			PM_QOS_MM_MEMORY_BANDWIDTH, PM_QOS_DEFAULT_VALUE);
+			mtk_pm_qos_add_request(&camsys_qos_request[path],
+				MTK_PM_QOS_MEMORY_BANDWIDTH,
+				MTK_PM_QOS_MEMORY_BANDWIDTH_DEFAULT_VALUE);
 		}
 		Ret = ISP_SetPMQOS(bIsOn, path);
 	} else {
 		if (bw_request[path] == 0)
 			return MFALSE;
 		Ret = ISP_SetPMQOS(bIsOn, path);
-		pm_qos_remove_request(&camsys_qos_request[path]);
+		mtk_pm_qos_remove_request(&camsys_qos_request[path]);
 		bw_request[path] = 0;
 	}
+#endif
 	return MTRUE;
 }
 
@@ -8886,6 +8579,9 @@ static signed int ISP_REGISTER_IRQ_USERKEY(char *userName)
 							.userName,
 						m_UserName,
 						USERKEY_STR_LEN - 1);
+					IrqUserKey_UserInfo[i].userName
+						[sizeof(IrqUserKey_UserInfo[i]
+						.userName)-1] = '\0';
 					IrqUserKey_UserInfo[i].userKey =
 						FirstUnusedIrqUserKey;
 					key = FirstUnusedIrqUserKey;
@@ -8944,7 +8640,7 @@ static signed int ISP_REGISTER_IRQ_USERKEY(char *userName)
 static signed int ISP_MARK_IRQ(struct ISP_WAIT_IRQ_STRUCT irqinfo)
 {
 	enum eISPIrq eIrq = _IRQ;
-	int idx;
+	unsigned int idx;
 	unsigned long long sec = 0;
 	unsigned long usec = 0;
 	unsigned long flags;
@@ -8993,11 +8689,11 @@ static signed int ISP_MARK_IRQ(struct ISP_WAIT_IRQ_STRUCT irqinfo)
 
 	spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
 	IspInfo.IrqInfo.MarkedTime_usec[irqinfo.UserInfo.UserKey]
-				       [irqinfo.UserInfo.Type][idx] =
-		(unsigned int)usec;
+				       [irqinfo.UserInfo.Type]
+				       [idx] = (unsigned int)usec;
 	IspInfo.IrqInfo.MarkedTime_sec[irqinfo.UserInfo.UserKey]
-				      [irqinfo.UserInfo.Type][idx] =
-		(unsigned int)sec;
+				      [irqinfo.UserInfo.Type]
+				      [idx] = (unsigned int)sec;
 	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
 
 	/* 3. clear     passed by signal count */
@@ -9026,7 +8722,7 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 
 	unsigned long long sec = 0;
 	unsigned long usec = 0;
-	int idx;
+	unsigned int idx = 0;
 
 	enum eISPIrq eIrq = _IRQ;
 
@@ -9069,47 +8765,54 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 	}
 
 	spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
+
+
 	if (irqinfo->UserInfo.Status &
 	    IspInfo.IrqInfo.MarkedFlag[irqinfo->UserInfo.UserKey]
 				      [irqinfo->UserInfo.Type]) {
+
 		/*      */
 		irqinfo->TimeInfo.passedbySigcnt =
 			IspInfo.IrqInfo
 				.PassedBySigCnt[irqinfo->UserInfo.UserKey]
-					       [irqinfo->UserInfo.Type][idx];
+						[irqinfo->UserInfo.Type][idx];
 		/*      */
 		irqinfo->TimeInfo.tMark2WaitSig_usec =
 			(time_ready2return.tv_usec -
-			 IspInfo.IrqInfo
-				 .MarkedTime_usec[irqinfo->UserInfo.UserKey]
-						 [irqinfo->UserInfo.Type][idx]);
+			IspInfo.IrqInfo
+				.MarkedTime_usec[irqinfo->UserInfo.UserKey]
+						[irqinfo->UserInfo.Type][idx]);
 		irqinfo->TimeInfo.tMark2WaitSig_sec =
 			(time_ready2return.tv_sec -
-			 IspInfo.IrqInfo
-				 .MarkedTime_sec[irqinfo->UserInfo.UserKey]
-						[irqinfo->UserInfo.Type][idx]);
+			IspInfo.IrqInfo
+				.MarkedTime_sec[irqinfo->UserInfo.UserKey]
+					[irqinfo->UserInfo.Type][idx]);
 		if ((int)(irqinfo->TimeInfo.tMark2WaitSig_usec) < 0) {
 			irqinfo->TimeInfo.tMark2WaitSig_sec =
 				irqinfo->TimeInfo.tMark2WaitSig_sec - 1;
 
 			if ((int)(irqinfo->TimeInfo.tMark2WaitSig_sec) < 0)
 				irqinfo->TimeInfo.tMark2WaitSig_sec = 0;
-
-
 			irqinfo->TimeInfo.tMark2WaitSig_usec =
 				1 * 1000000 +
 				irqinfo->TimeInfo.tMark2WaitSig_usec;
 		}
 		/*      */
 		if (irqinfo->TimeInfo.passedbySigcnt > 0) {
-			irqinfo->TimeInfo.tLastSig2GetSig_usec =
-				(time_ready2return.tv_usec -
-				 IspInfo.IrqInfo.LastestSigTime_usec
-					 [irqinfo->UserInfo.Type][idx]);
-			irqinfo->TimeInfo.tLastSig2GetSig_sec =
-				(time_ready2return.tv_sec -
-				 IspInfo.IrqInfo.LastestSigTime_sec
-					 [irqinfo->UserInfo.Type][idx]);
+			if ((irqinfo->UserInfo.Type >= 0) &&
+				(irqinfo->UserInfo.Type < ISP_IRQ_TYPE_AMOUNT) &&
+				(idx >= 0) &&
+				(idx < 32)) {
+				irqinfo->TimeInfo.tLastSig2GetSig_usec =
+					(time_ready2return.tv_usec -
+					 IspInfo.IrqInfo.LastestSigTime_usec
+						 [irqinfo->UserInfo.Type][idx]);
+
+				irqinfo->TimeInfo.tLastSig2GetSig_sec =
+					(time_ready2return.tv_sec -
+					 IspInfo.IrqInfo.LastestSigTime_sec
+						 [irqinfo->UserInfo.Type][idx]);
+			}
 			if ((int)(irqinfo->TimeInfo.tLastSig2GetSig_usec) < 0) {
 				irqinfo->TimeInfo.tLastSig2GetSig_sec =
 					irqinfo->TimeInfo.tLastSig2GetSig_sec -
@@ -9137,19 +8840,25 @@ static signed int ISP_GET_MARKtoQEURY_TIME(struct ISP_WAIT_IRQ_STRUCT *irqinfo)
 		Ret = -EFAULT;
 	}
 	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
+	if ((irqinfo->UserInfo.Type < 0) || (irqinfo->UserInfo.Type >= ISP_IRQ_TYPE_AMOUNT) ||
+		(idx < 0) || (idx >= 32)) {
+		log_err("Error: invalid index");
+		Ret = -EFAULT;
+		return Ret;
+	}
 	pr_info("[%s] user/type/idx(%d/%d/%d),mark sec/usec (%d/%d), irq sec/usec (%d/%d),query sec/usec(%d/%d),sig(%d)\n",
 		__func__,
 		irqinfo->UserInfo.UserKey, irqinfo->UserInfo.Type, idx,
 		IspInfo.IrqInfo.MarkedTime_sec[irqinfo->UserInfo.UserKey]
-					      [irqinfo->UserInfo.Type][idx],
+						[irqinfo->UserInfo.Type][idx],
 		IspInfo.IrqInfo.MarkedTime_usec[irqinfo->UserInfo.UserKey]
-					       [irqinfo->UserInfo.Type][idx],
+						[irqinfo->UserInfo.Type][idx],
 		IspInfo.IrqInfo.LastestSigTime_sec[irqinfo->UserInfo.Type][idx],
 		IspInfo.IrqInfo
 			.LastestSigTime_usec[irqinfo->UserInfo.Type][idx],
 		(int)time_ready2return.tv_sec, (int)time_ready2return.tv_usec,
 		IspInfo.IrqInfo.PassedBySigCnt[irqinfo->UserInfo.UserKey]
-					      [irqinfo->UserInfo.Type][idx]);
+						[irqinfo->UserInfo.Type][idx]);
 	return Ret;
 }
 
@@ -9288,15 +8997,25 @@ static signed int ISP_WaitIrq(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 		eIrq = _IRQ;
 		break;
 	}
-
+	if ((WaitIrq->UserNumber < 0) ||
+	    (WaitIrq->UserNumber >= IRQ_USER_NUM_MAX)) {
+		log_err("[Error] %s: unsupported UserName\n", __func__);
+		return -EFAULT;
+	}
+	if ((WaitIrq->Type < 0) ||
+	    (WaitIrq->Type >= ISP_IRQ_TYPE_AMOUNT)) {
+		log_err("[Error] %s: unsupported UserName\n", __func__);
+		return -EFAULT;
+	}
 	if (WaitIrq->Clear == ISP_IRQ_CLEAR_WAIT) {
 		spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
 		if (IspInfo.IrqInfo.Status[WaitIrq->UserNumber][WaitIrq->Type] &
-		    WaitIrq->Status) {
-	/* log_dbg("WARNING: Clear(%d), Type(%d):
-	 *   IrqStatus(0x%08X)     has     been cleared",
-	 *   WaitIrq->Clear,WaitIrq->Type,IspInfo.IrqInfo.Status[WaitIrq->Type]
-	 *   & WaitIrq->Status);
+			WaitIrq->Status) {
+	/*
+	 * log_dbg("WARNING: Clear(%d), Type(%d):
+	 *	   IrqStatus(0x%08X)     has     been cleared",
+	 *	   WaitIrq->Clear,WaitIrq->Type,IspInfo.IrqInfo.Status[WaitIrq->Type]
+	 *	   & WaitIrq->Status);
 	 */
 			IspInfo.IrqInfo
 				.Status[WaitIrq->UserNumber][WaitIrq->Type] &=
@@ -9305,19 +9024,21 @@ static signed int ISP_WaitIrq(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 		spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
 	} else if (WaitIrq->Clear == ISP_IRQ_CLEAR_ALL) {
 		spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
-	/* log_dbg("WARNING: Clear(%d), Type(%d): IrqStatus(0x%08X)
-	 *   has     been cleared",
-	 *   WaitIrq->Clear,WaitIrq->Type,
-	 *   IspInfo.IrqInfo.Status[WaitIrq->Type]);
+	/*
+	 * log_dbg("WARNING: Clear(%d), Type(%d): IrqStatus(0x%08X)
+	 *	   has     been cleared",
+	 *	   WaitIrq->Clear,WaitIrq->Type,
+	 *	   IspInfo.IrqInfo.Status[WaitIrq->Type]);
 	 */
 		IspInfo.IrqInfo.Status[WaitIrq->UserNumber][WaitIrq->Type] = 0;
 		spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
 	} else if (WaitIrq->Clear == ISP_IRQ_CLEAR_STATUS) {
 		spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
-	/* log_dbg("WARNING: Clear(%d), Type(%d): IrqStatus(0x%08X)
-	 *   has     been cleared",
-	 *   WaitIrq->Clear,WaitIrq->Type,
-	 *   IspInfo.IrqInfo.Status[WaitIrq->Type]);
+	/*
+	 * log_dbg("WARNING: Clear(%d), Type(%d): IrqStatus(0x%08X)
+	 *	   has     been cleared",
+	 *	   WaitIrq->Clear,WaitIrq->Type,
+	 *	   IspInfo.IrqInfo.Status[WaitIrq->Type]);
 	 */
 		IspInfo.IrqInfo.Status[WaitIrq->UserNumber][WaitIrq->Type] &=
 			(~WaitIrq->Status);
@@ -9345,12 +9066,11 @@ static signed int ISP_WaitIrq(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 	if (Timeout == 0) {
 		spin_lock_irqsave(&(IspInfo.SpinLockIrq[eIrq]), flags);
 		log_err("v1 ERR WaitIrq Timeout Clear(%d), Type(%d), IrqStatus(0x%08X), WaitStatus(0x%08X), Timeout(%d),user(%d)",
-			WaitIrq->Clear, WaitIrq->Type,
-			IspInfo.IrqInfo
-				.Status[WaitIrq->UserNumber][WaitIrq->Type],
-			WaitIrq->Status, WaitIrq->Timeout, WaitIrq->UserNumber);
+		WaitIrq->Clear, WaitIrq->Type,
+		IspInfo.IrqInfo
+			.Status[WaitIrq->UserNumber][WaitIrq->Type],
+		WaitIrq->Status, WaitIrq->Timeout, WaitIrq->UserNumber);
 		spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
-
 		if (WaitIrq->bDumpReg ||
 		    (WaitIrq->UserNumber == ISP_IRQ_USER_3A) ||
 		    (WaitIrq->UserNumber == ISP_IRQ_USER_MW)) {
@@ -9797,63 +9517,69 @@ static signed int ISP_WaitIrq_v3(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 	if (WaitIrq->UserInfo.Status &
 	    IspInfo.IrqInfo.MarkedFlag[WaitIrq->UserInfo.UserKey]
 				      [WaitIrq->UserInfo.Type]) {
-		WaitIrq->TimeInfo.tMark2WaitSig_usec =
-			(time_getrequest.tv_usec -
-			 IspInfo.IrqInfo
-				 .MarkedTime_usec[WaitIrq->UserInfo.UserKey]
-						 [WaitIrq->UserInfo.Type][idx]);
-		WaitIrq->TimeInfo.tMark2WaitSig_sec =
-			(time_getrequest.tv_sec -
-			 IspInfo.IrqInfo
-				 .MarkedTime_sec[WaitIrq->UserInfo.UserKey]
-						[WaitIrq->UserInfo.Type][idx]);
-		if ((int)(WaitIrq->TimeInfo.tMark2WaitSig_usec) < 0) {
-			WaitIrq->TimeInfo.tMark2WaitSig_sec =
-				WaitIrq->TimeInfo.tMark2WaitSig_sec - 1;
-
-			if ((int)(WaitIrq->TimeInfo.tMark2WaitSig_sec) < 0)
-				WaitIrq->TimeInfo.tMark2WaitSig_sec = 0;
-
-
+		if ((WaitIrq->UserInfo.UserKey >= 0) &&
+			(WaitIrq->UserInfo.UserKey < IRQ_USER_NUM_MAX) &&
+			(WaitIrq->UserInfo.Type >= 0) &&
+			(WaitIrq->UserInfo.Type < ISP_IRQ_TYPE_AMOUNT) &&
+			(idx >= 0) &&
+			(idx < 32)) {
 			WaitIrq->TimeInfo.tMark2WaitSig_usec =
-				1 * 1000000 +
-				WaitIrq->TimeInfo.tMark2WaitSig_usec;
-		}
-		/*      */
-		WaitIrq->TimeInfo.tLastSig2GetSig_usec =
-			(time_ready2return.tv_usec -
-			 IspInfo.IrqInfo
-				 .LastestSigTime_usec[WaitIrq->UserInfo.Type]
-						     [idx]);
-		WaitIrq->TimeInfo.tLastSig2GetSig_sec =
-			(time_ready2return.tv_sec -
-			 IspInfo.IrqInfo
-				 .LastestSigTime_sec[WaitIrq->UserInfo.Type]
-						    [idx]);
-		if ((int)(WaitIrq->TimeInfo.tLastSig2GetSig_usec) < 0) {
-			WaitIrq->TimeInfo.tLastSig2GetSig_sec =
-				WaitIrq->TimeInfo.tLastSig2GetSig_sec - 1;
+				(time_getrequest.tv_usec -
+				 IspInfo.IrqInfo
+					 .MarkedTime_usec[WaitIrq->UserInfo.UserKey]
+							 [WaitIrq->UserInfo.Type][idx]);
+			WaitIrq->TimeInfo.tMark2WaitSig_sec =
+				(time_getrequest.tv_sec -
+				 IspInfo.IrqInfo
+					 .MarkedTime_sec[WaitIrq->UserInfo.UserKey]
+							[WaitIrq->UserInfo.Type][idx]);
+			if ((int)(WaitIrq->TimeInfo.tMark2WaitSig_usec) < 0) {
+				WaitIrq->TimeInfo.tMark2WaitSig_sec =
+					WaitIrq->TimeInfo.tMark2WaitSig_sec - 1;
 
-			if ((int)(WaitIrq->TimeInfo.tLastSig2GetSig_sec) < 0)
-				WaitIrq->TimeInfo.tLastSig2GetSig_sec = 0;
+				if ((int)(WaitIrq->TimeInfo.tMark2WaitSig_sec) < 0)
+					WaitIrq->TimeInfo.tMark2WaitSig_sec = 0;
 
-
+				WaitIrq->TimeInfo.tMark2WaitSig_usec =
+					1 * 1000000 +
+					WaitIrq->TimeInfo.tMark2WaitSig_usec;
+			}
+			/*		*/
 			WaitIrq->TimeInfo.tLastSig2GetSig_usec =
-				1 * 1000000 +
-				WaitIrq->TimeInfo.tLastSig2GetSig_usec;
+				(time_ready2return.tv_usec -
+				 IspInfo.IrqInfo
+					 .LastestSigTime_usec[WaitIrq->UserInfo.Type]
+								 [idx]);
+			WaitIrq->TimeInfo.tLastSig2GetSig_sec =
+				(time_ready2return.tv_sec -
+				 IspInfo.IrqInfo
+					 .LastestSigTime_sec[WaitIrq->UserInfo.Type]
+								[idx]);
+			if ((int)(WaitIrq->TimeInfo.tLastSig2GetSig_usec) < 0) {
+				WaitIrq->TimeInfo.tLastSig2GetSig_sec =
+					WaitIrq->TimeInfo.tLastSig2GetSig_sec - 1;
+
+				if ((int)(WaitIrq->TimeInfo.tLastSig2GetSig_sec) < 0)
+					WaitIrq->TimeInfo.tLastSig2GetSig_sec = 0;
+
+
+				WaitIrq->TimeInfo.tLastSig2GetSig_usec =
+					1 * 1000000 +
+					WaitIrq->TimeInfo.tLastSig2GetSig_usec;
+			}
+			/*	*/
+			if (freeze_passbysigcnt)
+				WaitIrq->TimeInfo.passedbySigcnt =
+					IspInfo.IrqInfo.PassedBySigCnt
+						[WaitIrq->UserInfo.UserKey]
+						[WaitIrq->UserInfo.Type][idx] -
+					1;
+			else
+				WaitIrq->TimeInfo.passedbySigcnt =
+					IspInfo.IrqInfo.PassedBySigCnt
+						[WaitIrq->UserInfo.UserKey]
+						[WaitIrq->UserInfo.Type][idx];
 		}
-		/*      */
-		if (freeze_passbysigcnt)
-			WaitIrq->TimeInfo.passedbySigcnt =
-				IspInfo.IrqInfo.PassedBySigCnt
-					[WaitIrq->UserInfo.UserKey]
-					[WaitIrq->UserInfo.Type][idx] -
-				1;
-		else
-			WaitIrq->TimeInfo.passedbySigcnt =
-				IspInfo.IrqInfo.PassedBySigCnt
-					[WaitIrq->UserInfo.UserKey]
-					[WaitIrq->UserInfo.Type][idx];
 	}
 	IspInfo.IrqInfo
 		.Status[WaitIrq->UserInfo.UserKey][WaitIrq->UserInfo.Type] &=
@@ -9935,13 +9661,19 @@ EXIT:
 		IspInfo.IrqInfo.MarkedFlag[WaitIrq->UserInfo.UserKey]
 					  [WaitIrq->UserInfo.Type] &=
 			(~WaitIrq->UserInfo.Status);
-		IspInfo.IrqInfo.MarkedTime_usec[WaitIrq->UserInfo.UserKey]
-					       [WaitIrq->UserInfo.Type][idx] =
-			0;
-		IspInfo.IrqInfo.MarkedTime_sec[WaitIrq->UserInfo.UserKey]
-					      [WaitIrq->UserInfo.Type][idx] = 0;
-		IspInfo.IrqInfo.PassedBySigCnt[WaitIrq->UserInfo.UserKey]
-					      [WaitIrq->UserInfo.Type][idx] = 0;
+		if ((WaitIrq->UserInfo.UserKey >= 0) &&
+			(WaitIrq->UserInfo.UserKey < IRQ_USER_NUM_MAX) &&
+			(WaitIrq->UserInfo.Type >= 0) &&
+			(WaitIrq->UserInfo.Type < ISP_IRQ_TYPE_AMOUNT) &&
+			(idx >= 0) &&
+			(idx < 32)) {
+			IspInfo.IrqInfo.MarkedTime_usec[WaitIrq->UserInfo.UserKey]
+						       [WaitIrq->UserInfo.Type][idx] = 0;
+			IspInfo.IrqInfo.MarkedTime_sec[WaitIrq->UserInfo.UserKey]
+						      [WaitIrq->UserInfo.Type][idx] = 0;
+			IspInfo.IrqInfo.PassedBySigCnt[WaitIrq->UserInfo.UserKey]
+						      [WaitIrq->UserInfo.Type][idx] = 0;
+		}
 	}
 	spin_unlock_irqrestore(&(IspInfo.SpinLockIrq[eIrq]), flags);
 
@@ -9979,7 +9711,7 @@ static signed int DMAErrHandler(void)
 
 	for (i = 0; i < 12; i++) {
 		unsigned int addr = 0;
-#if 1
+
 		if (err_ctrl & (*pErr)) {
 			ISP_WR32(0xF5004160, pErr[2]);
 			addr = pErr[1];
@@ -9988,21 +9720,22 @@ static signed int DMAErrHandler(void)
 				ISP_RD32(addr), ISP_RD32(0xF5004160),
 				ISP_RD32(0xF5004164));
 		}
-#else
-		addr = pErr[1];
-		unsigned int status = ISP_RD32(addr);
 
-		if (status & 0x0000FFFF) {
-			ISP_WR32(0xF5004160, pErr[2]);
-			addr = pErr[1];
-
-			log_dbg("(0x%08x, 0x%08x), dbg(0x%08x, 0x%08x)", addr,
-				status, ISP_RD32(0xF5004160),
-				ISP_RD32(0xF5004164));
-		}
-#endif
-		pErr = pErr + 3;
-	}
+/* addr = pErr[1];
+ * unsigned int status = ISP_RD32(addr);
+ *
+ * if (status & 0x0000FFFF) {
+ * ISP_WR32(0xF5004160, pErr[2]);
+ * addr = pErr[1];
+ *
+ * log_dbg("(0x%08x, 0x%08x), dbg(0x%08x, 0x%08x)", addr,
+ * status, ISP_RD32(0xF5004160),
+ * ISP_RD32(0xF5004164));
+ * }
+ *
+ * pErr = pErr + 3;
+ * }
+ */
 }
 #endif
 
@@ -10099,19 +9832,7 @@ static __tcmfunc irqreturn_t ISP_Irq_CAMSV(signed int Irq, void *DeviceId)
 				ISP_RD32(ISP_REG_ADDR_IMGO_SV_XSIZE),
 				ISP_RD32(ISP_REG_ADDR_IMGO_SV_YSIZE));
 		}
-#if 0 /* time stamp move to sof */
-		unsigned long long sec = 0;
-		unsigned long usec = 0;
-
-		if (IspInfo.DebugMask & ISP_DBG_INT) {
-			sec = cpu_clock(0);     /* ns */
-			do_div(sec, 1000);      /*     usec */
-			usec = do_div(sec, 1000000);    /* sec and usec */
-		}
-		ISP_CAMSV_DONE_Buf_Time(_camsv_imgo_, sec, usec);
-#else
 		ISP_CAMSV_DONE_Buf_Time(_camsv_imgo_, fbc, 0, 0);
-#endif
 	}
 	if (IrqStatus_CAMSV & ISP_IRQ_CAMSV_STATUS_TG_SOF1_ST) {
 		unsigned long long sec;
@@ -10194,7 +9915,7 @@ static __tcmfunc irqreturn_t ISP_Irq_CAMSV(signed int Irq, void *DeviceId)
 		 * ktime_t time;
 		 */
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);	   /*     usec */
 		usec = do_div(sec, 1000000); /* sec and usec */
 
@@ -10308,18 +10029,7 @@ static __tcmfunc irqreturn_t ISP_Irq_CAMSV2(signed int Irq, void *DeviceId)
 				ISP_RD32(ISP_REG_ADDR_IMGO_SV_D_XSIZE),
 				ISP_RD32(ISP_REG_ADDR_IMGO_SV_D_YSIZE));
 		}
-#if 0 /* time stamp move to sof     */
-		unsigned long long sec;
-		unsigned long usec;
-
-		sec = cpu_clock(0);     /* ns */
-		do_div(sec, 1000);      /*     usec */
-		usec = do_div(sec, 1000000);    /* sec and usec */
-
-		ISP_CAMSV_DONE_Buf_Time(_camsv2_imgo_, sec, usec);
-#else
 		ISP_CAMSV_DONE_Buf_Time(_camsv2_imgo_, fbc, 0, 0);
-#endif
 	}
 	if (IrqStatus_CAMSV2 & ISP_IRQ_CAMSV2_STATUS_TG_SOF1_ST) {
 		unsigned long long sec;
@@ -10404,7 +10114,7 @@ static __tcmfunc irqreturn_t ISP_Irq_CAMSV2(signed int Irq, void *DeviceId)
 		/*              ktime_t time;*/
 
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);	   /*     usec */
 		usec = do_div(sec, 1000000); /* sec and usec */
 
@@ -10447,16 +10157,17 @@ static __tcmfunc irqreturn_t ISP_Irq_CAM(signed int Irq, void *DeviceId)
 
 	for (i = 0; i < 4; i++)
 		curr_pa[i] = 0;
-#if 0
-if ((ISP_RD32(ISP_REG_ADDR_TG_VF_CON) & 0x1) == 0x0) {
-	log_inf("before	vf:0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x\n",
-	ISP_RD32(ISP_REG_ADDR_INT_P1_ST), ISP_RD32(ISP_REG_ADDR_INT_P1_ST2),
-	ISP_RD32(ISP_REG_ADDR_INT_P1_ST_D), ISP_RD32(ISP_REG_ADDR_INT_P1_ST2_D),
-	ISP_RD32(ISP_REG_ADDR_INT_P2_ST), ISP_RD32(ISP_REG_ADDR_INT_STATUSX),
-	ISP_RD32(ISP_REG_ADDR_INT_STATUS2X),
-	ISP_RD32(ISP_REG_ADDR_INT_STATUS3X));
-}
-#endif
+
+/* if ((ISP_RD32(ISP_REG_ADDR_TG_VF_CON) & 0x1) == 0x0) {
+ * log_inf("before	vf:0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x\n",
+ * ISP_RD32(ISP_REG_ADDR_INT_P1_ST), ISP_RD32(ISP_REG_ADDR_INT_P1_ST2),
+ * ISP_RD32(ISP_REG_ADDR_INT_P1_ST_D), ISP_RD32(ISP_REG_ADDR_INT_P1_ST2_D),
+ * ISP_RD32(ISP_REG_ADDR_INT_P2_ST), ISP_RD32(ISP_REG_ADDR_INT_STATUSX),
+ * ISP_RD32(ISP_REG_ADDR_INT_STATUS2X),
+ * ISP_RD32(ISP_REG_ADDR_INT_STATUS3X));
+ * }
+ */
+
 	/*      */
 	/* do_gettimeofday(&time_frmb);*/
 	sec = cpu_clock(0);	  /* ns */
@@ -10526,7 +10237,7 @@ if ((ISP_RD32(ISP_REG_ADDR_TG_VF_CON) & 0x1) == 0x0) {
 		IrqStatus[ISP_IRQ_TYPE_INT_P2_ST]);
 #endif
 
-#if 1 /* err status mechanism */
+/* err status mechanism */
 #define STATUSX_WARNING                                                        \
 	(ISP_IRQ_STATUSX_ESFKO_ERR_ST | ISP_IRQ_STATUSX_RRZO_ERR_ST |          \
 	 ISP_IRQ_STATUSX_LCSO_ERR_ST | ISP_IRQ_STATUSX_AAO_ERR_ST |            \
@@ -10749,28 +10460,26 @@ if ((ISP_RD32(ISP_REG_ADDR_TG_VF_CON) & 0x1) == 0x0) {
 				sof_count[_PASS1]);
 		}
 	}
-#endif
 
-#if 0
-/ sensor interface would use another isr id
+/* sensor interface would use another isr id */
 /* sensor interface     related irq     */
-IrqStatus[ISP_IRQ_TYPE_INT_SENINF1] =
-	(ISP_RD32(ISP_REG_ADDR_SENINF1_INT) &
-	 (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF1] | IspInfo.IrqInfo.
-	  ErrMask[ISP_IRQ_TYPE_INT_SENINF1]));
-IrqStatus[ISP_IRQ_TYPE_INT_SENINF2] =
-	(ISP_RD32(ISP_REG_ADDR_SENINF2_INT) &
-	 (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF2] | IspInfo.IrqInfo.
-	  ErrMask[ISP_IRQ_TYPE_INT_SENINF2]));
-IrqStatus[ISP_IRQ_TYPE_INT_SENINF3] =
-	(ISP_RD32(ISP_REG_ADDR_SENINF3_INT) &
-	 (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF3] | IspInfo.IrqInfo.
-	  ErrMask[ISP_IRQ_TYPE_INT_SENINF3]));
-IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
-	(ISP_RD32(ISP_REG_ADDR_SENINF4_INT) &
-	 (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF4] | IspInfo.IrqInfo.
-	  ErrMask[ISP_IRQ_TYPE_INT_SENINF4]));
-#endif
+/* IrqStatus[ISP_IRQ_TYPE_INT_SENINF1] =
+ * (ISP_RD32(ISP_REG_ADDR_SENINF1_INT) &
+ * (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF1] |
+ * IspInfo.IrqInfo.ErrMask[ISP_IRQ_TYPE_INT_SENINF1]));
+ * IrqStatus[ISP_IRQ_TYPE_INT_SENINF2] =
+ * (ISP_RD32(ISP_REG_ADDR_SENINF2_INT) &
+ * (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF2] |
+ * IspInfo.IrqInfo.ErrMask[ISP_IRQ_TYPE_INT_SENINF2]));
+ * IrqStatus[ISP_IRQ_TYPE_INT_SENINF3] =
+ * (ISP_RD32(ISP_REG_ADDR_SENINF3_INT) &
+ * (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF3] |
+ * IspInfo.IrqInfo.ErrMask[ISP_IRQ_TYPE_INT_SENINF3]));
+ * IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
+ * (ISP_RD32(ISP_REG_ADDR_SENINF4_INT) &
+ * (IspInfo.IrqInfo.Mask[ISP_IRQ_TYPE_INT_SENINF4] |
+ * IspInfo.IrqInfo.ErrMask[ISP_IRQ_TYPE_INT_SENINF4]));
+ */
 
 /* service pass1_done first     once if SOF/PASS1_DONE are coming
  * together.
@@ -11061,7 +10770,7 @@ IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
 		/*              ktime_t time;*/
 
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 #ifdef T_STAMP_2_0
 		if (g1stSof[_IRQ] == MTRUE)
 			m_T_STAMP.T_ns = sec;
@@ -11099,10 +10808,15 @@ IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
 			(unsigned int)(sec);
 		IspInfo.IrqInfo.LastestSigTime_sec[ISP_IRQ_TYPE_INT_P1_ST][0] =
 			(unsigned int)(usec);
-		IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
-			.tLastSOF2P1done_sec = (unsigned int)(sec);
-		IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
-			.tLastSOF2P1done_usec = (unsigned int)(usec);
+		if ((ISP_IRQ_TYPE_INT_P1_ST >= 0) &&
+			(ISP_IRQ_TYPE_INT_P1_ST < ISP_IRQ_TYPE_INT_STATUSX) &&
+			(gEismetaWIdx >= 0) &&
+			(gEismetaWIdx < EISMETA_RINGSIZE)) {
+			IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
+				.tLastSOF2P1done_sec = (unsigned int)(sec);
+			IspInfo.IrqInfo.Eismeta[ISP_IRQ_TYPE_INT_P1_ST][gEismetaWIdx]
+				.tLastSOF2P1done_usec = (unsigned int)(usec);
+		}
 		gEismetaInSOF = 1;
 		gEismetaWIdx = ((gEismetaWIdx + 1) % EISMETA_RINGSIZE);
 		if (sof_pass1done[0] == 1) {
@@ -11112,22 +10826,23 @@ IrqStatus[ISP_IRQ_TYPE_INT_SENINF4] =
 			ISP_SOF_Buf_Get(_IRQ, p1_fbc, (unsigned int *)curr_pa,
 							sec, usec, MFALSE);
 		}
-
 	}
 	spin_unlock(&(IspInfo.SpinLockIrq[_IRQ]));
-#if 0 /* in order to keep the isr stability. */
-if (bSlowMotion == MFALSE) {
-	if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST] & ISP_IRQ_P1_STATUS_PASS1_DON_ST)
-		log_inf("1D_%d\n",
-			(sof_count[_PASS1]) ?
-			(sof_count[_PASS1] - 1) : (sof_count[_PASS1]));
 
-	if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST] & ISP_IRQ_P1_STATUS_SOF1_INT_ST)
-		log_inf("1S_%d\n",
-			(sof_count[_PASS1]) ? (sof_count[_PASS1] -
-					       1) : (sof_count[_PASS1]));
-}
-#endif
+/* in order to keep the isr stability. */
+/* if (bSlowMotion == MFALSE) {
+ * if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST] & ISP_IRQ_P1_STATUS_PASS1_DON_ST)
+ * log_inf("1D_%d\n",
+ * (sof_count[_PASS1]) ?
+ * (sof_count[_PASS1] - 1) : (sof_count[_PASS1]));
+ *
+ * if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST] & ISP_IRQ_P1_STATUS_SOF1_INT_ST)
+ * log_inf("1S_%d\n",
+ * (sof_count[_PASS1]) ? (sof_count[_PASS1] -
+ *  1) : (sof_count[_PASS1]));
+ * }
+ */
+
 	spin_lock(&(IspInfo.SpinLockIrq[_IRQ]));
 #if (ISP_RAW_D_SUPPORT == 1)
 	/* TG_D Done */
@@ -11350,7 +11065,7 @@ if (bSlowMotion == MFALSE) {
 		/*              ktime_t time;*/
 		/*      */
 		time = ktime_get(); /* ns */
-		sec = time.tv64;
+		sec = time;
 		do_div(sec, 1000);	   /*     usec */
 		usec = do_div(sec, 1000000); /* sec and usec */
 		/* update SOF time stamp for eis user(need match with the time
@@ -11368,12 +11083,18 @@ if (bSlowMotion == MFALSE) {
 		IspInfo.IrqInfo
 			.LastestSigTime_sec[ISP_IRQ_TYPE_INT_P1_ST_D][0] =
 			(unsigned int)(usec);
-		IspInfo.IrqInfo
-			.Eismeta[ISP_IRQ_TYPE_INT_P1_ST_D][gEismetaWIdx_D]
-			.tLastSOF2P1done_sec = (unsigned int)(sec);
-		IspInfo.IrqInfo
-			.Eismeta[ISP_IRQ_TYPE_INT_P1_ST_D][gEismetaWIdx_D]
-			.tLastSOF2P1done_usec = (unsigned int)(usec);
+		if ((ISP_IRQ_TYPE_INT_P1_ST_D >= 0) &&
+			(ISP_IRQ_TYPE_INT_P1_ST_D < ISP_IRQ_TYPE_INT_STATUSX) &&
+			(gEismetaWIdx_D >= 0) &&
+			(gEismetaWIdx_D < EISMETA_RINGSIZE)
+		) {
+			IspInfo.IrqInfo
+				.Eismeta[ISP_IRQ_TYPE_INT_P1_ST_D][gEismetaWIdx_D]
+				.tLastSOF2P1done_sec = (unsigned int)(sec);
+			IspInfo.IrqInfo
+				.Eismeta[ISP_IRQ_TYPE_INT_P1_ST_D][gEismetaWIdx_D]
+				.tLastSOF2P1done_usec = (unsigned int)(usec);
+		}
 		gEismetaInSOF_D = 1;
 		gEismetaWIdx_D = ((gEismetaWIdx_D + 1) % EISMETA_RINGSIZE);
 		/*      */
@@ -11430,22 +11151,23 @@ if (bSlowMotion == MFALSE) {
 		}
 	}
 	spin_unlock(&(IspInfo.SpinLockIrq[_IRQ]));
-#if 0 /* in order to keep the isr stability. */
-	if (bSlowMotion == MFALSE) {
-	if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST_D] &
-			ISP_IRQ_P1_STATUS_D_PASS1_DON_ST)
-		log_inf("2D_%d\n",
-			(sof_count[_PASS1]) ? (sof_count[_PASS1] -
-					       1) : (sof_count[_PASS1]));
+/* in order to keep the isr stability. */
+/* if (bSlowMotion == MFALSE) {
+ * if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST_D] &
+ * ISP_IRQ_P1_STATUS_D_PASS1_DON_ST)
+ * log_inf("2D_%d\n",
+ * (sof_count[_PASS1]) ? (sof_count[_PASS1] -
+ * 1) : (sof_count[_PASS1]));
+ *
+ * if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST_D] &
+ * ISP_IRQ_P1_STATUS_D_SOF1_INT_ST)
+ * log_inf("2S_%d\n",
+ * (sof_count[_PASS1]) ? (sof_count[_PASS1] -
+ * 1) : (sof_count[_PASS1]));
+ *
+ * }
+ */
 
-	if (IrqStatus[ISP_IRQ_TYPE_INT_P1_ST_D] &
-		ISP_IRQ_P1_STATUS_D_SOF1_INT_ST)
-		log_inf("2S_%d\n",
-			(sof_count[_PASS1]) ? (sof_count[_PASS1] -
-					       1) : (sof_count[_PASS1]));
-
-	}
-#endif
 /* dump log     during spin     lock */
 #ifdef ISR_LOG_ON
 /* IRQ_LOG_PRINTER(_IRQ,m_CurrentPPB,_LOG_INF); */
@@ -11518,16 +11240,15 @@ static void ISP_TaskletFunc(unsigned long data)
 			 */
 			IRQ_LOG_PRINTER(_IRQ, m_CurrentPPB, _LOG_INF);
 			// ISP_PM_QOS_CTRL_FUNC(1, ISP_PASS1_PATH_TYPE_RAW);
-
+#ifndef EP_MARK_SMI
 			if (dump_smi_debug) {
-				smi_debug_bus_hang_detect(
-					SMI_PARAM_BUS_OPTIMIZATION,
-					true,
-					false,
-					true);
+				if (smi_debug_bus_hang_detect(
+					false, "camera_isp") != 0)
+					log_inf(
+					"ERR:smi_debug_bus_hang_detect");
 				dump_smi_debug = MFALSE;
 			}
-
+#endif
 
 			/*log_inf("tke_%d",
 			 *	(sof_count[_PASS1]) ? (sof_count[_PASS1] -
@@ -11543,15 +11264,15 @@ static void ISP_TaskletFunc(unsigned long data)
 			 */
 			IRQ_LOG_PRINTER(_IRQ_D, m_CurrentPPB, _LOG_INF);
 			// ISP_PM_QOS_CTRL_FUNC(1, ISP_PASS1_PATH_TYPE_RAW_D);
-
+#ifndef EP_MARK_SMI
 			if (dump_smi_debug) {
-				smi_debug_bus_hang_detect(
-					SMI_PARAM_BUS_OPTIMIZATION,
-					true,
-					false,
-					true);
+				if (smi_debug_bus_hang_detect(
+					false, "camera_isp") != 0)
+					log_inf(
+					"ERR:smi_debug_bus_hang_detect");
 				dump_smi_debug = MFALSE;
 			}
+#endif
 			/*log_inf("dtke_%d",
 			 *	(sof_count[_PASS1_D]) ? (sof_count[_PASS1_D] -
 			 *				 1) :
@@ -11605,20 +11326,16 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		} else {
 			if (wakelock_ctrl == 1) { /* Enable     wakelock */
 				if (g_bWaitLock == 0) {
-#ifdef CONFIG_PM_WAKELOCKS
-					__pm_stay_awake(&isp_wake_lock);
-#else
-					wake_lock(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+					__pm_stay_awake(isp_wake_lock);
 #endif
 					g_bWaitLock = 1;
 					log_dbg("wakelock enable!!\n");
 				}
 			} else { /* Disable wakelock */
 				if (g_bWaitLock == 1) {
-#ifdef CONFIG_PM_WAKELOCKS
-					__pm_relax(&isp_wake_lock);
-#else
-					wake_unlock(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+					__pm_relax(isp_wake_lock);
 #endif
 					g_bWaitLock = 0;
 					log_dbg("wakelock disable!!\n");
@@ -11821,14 +11538,13 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			/* check v1/v3 */
 			if (IrqInfo.UserNumber > 0) { /* v1 flow */
 				Ret = ISP_WaitIrq(&IrqInfo);
-			}
-#if 1
-			else { /* isp driver related operation in v1 is
-				*  redirected
-				* to v3 flow cuz userNumer and default UserKey
-				* are 0
-				* v3
-				*/
+			} else {
+				/* isp driver related operation in v1 is
+				 *  redirected
+				 * to v3 flow cuz userNumer and default UserKey
+				 * are 0
+				 * v3
+				 */
 				if ((IrqInfo.UserInfo.Type >=
 				     ISP_IRQ_TYPE_AMOUNT) ||
 				    (IrqInfo.UserInfo.Type < 0)) {
@@ -11865,7 +11581,6 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 				IrqInfo.UserInfo.UserKey = userKey;
 				Ret = ISP_WaitIrq_v3(&IrqInfo);
 			}
-#endif
 			if (copy_to_user((void *)Param, &IrqInfo,
 				     sizeof(struct ISP_WAIT_IRQ_STRUCT)) != 0) {
 				log_err("copy_to_user failed\n");
@@ -12025,7 +11740,8 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 				sizeof(unsigned int) * 1) == 0) {
 				// hardcode to 2nd clock level
 				log_err("isp PMQoS sset to %d\n", DebugFlag[0]);
-				pm_qos_update_request(&isp_qos, DebugFlag[0]);
+				mtk_pm_qos_update_request(&isp_qos,
+					DebugFlag[0]);
 
 			} else {
 				log_err("ISP_SET_MMDVFS copy_from_user failed\n");
@@ -12046,10 +11762,11 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			0,
 			sizeof(struct ISP_GET_SUPPORTED_ISP_CLK));
 			pIspclks = &Ispclks;
+#ifndef EP_MARK_MMDVFS
 			result = mmdvfs_qos_get_freq_steps(
 			PM_QOS_CAM_FREQ,
 			freq_steps, (u32 *)&pIspclks->clklevelcnt);
-
+#endif
 			if (result < 0) {
 				log_err(
 					"ERR: get MMDVFS freq steps failed, result: %d\n",
@@ -13241,10 +12958,6 @@ EXIT:
 /* log_dbg("Before spm_disable_sodi()."); */
 /* Disable sodi (Multi-Core     Deep Idle).     */
 
-#if 0 /* _mt6593fpga_dvt_use_ */
-	spm_disable_sodi();
-#endif
-
 	log_inf("- X. Ret: %d. UserCount: %d.", Ret, IspInfo.UserCount);
 	return Ret;
 }
@@ -13305,10 +13018,8 @@ static signed int ISP_release(struct inode *pInode, struct file *pFile)
 	 * the power-saving mode
 	 */
 	if (g_bWaitLock == 1) {
-#ifdef CONFIG_PM_WAKELOCKS
-		__pm_relax(&isp_wake_lock);
-#else
-		wake_unlock(&isp_wake_lock);
+#ifdef CONFIG_PM_SLEEP
+		__pm_relax(isp_wake_lock);
 #endif
 		g_bWaitLock = 0;
 	}
@@ -13347,10 +13058,6 @@ EXIT:
 /*      */
 /* log_dbg("Before spm_enable_sodi()."); */
 /* Enable sodi (Multi-Core Deep Idle). */
-
-#if 0 /* _mt6593fpga_dvt_use_ */
-	spm_enable_sodi();
-#endif
 
 	/* Disable clock.
 	 *  1. clkmgr: G_u4EnableClockCount=0, call clk_enable/disable
@@ -13407,7 +13114,7 @@ static signed int mmap_kmem(struct file *filp, struct vm_area_struct *vma)
 static signed int ISP_mmap(struct file *pFile, struct vm_area_struct *pVma)
 {
 	unsigned long length = 0;
-	unsigned int pfn = 0x0;
+	unsigned long pfn = 0x0;
 
 	log_dbg("- E.");
 	length = (pVma->vm_end - pVma->vm_start);
@@ -13670,26 +13377,25 @@ static signed int ISP_probe(struct platform_device *pDev)
 		return Ret;
 	}
 /* Mapping CAM_REGISTERS */
-#if 0
-	for (i = 0; i < 1; i++) {
+	/* for (i = 0; i < 1; i++) { */
 	/* NEED_TUNING_BY_CHIP. 1: Only one IORESOURCE_MEM type resource */
 		/* in kernel\mt_devs.c\mt_resource_isp[]. */
-		log_dbg("Mapping CAM_REGISTERS.	i: %d.", i);
-		pRes = platform_get_resource(pDev, IORESOURCE_MEM, i);
-		if (pRes == NULL) {
-			dev_info(&pDev->dev, "platform_get_resource failed");
-			Ret = -ENOMEM;
-			goto EXIT;
-		}
-		pRes = request_mem_region(pRes->start,
-				pRes->end - pRes->start + 1, pDev->name);
-		if (pRes == NULL) {
-			dev_info(&pDev->dev, "request_mem_region	failed");
-			Ret = -ENOMEM;
-			goto EXIT;
-		}
-	}
-#endif
+	/* log_dbg("Mapping CAM_REGISTERS.	i: %d.", i);
+	 * pRes = platform_get_resource(pDev, IORESOURCE_MEM, i);
+	 * if (pRes == NULL) {
+	 * dev_info(&pDev->dev, "platform_get_resource failed");
+	 * Ret = -ENOMEM;
+	 * goto EXIT;
+	 * }
+	 * pRes = request_mem_region(pRes->start,
+	 * pRes->end - pRes->start + 1, pDev->name);
+	 * if (pRes == NULL) {
+	 * dev_info(&pDev->dev, "request_mem_region	failed");
+	 * Ret = -ENOMEM;
+	 * goto EXIT;
+	 * }
+	 * }
+	 */
 
 #if defined(CONFIG_MTK_CLKMGR) || defined(EP_NO_CLKMGR)
 #else
@@ -13786,10 +13492,9 @@ static signed int ISP_probe(struct platform_device *pDev)
 		}
 #endif
 
-#ifdef CONFIG_PM_WAKELOCKS
-	wakeup_source_init(&isp_wake_lock, "isp_lock_wakelock");
-#else
-	wake_lock_init(&isp_wake_lock, WAKE_LOCK_SUSPEND, "isp_lock_wakelock");
+#ifdef CONFIG_PM_SLEEP
+	isp_wake_lock = wakeup_source_register(&pDev->dev, "isp_lock_wakelock");
+	// wakeup_source_init(&isp_wake_lock, "isp_lock_wakelock");
 #endif
 
 	/*      */
@@ -13897,9 +13602,9 @@ static signed int ISP_probe(struct platform_device *pDev)
 		goto EXIT;
 	}
 #endif
-#if 0
-EXIT:
-#endif
+
+/* EXIT: */
+
 	/*if (Ret < 0)//note: Ret won't < 0 at here
 	 *	ISP_UnregCharDev();
 	 */
@@ -13927,12 +13632,13 @@ static signed int ISP_remove(struct platform_device *pDev)
 	/* unregister char driver. */
 	ISP_UnregCharDev();
 /* unmaping ISP CAM_REGISTER registers */
-#if 0
-	for (i = 0; i < 2; i++) {
-		pRes = platform_get_resource(pDev, IORESOURCE_MEM, 0);
-		release_mem_region(pRes->start, (pRes->end - pRes->start + 1));
-	}
-#endif
+
+	/* for (i = 0; i < 2; i++) {
+	 * pRes = platform_get_resource(pDev, IORESOURCE_MEM, 0);
+	 * release_mem_region(pRes->start, (pRes->end - pRes->start + 1));
+	 *}
+	 */
+
 	/* Release IRQ */
 	disable_irq(IspInfo.IrqNum);
 	IrqNum = platform_get_irq(pDev, 0);
@@ -13940,36 +13646,36 @@ static signed int ISP_remove(struct platform_device *pDev)
 
 	/* kill tasklet */
 	tasklet_kill(&isp_tasklet);
-#if 0
+
 /* free all     registered irq(child nodes)     */
-ISP_UnRegister_AllregIrq();
+/* ISP_UnRegister_AllregIrq(); */
 /* free father nodes of irq     user list */
-struct my_list_head *head;
-struct my_list_head *father;
+/* struct my_list_head *head; */
+/* struct my_list_head *father; */
 
-head = ((struct my_list_head *)(&SupIrqUserListHead.list));
-while (1) {
-	father = head;
-	if (father->nextirq != father) {
-		father = father->nextirq;
-		REG_IRQ_NODE *accessNode;
+/* head = ((struct my_list_head *)(&SupIrqUserListHead.list));
+ * while (1) {
+ * father = head;
+ * if (father->nextirq != father) {
+ * father = father->nextirq;
+ * REG_IRQ_NODE *accessNode;
+ * typeof(((REG_IRQ_NODE *) 0)->list) * __mptr = (father);
+ * accessNode =
+ * ((REG_IRQ_NODE *)((char *)__mptr - offsetof(REG_IRQ_NODE, list)));
+ * log_inf("free father,reg_T(%d)\n", accessNode->reg_T);
+ * if (father->nextirq != father) {
+ * head->nextirq = father->nextirq;
+ * father->nextirq = father;
+ * } else {        // last father node
+ * head->nextirq = head;
+ * log_inf("break\n");
+ * break;
+ * }
+ * kfree(accessNode);
+ * }
+ * }
+ */
 
-		typeof(((REG_IRQ_NODE *) 0)->list) * __mptr = (father);
-		accessNode =
-	((REG_IRQ_NODE *)((char *)__mptr - offsetof(REG_IRQ_NODE, list)));
-		log_inf("free father,reg_T(%d)\n", accessNode->reg_T);
-		if (father->nextirq != father) {
-			head->nextirq = father->nextirq;
-			father->nextirq = father;
-		} else {        /* last father node */
-			head->nextirq = head;
-			log_inf("break\n");
-			break;
-		}
-		kfree(accessNode);
-	}
-}
-#endif
 	/*      */
 	device_destroy(pIspClass, IspDevNo);
 	/*      */
@@ -14115,9 +13821,7 @@ int ISP_pm_restore_noirq(struct device *device)
 #ifdef CONFIG_OF
 static const struct of_device_id isp_of_ids[] = {
 	{
-#if 1
 		.compatible = "mediatek,mt6761-ispsys",
-#endif
 	},
 	{} };
 #endif
@@ -14226,7 +13930,8 @@ bool ISP_RegCallback(struct ISP_CALLBACK_STRUCT *pCallback)
 	}
 	/*      */
 	log_dbg("Type(%d)", pCallback->Type);
-	IspInfo.Callback[pCallback->Type].Func = pCallback->Func;
+	if ((pCallback->Type >= 0) && (pCallback->Type < ISP_CALLBACK_AMOUNT))
+		IspInfo.Callback[pCallback->Type].Func = pCallback->Func;
 	/*      */
 	return MTRUE;
 }
@@ -14244,7 +13949,8 @@ bool ISP_UnregCallback(enum ISP_CALLBACK_ENUM Type)
 	}
 	/*      */
 	log_dbg("Type(%d)", Type);
-	IspInfo.Callback[Type].Func = NULL;
+	if ((Type >= 0) && (Type < ISP_CALLBACK_AMOUNT))
+		IspInfo.Callback[Type].Func = NULL;
 	/*      */
 	return MTRUE;
 }
@@ -14584,7 +14290,7 @@ enum mtk_iommu_callback_ret_t ISP_M4U_TF_callback(int port,
 			(unsigned int)(ISP_TPIPE_ADDR + 0x33a0),
 			(unsigned int)ISP_RD32(ISP_ADDR + 0x33a0));
 		break;
-#if 0
+
 /*
  * case M4U_PORT_CAM_LCSO:
  * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0004),
@@ -14625,8 +14331,6 @@ enum mtk_iommu_callback_ret_t ISP_M4U_TF_callback(int port,
  *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3358));
  * break;
  */
-#endif
-
 
 	case M4U_PORT_CAM_ESFKO:
 		log_dbg("[TF_%d]0x%08X %08X", port,
@@ -15018,70 +14722,6 @@ enum mtk_iommu_callback_ret_t ISP_M4U_TF_callback(int port,
 			(unsigned int)(ISP_TPIPE_ADDR + 0x324c),
 			(unsigned int)ISP_RD32(ISP_ADDR + 0x324c));
 		break;
-#if 0
-/*
- * case M4U_PORT_LCEI:
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0000),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0000));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0018),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0018));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x001c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x001c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3204),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3204));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32ac),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32ac));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32b0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32b0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32b4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32b4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32b8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32b8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32bc),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32bc));
- * break;
- * case M4U_PORT_UFDI:
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0000),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0000));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0018),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0018));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x001c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x001c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3204),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3204));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3288),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3288));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x328c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x328c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3290),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3290));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3294),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3294));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3298),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3298));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x329c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x329c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32a0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32a0));
- * break;
- */
-#endif
 	case M4U_PORT_CAM_IMG2O:
 		log_dbg("[TF_%d]0x%08X %08X", port,
 			(unsigned int)(ISP_TPIPE_ADDR + 0x0000),
@@ -15147,140 +14787,6 @@ enum mtk_iommu_callback_ret_t ISP_M4U_TF_callback(int port,
 			(unsigned int)(ISP_TPIPE_ADDR + 0x3498),
 			(unsigned int)ISP_RD32(ISP_ADDR + 0x3498));
 		break;
-#if 0
-/*
- * case M4U_PORT_IMG3O:
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0000),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0000));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0018),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0018));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x001c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x001c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3460),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3460));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3464),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3464));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3468),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3468));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x346c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x346c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3470),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3470));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3474),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3474));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3478),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3478));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x347c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x347c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3400),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3400));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3404),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3404));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3408),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3408));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x340c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x340c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3410),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3410));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3414),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3414));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3418),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3418));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x341c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x341c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3420),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3420));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3424),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3424));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3428),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3428));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x342c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x342c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3430),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3430));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3434),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3434));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3438),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3438));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x343c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x343c));
- * break;
- * case M4U_PORT_VIPI:
- * case M4U_PORT_VIP2I:
- * case M4U_PORT_VIP3I:
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0000),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0000));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x0018),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x0018));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x001c),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x001c));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x00a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x00a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3204),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3204));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x3230),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x3230));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32c0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32c0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32c4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32c4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32c8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32c8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32cc),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32cc));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32d0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32d0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32d4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32d4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32d8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32d8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32dc),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32dc));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32e0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32e0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32e4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32e4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32e8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32e8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32ec),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32ec));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32f0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32f0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32f4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32f4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32f8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32f8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x32fc),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x32fc));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33a4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33a4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33a8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33a8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33ac),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33ac));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33b0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33b0));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33b4),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33b4));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33b8),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33b8));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33bc),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33bc));
- * log_dbg("[TF_%d]0x%08X %08X", port, (unsigned int)(ISP_TPIPE_ADDR + 0x33c0),
- *	(unsigned int)ISP_RD32(ISP_ADDR + 0x33c0));
- * break;
- */
-#endif
 	default:
 		log_dbg("0x%08X %08X", (unsigned int)(ISP_TPIPE_ADDR + 0x0000),
 			(unsigned int)ISP_RD32(ISP_ADDR + 0x0000));
@@ -15321,9 +14827,7 @@ static signed int __init ISP_Init(void)
 {
 	signed int Ret = 0, j;
 	void *tmp;
-#if 0
-	struct proc_dir_entry *pEntry;
-#endif
+	// struct proc_dir_entry *pEntry;
 	int i;
 	/*      */
 	log_dbg("- E.");
@@ -15333,36 +14837,37 @@ static signed int __init ISP_Init(void)
 		log_err("platform_driver_register fail");
 		return Ret;
 	}
-
+#ifndef EP_MARK_MMDVFS
 	// register to pmqos for isp clk ctrl
-	pm_qos_add_request(&isp_qos,
+	mtk_pm_qos_add_request(&isp_qos,
 		PM_QOS_CAM_FREQ,
 		0);
-	// }
+#endif
 
 /*      */
 /* FIX-ME: linux-3.10 procfs API changed */
-#if 1
+
 	proc_create("driver/isp_reg", 0000, NULL, &fcameraisp_proc_fops);
 	proc_create("driver/camio_reg", 0000, NULL, &fcameraio_proc_fops);
-#else
-	pEntry = create_proc_entry("driver/isp_reg", 0, NULL);
-	if (pEntry) {
-		pEntry->read_proc = ISP_DumpRegToProc;
-		pEntry->write_proc = ISP_RegDebug;
-	} else {
-		log_err("add /proc/driver/isp_reg entry	fail");
-	}
 
-	pEntry = create_proc_entry("driver/camio_reg", 0, NULL);
-	if (pEntry) {
-		pEntry->read_proc = CAMIO_DumpRegToProc;
-		pEntry->write_proc = CAMIO_RegDebug;
-	} else {
-		log_err("add /proc/driver/camio_reg entry fail");
-	}
-#endif
-	/*      */
+	/* pEntry = create_proc_entry("driver/isp_reg", 0, NULL);
+	 * if (pEntry) {
+	 * pEntry->read_proc = ISP_DumpRegToProc;
+	 * pEntry->write_proc = ISP_RegDebug;
+	 * } else {
+	 * log_err("add /proc/driver/isp_reg entry	fail");
+	 * }
+
+	 * pEntry = create_proc_entry("driver/camio_reg", 0, NULL);
+	 * if (pEntry) {
+	 * pEntry->read_proc = CAMIO_DumpRegToProc;
+	 * pEntry->write_proc = CAMIO_RegDebug;
+	 * } else {
+	 * log_err("add /proc/driver/camio_reg entry fail");
+	 * }
+	 */
+
+/*      */
 	/* allocate     a memory area with kmalloc.     Will be rounded up to a
 	 * page boundary
 	 * RT_BUF_TBL_NPAGES*4096(1page) = 64k Bytes
@@ -15449,10 +14954,12 @@ static signed int __init ISP_Init(void)
 
 	/*      */
 	/* Register ISP callback */
+#ifdef CONFIG_MTK_CMDQ_V3
 	log_dbg("register isp callback for MDP");
 	cmdqCoreRegisterCB(CMDQ_GROUP_ISP, ISP_MDPClockOnCallback,
 			   ISP_MDPDumpCallback, ISP_MDPResetCallback,
 			   ISP_MDPClockOffCallback);
+#endif
 
 	/* Register M4U callback dump */
 	log_dbg("register M4U callback dump");
@@ -15516,19 +15023,6 @@ static signed int __init ISP_Init(void)
 					  ISP_M4U_TF_callback, NULL);
 #endif
 
-#if 0
-	m4u_register_fault_callback(M4U_PORT_UFDI,
-				ISP_M4U_TF_callback, NULL);
-	m4u_register_fault_callback(M4U_PORT_IMG3O,
-				ISP_M4U_TF_callback, NULL);
-	m4u_register_fault_callback(M4U_PORT_VIPI,
-				ISP_M4U_TF_callback, NULL);
-	m4u_register_fault_callback(M4U_PORT_VIP2I,
-				ISP_M4U_TF_callback, NULL);
-	m4u_register_fault_callback(M4U_PORT_VIP3I,
-				ISP_M4U_TF_callback, NULL);
-#endif
-
 #ifdef _MAGIC_NUM_ERR_HANDLING_
 	log_dbg("init m_LastMNum");
 	for (i = 0; i < _rt_dma_max_; i++)
@@ -15549,18 +15043,19 @@ static void __exit ISP_Exit(void)
 
 	log_dbg("- E.");
 
-	pm_qos_update_request(&isp_qos, 0);
-	pm_qos_remove_request(&isp_qos);
+	mtk_pm_qos_update_request(&isp_qos, 0);
+	mtk_pm_qos_remove_request(&isp_qos);
 
 	/*      */
 	platform_driver_unregister(&IspDriver);
 	/*      */
 	/* Unregister ISP callback */
+#ifdef CONFIG_MTK_CMDQ_V3
 	cmdqCoreRegisterCB(CMDQ_GROUP_ISP, NULL, NULL, NULL, NULL);
 	/* Un-Register GCE callback */
 	log_dbg("Un-register isp callback for GCE");
 	cmdqCoreRegisterDebugRegDumpCB(NULL, NULL);
-
+#endif
 	/*      */
 	/* Un-Register M4U callback dump */
 	log_dbg("Un-Register M4U callback dump");
@@ -15578,7 +15073,7 @@ static void __exit ISP_Exit(void)
 	kfree(pBuf_kmalloc);
 	kfree(pLog_kmalloc);
 
-	pm_qos_remove_request(&isp_qos);
+	mtk_pm_qos_remove_request(&isp_qos);
 
 	/*      */
 }

@@ -29,7 +29,6 @@
 #include <linux/platform_device.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>
-//#define HALL_KEY	319
 static struct dev_data{
 		int irq_pin;
 		int irq;

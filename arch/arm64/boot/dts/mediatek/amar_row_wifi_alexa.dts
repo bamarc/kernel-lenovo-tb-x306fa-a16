@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
- * Copyright (C) 2019 MediaTek Inc.
+ * Copyright (c) 2019 MediaTek Inc.
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -17,20 +10,22 @@
 #include <dt-bindings/clock/mt6765-clk.h>
 #include <dt-bindings/mmc/mt6765-msdc.h>
 #include <dt-bindings/sound/dspg_alexa.h>
-
 /dts-v1/;
 /plugin/;
+
+/*
 &reserved_memory {
-	#address-cells = <2>;
-	#size-cells = <2>;
-	ranges;
-		zmc-default {
-				compatible = "mediatek,zone_movable_cma";
-				size = <0 0x10000000>;
-				alignment = <0 0x10000000>;
-				alloc-ranges = <0 0 0 0xc0000000 1 0x00000000>;
-		};
-	 };
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+                zmc-default {
+                                compatible = "mediatek,zone_movable_cma";
+                                size = <0 0x10000000>;
+                                alignment = <0 0x10000000>;
+                                alloc-ranges = <0 0 0 0xc0000000 1 0x00000000>;
+                };
+         };
+*/
 /* chosen */
 &chosen {
 
@@ -142,6 +137,7 @@
          snd-dbmdx-mach-drv {
                    compatible = "dspg,snd-dbmdx-mach-drv";
          };
+
 	dbmdx {
 		status = "okay";
 		compatible = "dspg,dbmdx-codec";
@@ -166,11 +162,14 @@
 					DBMDX_REGV_MCLK_24576000Hz)
 #elif DBMDX_MCLOCK_VA_12MHZ
 					DBMDX_REGV_MCLK_12288000Hz)
+#elif DBMDX_MCLOCK_VA_19MHZ
+					DBMDX_REGV_MCLK_19200000Hz)
 #else /* 32KHZ */
 					DBMDX_REGV_MCLK_32768Hz)
 #endif
 				(DBMDX_REGN_AUDIO_BUFFER_SIZE |
 					DBMDX_REGV_AUDIO_BUFFER_3_SEC)
+				
 				(DBMDX_REGN_GENERAL_CONFIG_1 |
 #if DBMDX_USE_RC_OSC
 					DBMDX_REGV_DSP_CLK_GEN_RC_OSC |
@@ -182,14 +181,10 @@
 #endif
 					DBMDX_REGV_SPLIT_MIC_BUFFER |
 					DBMDX_REGV_MAX_NUMBER_OF_MIC_IS_2)
-
+																												  
 				(DBMDX_REGN_MEMORY_CONFIG |
 					DBMDX_REGV_AUDIO_BUF_LOC_AHB_USING_MEM_ALLOCATION |
-#if DBMDX_OKG_WWE_SUPPORT && DBMDX_AMAZON_WWE_SUPPORT
 					DBMDX_REGV_AHB_ON_SIZE_192KW_32KW_CACHE_D8 |
-#else
-					DBMDX_REGV_AHB_ON_SIZE_112KW_32KW_CACHE |
-#endif
 					DBMDX_REGV_DTCM_SIZE_D4_D6_96_KW_D8_192KW)
 
 				(DBMDX_REGN_GENERAL_CONFIG_2 |
@@ -201,15 +196,19 @@
 					0x0010 |
 					DBMDX_REGV_IIR_HPF_EN |
 					DBMDX_REGV_DC_REMOVE_COARSE_EN)
-
 				(DBMDX_REGN_GPIO_CONFIG |
 					DBMDX_REGV_SET_SEC_GPIO |
 					DBMDX_REGV_SEC_MODEL_DET_GPIO_NUM_12 |
 					DBMDX_REGV_SET_PRI_GPIO |
 					DBMDX_REGV_PRI_MODEL_DET_GPIO_NUM_12 )
+				(DBMDX_REGN_VT_AUDIO_HISTORY_CFG |
+					DBMDX_REGV_SELECT_VT_NONE |
+					DBMDX_REGV_HIST_POINT_IS_SWITCH_TO_BUFFER )
 				(DBMDX_REGN_DSP_CLOCK_CONFIG |
 #if DBMDX_MCLOCK_VA_24MHZ
 					DBMDX_REGV_PLL_STEP_3 |
+#elif DBMDX_MCLOCK_VA_19MHZ
+					DBMDX_REGV_PLL_STEP_10 |
 #elif DBMDX_MCLOCK_VA_12MHZ
 					DBMDX_REGV_PLL_STEP_6 |
 #else /* 32Khz */
@@ -221,10 +220,15 @@
 
 				(DBMDX_VA_MSLEEP | 0x0040)
 				(DBMDX_REGN_UART_SPEED |
-					DBMDX_REGV_UART_BAUD_RATE_3_Mhz)
-#ifdef DBMDX_USE_ANALOG_MICS
+					DBMDX_REGV_UART_BAUD_RATE_1_Mhz)
+#if DBMDX_USE_ANALOG_MICS
 				(DBMDX_REGN_FIRST_MICROPHONE_CONFIG |
 					DBMDX_REGV_DDF_AUDIO_ATTENUATION_0dB |
+#if DBMDX_SAR_ADC_SELECT_SEC
+					DBMDX_REGV_SAR_ADC_SEL_SEC |
+#else
+					DBMDX_REGV_SAR_ADC_SEL_MAIN |
+#endif
 					DBMDX_REGV_SAR_IIR_FILTER_SD_ALIGN_D8D |
 					DBMDX_REGV_DDF_AND_DM_CONFIG_SAR_DDF_SAR_ADC)
 				(DBMDX_REGN_SECOND_MICROPHONE_CONFIG |
@@ -252,6 +256,13 @@
 					DBMDX_REGV_CLOCK_POLARITY_RISING_EDGE |
 					DBMDX_REGV_DDF_AND_DM_CONFIG_DDF1_DM0)
 				(DBMDX_VA_MSLEEP | 0x0064)
+#endif
+#if DBMDX_USE_ANALOG_MICS && !(DBMDX_SAR_ADC_SELECT_SEC)
+				(DBMDX_REGN_SECOND_MICROPHONE_CONFIG |
+					DBMDX_REGV_CLOSING_MICS_SAR_LOW_AMP)
+				(DBMDX_REGN_FIRST_MICROPHONE_CONFIG |
+					DBMDX_REGV_CLOSING_MICS_SAR_LOW_AMP)
+#else
 				(DBMDX_REGN_SECOND_MICROPHONE_CONFIG |
 					DBMDX_REGV_CLOSING_MICS_NO_DM_CLOCK)
 				(DBMDX_REGN_FIRST_MICROPHONE_CONFIG |
@@ -268,7 +279,15 @@
 		va-mic-config = <0x5076 0xa061 0x0A68>;
 		va_ve-mic-config = <0x5076 0xa061 0xa093 0x0000>;
 		va-mic-mode = <4>;
+#if DBMDX_MCLOCK_VA_24MHZ
+		master-clk-rate = <24576000>;
+#elif DBMDX_MCLOCK_VA_19MHZ
+		master-clk-rate = <19200000>;
+#elif DBMDX_MCLOCK_VA_12MHZ
+		master-clk-rate = <12288000>;
+#else /* 32Khz */
 		master-clk-rate = <32768>;
+#endif
 		default_va_clock = <98304000>;
 		/* constant-clk-rate = <32768>; */
 		auto_detection = <1>;
@@ -300,21 +319,26 @@
 		default-streaming-usecase-name = "uc_melon_ga_2mic_aec_48k";
 		alsa_streaming_options = <0x8>;
 		asrp_tx_out_gain = <0x059f>; /* gain=15: (int)((10^(gain/20))*2048) */
-		asrp_vcpf_out_gain = <0x059f>; /* gain=15: (int)((10^(gain/20))*2048) */
-		asrp_rx_out_gain = <0x059f>; /* gain=15: (int)((10^(gain/20))*2048) */
-		asrp_delay = <30>;
+		asrp_vcpf_out_gain = <0x2cfc>; /* gain=15: (int)((10^(gain/20))*2048) */
+		asrp_rx_out_gain = <0x2cfc>; /* gain=15: (int)((10^(gain/20))*2048) */
+		asrp_delay = <1>;
 		amodel_options = <1>;
 	};
+
 };
+
 
 
 &i2c0 {
-	himax@48 {
-		compatible = "mediatek,himax_touch";
-		reg = <0x48>;
-		status = "okay";
+       himax@48 {
+               compatible = "mediatek,himax_touch";
+               reg = <0x48>;
+               status = "okay";
+	
 	};
 };
+
+#include "mediatek/novatek-nt36523-i2c.dtsi"
 
 &i2c3 {
 	sx932x@28 {
@@ -347,13 +371,27 @@
 		vsel_pin = <2>;
 	};
 
-	i2c_lcd_bias@3e {
-		compatible = "mediatek,i2c_lcd_bias";
-		reg = <0x3e>;
-		bias_gpio_enn = <&pio 168 0>;
-		bias_gpio_enp = <&pio 167 0>;
+	aw87519@58 {
+		compatible = "awinic,aw87519_left";
+		reg = <0x58>;
+		reset-gpio = <&pio 174 0>;
 		status = "okay";
 	};
+
+	aw87519@5b {
+		compatible = "awinic,aw87519_right";
+		reg = <0x5b>;
+		reset-gpio = <&pio 153 0>;
+		status = "okay";
+	};
+
+        i2c_lcd_bias@3e {
+                compatible = "mediatek,i2c_lcd_bias";
+                reg = <0x3e>;
+                bias_gpio_enn = <&pio 168 0>;
+                bias_gpio_enp = <&pio 167 0>;
+                status = "okay";
+        };
 	ac107@37 {
 		compatible = "ac107_0";
 		reg = <0x37>;
@@ -443,9 +481,15 @@
 		ti,bq2560x,enable_term;
 		ti,bq2560x,stat-pin-ctrl = <3>;
 		ti,bq2560x,vac-ovp-threshold = <6500>;
+
+		otg_vbus: usb-otg-vbus {
+			regulator-compatible = "usb-otg-vbus";
+			regulator-name = "usb-otg-vbus";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+		};
 	};
 };
-
 &i2c6 {
 		mm8013@55 {
 		status = "ok";
@@ -454,7 +498,6 @@
 		};
 
 };
-
 /* CONSYS GPIO standardization */
 &pio {
 	consys_pins_default: consys_default {
@@ -689,21 +732,21 @@
 			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
 		};
 		pins_cmd3_dat {
-                        pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
-                };
-        };
+			pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
+		};
+	};
 
-        aud_pins_smartpa_ac107_on: aud_pins_smartpa_ac107_on {
-                pins_cmd0_dat {
-                        pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
-                };
-                pins_cmd1_dat {
-                        pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
-                };
-                pins_cmd2_dat {
-                        pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
-                };
-                pins_cmd3_dat {
+	aud_pins_smartpa_ac107_on: aud_pins_smartpa_ac107_on {
+		pins_cmd0_dat {
+			pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
+		};
+		pins_cmd1_dat {
+			pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
+		};
+		pins_cmd2_dat {
+			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
+		};
+		pins_cmd3_dat {
 			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
 			input-enable;
 			slew-rate = <0>;
@@ -787,7 +830,6 @@
 
 };
 /* AUDIO end */
-
 /*DSPG start*/
 &spi3 {
 		status = "okay";
@@ -801,28 +843,40 @@
 		};
 
 };
+&keypad {
+	pinctrl-names = "default";
+	pinctrl-0 = <&kpd_pins_default>;
+};
+
+&pio {
+	kpd_pins_default: kpdgpiodefault {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+			output-low;
+			input-schmitt-enable;
+		};
+	};
+};
 
 /* FLASHLIGHT GPIO standardization */
 &odm {
 	flashlights_sywt78: flashlights_sywt78 {
 		compatible = "mediatek,flashlights_sywt78";
+		pinctrl-names = "default",
+				"flash_low",
+				"flash_high",
+				"torch_low",
+				"torch_high";
+
+		pinctrl-0 = <&flash_default>;
+		pinctrl-1 = <&flash_en_pin0>;
+		pinctrl-2 = <&flash_en_pin1>;
+		pinctrl-3 = <&torch_en_pin0>;
+		pinctrl-4 = <&torch_en_pin1>;
+
+		status = "okay";
 	};
-};
-
-&flashlights_sywt78 {
-	pinctrl-names = "default",
-			"flash_low",
-			"flash_high",
-			"torch_low",
-			"torch_high";
-
-	pinctrl-0 = <&flash_default>;
-	pinctrl-1 = <&flash_en_pin0>;
-	pinctrl-2 = <&flash_en_pin1>;
-	pinctrl-3 = <&torch_en_pin0>;
-	pinctrl-4 = <&torch_en_pin1>;
-
-	status = "okay";
 };
 
 &pio {
@@ -891,10 +945,18 @@
 };
 
 /* DISPSYS GPIO standardization end*/
-#include <amar_row_wifi_alexa/cust.dtsi>
-#include "cust_tb8768_camera.dtsi"
+
+
+
+#include <amar_row_wifi/cust.dtsi>
+#include "mediatek/cust_mt8768_camera.dtsi"
 
 &msdc1 {
 	cd_level = /bits/ 8 <MSDC_CD_HIGH>;
 };
+
+&mt6370_chg {
+	bc12_sel = <1>;
+};
+
 /*End of this file, DO NOT ADD ANYTHING HERE*/

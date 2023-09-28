@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -25,6 +17,7 @@
 #include <linux/random.h>
 #include <linux/atomic.h>
 #include <linux/mailbox_controller.h>
+#include <linux/sched/clock.h>
 #include <linux/iopoll.h>
 
 #include "cmdq_record_private.h"
@@ -45,16 +38,8 @@
 #define CMDQ_TESTCASE_PARAMETER_MAX		4
 #define CMDQ_MONITOR_EVENT_MAX			10
 
-#if 0
-#define CMDQ_TEST_MMSYS_DUMMY_OFFSET (0x40C)
-
-#define CMDQ_TEST_MMSYS_DUMMY_PA (0x14000000 + CMDQ_TEST_MMSYS_DUMMY_OFFSET)
-#define CMDQ_TEST_MMSYS_DUMMY_VA (cmdq_mdp_get_module_base_VA_MMSYS_CONFIG() + \
-	CMDQ_TEST_MMSYS_DUMMY_OFFSET)
-#endif
-
-#define CMDQ_TEST_MMSYS_DUMMY_PA	CMDQ_THR_SPR3_PA(23)
-#define CMDQ_TEST_MMSYS_DUMMY_VA	CMDQ_THR_SPR3(23)
+#define CMDQ_TEST_MMSYS_DUMMY_PA	CMDQ_THR_SPR3_PA(3)
+#define CMDQ_TEST_MMSYS_DUMMY_VA	CMDQ_THR_SPR3(3)
 
 #define CMDQ_TEST_GCE_DUMMY_PA CMDQ_GPR_R32_PA(CMDQ_DATA_REG_2D_SHARPNESS_1)
 #define CMDQ_TEST_GCE_DUMMY_VA CMDQ_GPR_R32(CMDQ_DATA_REG_2D_SHARPNESS_1)
@@ -71,6 +56,7 @@ enum CMDQ_TEST_TYPE_ENUM {
 	CMDQ_TEST_TYPE_DUMP_DTS = 5,
 	CMDQ_TEST_TYPE_FEATURE_CONFIG = 6,
 	CMDQ_TEST_TYPE_MMSYS_PERFORMANCE = 7,
+	CMDQ_TEST_TYPE_SECURE_MTEE = 8,
 
 	CMDQ_TEST_TYPE_MAX	/* ALWAYS keep at the end */
 };
@@ -108,7 +94,7 @@ struct cmdqMonitorPollStruct {
 };
 
 static s64 gCmdqTestConfig[CMDQ_MONITOR_EVENT_MAX];
-static bool gCmdqTestSecure;
+static s8 gCmdqTestSecure;
 static struct cmdqMonitorEventStruct gEventMonitor;
 static struct cmdqMonitorPollStruct gPollMonitor;
 #ifdef CMDQ_TEST_PROC
@@ -116,10 +102,10 @@ static struct proc_dir_entry *gCmdqTestProcEntry;
 #endif
 
 #define CMDQ_TEST_FAIL(string, args...) \
-do {			\
-if (1) {	\
-	pr_notice("[CMDQ][ERR]TEST FAIL: "string, ##args); \
-}			\
+do { \
+	if (1) { \
+		pr_notice("[CMDQ][ERR]TEST FAIL: "string, ##args); \
+	} \
 } while (0)
 
 /* wrapper of cmdq_pkt_flush_async_ex */
@@ -180,84 +166,6 @@ static s32 _test_wait_task(struct cmdqRecStruct *handle)
 	return status;
 }
 
-
-
-#if 0
-static s32 _test_submit_sync(struct cmdqRecStruct *handle, bool ignore_timeout)
-{
-#if 0
-	struct cmdqCommandStruct desc = { 0 };
-	struct task_private private = {
-		.node_private_data = NULL,
-		.internal = true,
-		.ignore_timeout = ignore_timeout,
-	};
-	s32 status;
-
-	status = cmdq_op_finalize_command(handle, false);
-	if (status < 0)
-		return status;
-
-	CMDQ_MSG(
-		"Submit task scenario:%d priority:%d engine:0x%llx buffer:0x%p size:%zu\n",
-		handle->scenario, handle->pkt->priority, handle->engineFlag,
-		handle->pkt->va_base, handle->pkt->cmd_buf_size);
-
-	desc.scenario = handle->scenario;
-	desc.priority = handle->pkt->priority;
-	desc.engineFlag = handle->engineFlag;
-	desc.pVABase = (cmdqU32Ptr_t) (unsigned long)handle->pkt->va_base;
-	desc.blockSize = handle->pkt->cmd_buf_size;
-	desc.privateData = (cmdqU32Ptr_t)(unsigned long)&private;
-	/* secure path */
-	cmdq_setup_sec_data_of_command_desc_by_rec_handle(&desc, handle);
-	/* replace instuction position */
-	cmdq_setup_replace_of_command_desc_by_rec_handle(&desc, handle);
-	/* profile marker */
-	cmdq_rec_setup_profile_marker_data(&desc, handle);
-
-	return cmdqCoreSubmitTask(&desc, &handle->ext);
-#else
-	return 0;
-#endif
-
-}
-
-s32 _test_backup_instructions(struct cmdqRecStruct *task,
-	s32 **instructions_out)
-{
-	s32 *insts_buffer = NULL;
-	struct CmdBufferStruct *cmd_buffer = NULL;
-	u32 buffer_count = 0;
-
-	insts_buffer = vzalloc(task->bufferSize);
-	if (!insts_buffer)
-		return -ENOMEM;
-
-	list_for_each_entry(cmd_buffer, &task->cmd_buffer_list, listEntry) {
-		u32 buf_size = list_is_last(&cmd_buffer->listEntry,
-			&task->cmd_buffer_list) ?
-			CMDQ_CMD_BUFFER_SIZE - task->buf_available_size :
-			CMDQ_CMD_BUFFER_SIZE;
-
-		memcpy(insts_buffer + CMDQ_CMD_BUFFER_SIZE / sizeof(s32) *
-			buffer_count, cmd_buffer->pVABase, buf_size);
-		buffer_count++;
-	}
-
-	*instructions_out = insts_buffer;
-
-	return 0;
-}
-
-void _test_free_backup_instructions(s32 **instructions_out)
-{
-	if (*instructions_out)
-		vfree(*instructions_out);
-	*instructions_out = NULL;
-}
-#endif
-
 static void testcase_scenario(void)
 {
 	struct cmdqRecStruct *handle;
@@ -287,29 +195,38 @@ static void testcase_scenario(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-static struct timer_list test_timer;
+struct cmdq_test_timer {
+	struct timer_list test_timer;
+	u32 event;
+};
+
+static struct cmdq_test_timer cmdq_ttm;
 static bool test_timer_stop;
 
-static void _testcase_sync_token_timer_func(unsigned long data)
+static void _testcase_sync_token_timer_func(struct timer_list *t)
 {
+	struct cmdq_test_timer *tm = from_timer(tm, t, test_timer);
+
 	/* trigger sync event */
-	CMDQ_MSG("trigger event:0x%08lx\n", (1L << 16) | data);
-	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | data);
+	CMDQ_MSG("trigger event:0x%08lx\n", (1L << 16) | tm->event);
+	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | tm->event);
 }
 
-static void _testcase_sync_token_timer_loop_func(unsigned long data)
+static void _testcase_sync_token_timer_loop_func(struct timer_list *t)
 {
+	struct cmdq_test_timer *tm = from_timer(tm, t, test_timer);
+
 	/* trigger sync event */
-	CMDQ_MSG("trigger event:0x%08lx\n", (1L << 16) | data);
-	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | data);
+	CMDQ_MSG("trigger event:0x%08lx\n", (1L << 16) | tm->event);
+	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | tm->event);
 
 	if (test_timer_stop) {
-		del_timer(&test_timer);
+		del_timer(&tm->test_timer);
 		return;
 	}
 
 	/* repeate timeout until user delete it */
-	mod_timer(&test_timer, jiffies + msecs_to_jiffies(10));
+	mod_timer(&tm->test_timer, jiffies + msecs_to_jiffies(10));
 }
 
 static void testcase_sync_token(void)
@@ -326,9 +243,11 @@ static void testcase_sync_token(void)
 		cmdq_task_set_secure(hRec, gCmdqTestSecure);
 
 		/* setup timer to trigger sync token */
-		setup_timer(&test_timer, &_testcase_sync_token_timer_func,
-			CMDQ_SYNC_TOKEN_USER_0);
-		mod_timer(&test_timer, jiffies + msecs_to_jiffies(1000));
+		cmdq_ttm.event = CMDQ_SYNC_TOKEN_USER_0;
+		timer_setup(&cmdq_ttm.test_timer,
+			_testcase_sync_token_timer_func, 0);
+		mod_timer(&cmdq_ttm.test_timer,
+			jiffies + msecs_to_jiffies(1000));
 
 		/* wait for sync token */
 		cmdq_op_wait(hRec, CMDQ_SYNC_TOKEN_USER_0);
@@ -339,7 +258,7 @@ static void testcase_sync_token(void)
 
 		/* clear token */
 		CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
-		del_timer(&test_timer);
+		del_timer(&cmdq_ttm.test_timer);
 	} while (0);
 
 	CMDQ_MSG("%s, timeout case\n", __func__);
@@ -366,8 +285,6 @@ static void testcase_sync_token(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-static struct timer_list timer_reqA;
-static struct timer_list timer_reqB;
 static void testcase_async_suspend_resume(void)
 {
 	struct cmdqRecStruct *hReqA;
@@ -376,7 +293,7 @@ static void testcase_async_suspend_resume(void)
 	CMDQ_LOG("%s\n", __func__);
 
 	/* setup timer to trigger sync token
-	 * setup_timer(&timer_reqA, &_testcase_sync_token_timer_func,
+	 * timer_setup(&timer_reqA, &_testcase_sync_token_timer_func,
 	 * CMDQ_SYNC_TOKEN_USER_0);
 	 */
 
@@ -444,22 +361,6 @@ static void testcase_errors(void)
 		cmdq_op_wait(handle, CMDQ_EVENT_MDP_RSZ0_EOF);
 		cmdq_task_flush(handle);
 		cmdq_core_reset_first_dump();
-#if 0
-		CMDQ_LOG("=============== INIFINITE JUMP ===============\n");
-
-		/* HW timeout */
-		cmdqCoreClearEvent(CMDQ_EVENT_MDP_RSZ0_EOF);
-		cmdq_task_reset(handle);
-		cmdq_task_set_secure(handle, gCmdqTestSecure);
-		cmdq_op_wait(handle, CMDQ_EVENT_MDP_RSZ0_EOF);
-		cmdq_append_command(handle, CMDQ_CODE_EOC, 0, 1, 0, 0);
-		/* JUMP to connect tasks */
-		cmdq_append_command(handle, CMDQ_CODE_JUMP, 0, 8, 0, 0);
-		ret = _test_flush_async(handle);
-		msleep_interruptible(500);
-		ret = cmdq_pkt_wait_flush_ex_result(handle);
-		cmdq_core_reset_first_dump();
-#endif
 
 		CMDQ_LOG("=============== POLL INIFINITE ===============\n");
 
@@ -530,8 +431,8 @@ static void testcase_fire_and_forget(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-static struct timer_list timer_reqA;
-static struct timer_list timer_reqB;
+static struct cmdq_test_timer cmdq_treqa;
+static struct cmdq_test_timer cmdq_treqb;
 static void testcase_async_request(void)
 {
 	struct cmdqRecStruct *hReqA, *hReqB;
@@ -540,12 +441,12 @@ static void testcase_async_request(void)
 	CMDQ_LOG("%s\n", __func__);
 
 	/* setup timer to trigger sync token */
-	setup_timer(&timer_reqA, &_testcase_sync_token_timer_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&timer_reqA, jiffies + msecs_to_jiffies(1000));
+	cmdq_treqa.event = CMDQ_SYNC_TOKEN_USER_0;
+	timer_setup(&cmdq_treqa.test_timer, _testcase_sync_token_timer_func, 0);
+	mod_timer(&cmdq_treqa.test_timer, jiffies + msecs_to_jiffies(1000));
 
-	setup_timer(&timer_reqB, &_testcase_sync_token_timer_func,
-		CMDQ_SYNC_TOKEN_USER_1);
+	cmdq_treqa.event = CMDQ_SYNC_TOKEN_USER_1;
+	timer_setup(&cmdq_treqb.test_timer, _testcase_sync_token_timer_func, 0);
 	/* mod_timer(&timer_reqB, jiffies + msecs_to_jiffies(1300)); */
 
 	/* clear token */
@@ -590,8 +491,8 @@ static void testcase_async_request(void)
 	cmdq_task_destroy(hReqA);
 	cmdq_task_destroy(hReqB);
 
-	del_timer(&timer_reqA);
-	del_timer(&timer_reqB);
+	del_timer(&cmdq_treqa.test_timer);
+del_timer(&cmdq_treqb.test_timer);
 
 	CMDQ_LOG("%s END\n", __func__);
 }
@@ -606,9 +507,10 @@ static void testcase_multiple_async_request(void)
 	CMDQ_LOG("%s\n", __func__);
 
 	test_timer_stop = false;
-	setup_timer(&test_timer, &_testcase_sync_token_timer_loop_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&test_timer, jiffies + msecs_to_jiffies(10));
+	cmdq_ttm.event = CMDQ_SYNC_TOKEN_USER_0;
+	timer_setup(&cmdq_ttm.test_timer,
+		_testcase_sync_token_timer_loop_func, 0);
+	mod_timer(&cmdq_ttm.test_timer, jiffies + msecs_to_jiffies(10));
 
 	/* Queue multiple async request */
 	/* to test dynamic task allocation */
@@ -662,7 +564,7 @@ static void testcase_multiple_async_request(void)
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	test_timer_stop = true;
-	del_timer(&test_timer);
+	del_timer(&cmdq_ttm.test_timer);
 
 	CMDQ_LOG("%s END\n", __func__);
 }
@@ -679,10 +581,9 @@ static void testcase_async_request_partial_engine(void)
 	};
 
 	struct cmdqRecStruct *handles[ARRAY_SIZE(scn)] = { 0 };
-	struct timer_list *timers;
+	struct cmdq_test_timer *timers;
 
-	timers = kmalloc_array(ARRAY_SIZE(scn), sizeof(struct timer_list),
-		GFP_ATOMIC);
+	timers = kmalloc_array(ARRAY_SIZE(scn), sizeof(*timers), GFP_ATOMIC);
 	if (!timers)
 		return;
 
@@ -690,9 +591,10 @@ static void testcase_async_request_partial_engine(void)
 
 	/* setup timer to trigger sync token */
 	for (i = 0; i < ARRAY_SIZE(scn); i++) {
-		setup_timer(&timers[i], &_testcase_sync_token_timer_func,
-			    CMDQ_SYNC_TOKEN_USER_0 + i);
-		mod_timer(&timers[i], jiffies +
+		timers[i].event = CMDQ_SYNC_TOKEN_USER_0 + i;
+		timer_setup(&timers[i].test_timer,
+			_testcase_sync_token_timer_func, 0);
+		mod_timer(&timers[i].test_timer, jiffies +
 			msecs_to_jiffies(50 * (1 + i)));
 		CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD,
 			CMDQ_SYNC_TOKEN_USER_0 + i);
@@ -703,13 +605,22 @@ static void testcase_async_request_partial_engine(void)
 		cmdq_op_wait(handles[i], CMDQ_SYNC_TOKEN_USER_0 + i);
 		cmdq_op_finalize_command(handles[i], false);
 
-		CMDQ_MSG("TEST: SUBMIT scneario:%d thread:%d\n",
+		CMDQ_LOG("TEST: SUBMIT scneario:%d thread:%d\n",
 			scn[i], handles[i]->thread);
 		ret = _test_flush_task_async(handles[i]);
+		if (ret) {
+			CMDQ_LOG("[warn] handle:%d flush failed, ret:%d\n",
+				i, ret);
+			cmdq_task_destroy(handles[i]);
+			handles[i] = NULL;
+			continue;
+		}
 	}
 
 	/* wait for task completion */
 	for (i = 0; i < ARRAY_SIZE(scn); i++) {
+		if (!handles[i])
+			continue;
 		ret = _test_wait_task(handles[i]);
 		cmdq_task_destroy(handles[i]);
 	}
@@ -718,7 +629,7 @@ static void testcase_async_request_partial_engine(void)
 	for (i = 0; i < ARRAY_SIZE(scn); i++) {
 		CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD,
 			CMDQ_SYNC_TOKEN_USER_0 + i);
-		del_timer(&timers[i]);
+		del_timer(&timers[i].test_timer);
 	}
 
 	if (timers != NULL) {
@@ -730,7 +641,7 @@ static void testcase_async_request_partial_engine(void)
 
 }
 
-static void _testcase_unlock_all_event_timer_func(unsigned long data)
+static void _testcase_unlock_all_event_timer_func(struct timer_list *t)
 {
 	u32 token = 0;
 
@@ -756,16 +667,17 @@ static void testcase_sync_token_threaded(void)
 	s32 ret = 0;
 	int i = 0;
 	u32 token = 0;
-	struct timer_list eventTimer[ARRAY_SIZE(scn)];
+	struct cmdq_test_timer timers[ARRAY_SIZE(scn)];
 	struct cmdqRecStruct *handles[ARRAY_SIZE(scn)] = { 0 };
 
 	CMDQ_LOG("%s\n", __func__);
 
 	/* setup timer to trigger sync token */
 	for (i = 0; i < ARRAY_SIZE(scn); i++) {
-		setup_timer(&eventTimer[i],
-			&_testcase_unlock_all_event_timer_func, 0);
-		mod_timer(&eventTimer[i], jiffies + msecs_to_jiffies(500));
+		timer_setup(&timers[i].test_timer,
+			_testcase_unlock_all_event_timer_func, 0);
+		mod_timer(&timers[i].test_timer,
+			jiffies + msecs_to_jiffies(500));
 
 		/*  */
 		/* 3 threads, all wait & clear 511 events */
@@ -791,20 +703,22 @@ static void testcase_sync_token_threaded(void)
 	/* clear token */
 	for (i = 0; i < ARRAY_SIZE(scn); ++i) {
 		cmdq_task_destroy(handles[i]);
-		del_timer(&eventTimer[i]);
+		del_timer(&timers[i].test_timer);
 	}
 
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-static struct timer_list g_loopTimer;
+static struct cmdq_test_timer cmdq_tltm;
 static int g_loopIter;
 static struct cmdqRecStruct *hLoopReq;
 
-static void _testcase_loop_timer_func(unsigned long data)
+static void _testcase_loop_timer_func(struct timer_list *t)
 {
-	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | data);
-	mod_timer(&g_loopTimer, jiffies + msecs_to_jiffies(300));
+	struct cmdq_test_timer *tm = from_timer(tm, t, test_timer);
+
+	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, (1L << 16) | tm->event);
+	mod_timer(&tm->test_timer, jiffies + msecs_to_jiffies(300));
 	g_loopIter++;
 }
 
@@ -819,9 +733,9 @@ static void testcase_loop(void)
 	cmdq_task_set_secure(hLoopReq, false);
 	cmdq_op_wait(hLoopReq, CMDQ_SYNC_TOKEN_USER_0);
 
-	setup_timer(&g_loopTimer, &_testcase_loop_timer_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&g_loopTimer, jiffies + msecs_to_jiffies(300));
+	cmdq_tltm.event = CMDQ_SYNC_TOKEN_USER_0;
+	timer_setup(&cmdq_tltm.test_timer, _testcase_loop_timer_func, 0);
+	mod_timer(&cmdq_tltm.test_timer, jiffies + msecs_to_jiffies(300));
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	g_loopIter = 0;
@@ -845,13 +759,13 @@ static void testcase_loop(void)
 
 	CMDQ_LOG("%s stop timer\n", __func__);
 	cmdq_task_destroy(hLoopReq);
-	del_timer(&g_loopTimer);
+	del_timer(&cmdq_tltm.test_timer);
 
 	CMDQ_LOG("%s end\n", __func__);
 }
 
 static unsigned long gLoopCount;
-static void _testcase_trigger_func(unsigned long data)
+static void _testcase_trigger_func(struct timer_list *t)
 {
 	/* trigger sync event */
 	CMDQ_MSG("_testcase_trigger_func");
@@ -861,48 +775,14 @@ static void _testcase_trigger_func(unsigned long data)
 		CMDQ_SYNC_TOKEN_USER_1);
 
 	if (test_timer_stop) {
-		del_timer(&test_timer);
+		del_timer(&cmdq_ttm.test_timer);
 		return;
 	}
 
 	/* start again */
-	mod_timer(&test_timer, jiffies + msecs_to_jiffies(1000));
+	mod_timer(&cmdq_ttm.test_timer, jiffies + msecs_to_jiffies(1000));
 	gLoopCount++;
 }
-
-#if 0
-static void leave_loop_func(struct work_struct *w)
-{
-	CMDQ_MSG("leave_loop_func: cancel loop");
-	cmdq_task_stop_loop(hLoopConfig);
-	hLoopConfig = NULL;
-}
-
-DECLARE_WORK(leave_loop, leave_loop_func);
-
-s32 my_irq_callback(unsigned long data)
-{
-	CMDQ_MSG("%s data=%d\n", __func__, data);
-
-	++gLoopCount;
-
-	switch (data) {
-	case 1:
-		if (gLoopCount < 20)
-			return 0;
-		else
-			return -1;
-		break;
-	case 2:
-		if (gLoopCount > 40) {
-			/* insert stopping cal */
-			schedule_work(&leave_loop);
-		}
-		break;
-	}
-	return 0;
-}
-#endif
 
 static void testcase_trigger_thread(void)
 {
@@ -915,8 +795,8 @@ static void testcase_trigger_thread(void)
 
 	/* setup timer to trigger sync token for every 1 sec */
 	test_timer_stop = false;
-	setup_timer(&test_timer, &_testcase_trigger_func, 0);
-	mod_timer(&test_timer, jiffies + msecs_to_jiffies(1000));
+	timer_setup(&cmdq_ttm.test_timer, _testcase_trigger_func, 0);
+	mod_timer(&cmdq_ttm.test_timer, jiffies + msecs_to_jiffies(1000));
 
 	/* THREAD 1, trigger loop */
 	cmdq_task_create(CMDQ_SCENARIO_TRIGGER_LOOP, &trigger);
@@ -975,7 +855,7 @@ static void testcase_trigger_thread(void)
 		msleep_interruptible(2000);
 
 	test_timer_stop = true;
-	del_timer(&test_timer);
+	del_timer(&cmdq_ttm.test_timer);
 	cmdq_task_destroy(trigger);
 	cmdq_task_destroy(config);
 
@@ -999,7 +879,7 @@ static void testcase_prefetch_scenarios(void)
 			scn == CMDQ_SCENARIO_TIMER_LOOP)
 			continue;
 
-		CMDQ_MSG("testcase_prefetch_scenarios scenario:%d\n", scn);
+		CMDQ_MSG("%s scenario:%d\n", __func__, scn);
 		cmdq_task_create((enum CMDQ_SCENARIO_ENUM) scn, &hConfig);
 		cmdq_task_reset(hConfig);
 		/* insert tons of instructions */
@@ -1043,7 +923,7 @@ void testcase_clkmgr_impl(enum CMDQ_ENG_ENUM engine,
 	} else {
 		/* Turn on MDP engines */
 #ifdef CMDQ_CONFIG_SMI
-		smi_bus_prepare_enable(SMI_LARB0_REG_INDX, "CMDQ", true);
+		smi_bus_prepare_enable(SMI_LARB0, "CMDQ");
 #endif
 		cmdq_mdp_get_func()->enableMdpClock(true, engine);
 	}
@@ -1066,7 +946,7 @@ void testcase_clkmgr_impl(enum CMDQ_ENG_ENUM engine,
 	} else {
 		/* Turn on MDP engines */
 #ifdef CMDQ_CONFIG_SMI
-		smi_bus_disable_unprepare(SMI_LARB0_REG_INDX, "CMDQ", true);
+		smi_bus_disable_unprepare(SMI_LARB0, "CMDQ");
 #endif
 		cmdq_mdp_get_func()->enableMdpClock(false, engine);
 	}
@@ -1108,6 +988,8 @@ static void testcase_dram_access(void)
 
 	result_va = cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
 		sizeof(u32) * 2, &result_pa, GFP_KERNEL);
+	if (!result_va)
+		return;
 
 	/* set up intput */
 	result_va[0] = 0xdeaddead;	/* this is read-from */
@@ -1550,31 +1432,9 @@ static void testcase_read_to_data_reg(void)
 	/* [read 64 bit test] move data from GPR to GPR_Px: COLOR to
 	 * COLOR_DST (64 bit)
 	 */
-#if 1
 	cmdq_op_read_to_data_register(handle,
 		CMDQ_GPR_R32_PA(CMDQ_DATA_REG_PQ_COLOR),
 		CMDQ_DATA_REG_PQ_COLOR_DST);
-#else
-	/* 64 bit behavior of Read OP depends APB bus implementation
-	 * (CMDQ uses APB to access HW register, use AXI to access DRAM)
-	 * from DE's suggestion,
-	 * 1. for read HW register case, it's better to separate 1 x 64 bit
-	 * length read to 2 x 32 bit length read
-	 * 2. for GPRx each assignment case, it's better performance to use
-	 * MOVE op to read GPR_x1 to GPR_x2
-	 */
-
-	/* when Read 64 length failed, try to use move to clear up if APB
-	 * issue
-	 */
-	const u32 srcDataReg = CMDQ_DATA_REG_PQ_COLOR;
-	const u32 dstDataReg = CMDQ_DATA_REG_PQ_COLOR_DST;
-	/* arg_a, 22 bit 1: arg_b is GPR */
-	/* arg_a, 23 bit 1: arg_a is GPR */
-	cmdq_append_command(handle, CMDQ_CODE_RAW,
-		(CMDQ_CODE_MOVE << 24) | (dstDataReg << 16) | (4 << 21) |
-		(2 << 21), srcDataReg);
-#endif
 
 	/* [read 32 bit test] move data from register value to
 	 * GPR_Rx: MM_DUMMY_REG to COLOR(32 bit)
@@ -1757,7 +1617,7 @@ static void testcase_backup_reg_to_slot(void)
 static void testcase_update_value_to_slot(void)
 {
 	s32 i;
-	u32 value;
+	u32 value = 0;
 	struct cmdqRecStruct *handle = NULL;
 	cmdqBackupSlotHandle hSlot = 0;
 	const u32 PATTERNS[] = {
@@ -1884,7 +1744,11 @@ static void testcase_write_with_mask(void)
 	/* use CMDQ to set to PATTERN */
 	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
 	cmdq_task_reset(handle);
+#ifdef CMDQ_SECURE_PATH_SUPPORT
 	cmdq_task_set_secure(handle, gCmdqTestSecure);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(handle, true);
+#endif
 	cmdq_op_write_reg(handle, dummy_pa, PATTERN, MASK);
 	cmdq_task_flush(handle);
 	cmdq_pkt_dump_command(handle);
@@ -1967,7 +1831,11 @@ static void testcase_write(void)
 	/* use CMDQ to set to PATTERN */
 	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
 	cmdq_task_reset(handle);
+#ifdef CMDQ_SECURE_PATH_SUPPORT
 	cmdq_task_set_secure(handle, gCmdqTestSecure);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(handle, true);
+#endif
 	cmdq_op_write_reg(handle, dummy_pa, PATTERN, ~0);
 	cmdq_task_flush(handle);
 	cmdq_task_destroy(handle);
@@ -2210,12 +2078,16 @@ static void testcase_thread_dispatch(void)
 		(0x1 << CMDQ_ENG_MDP_CAMIN);
 	const long long engineFlag2 = (0x1 << CMDQ_ENG_MDP_RDMA0) |
 		(0x1 << CMDQ_ENG_MDP_WROT0);
+	int len;
 
 	CMDQ_LOG("%s\n", __func__);
 	CMDQ_MSG(
 		"=============== 2 THREAD with different engines ===============\n");
 
-	sprintf(threadName, "cmdqKTHR_%llx", engineFlag1);
+	len = sprintf(threadName, "cmdqKTHR_%llx", engineFlag1);
+	if (len >= 20)
+		pr_debug("%s:%d len:%d threadName:%s\n",
+			__func__, __LINE__, len, threadName);
 	pKThread1 = kthread_run(_testcase_thread_dispatch,
 		(void *)(&engineFlag1), threadName);
 	if (IS_ERR(pKThread1)) {
@@ -2223,7 +2095,10 @@ static void testcase_thread_dispatch(void)
 		return;
 	}
 
-	sprintf(threadName, "cmdqKTHR_%llx", engineFlag2);
+	len = sprintf(threadName, "cmdqKTHR_%llx", engineFlag2);
+	if (len >= 20)
+		pr_debug("%s:%d len:%d threadName:%s\n",
+			__func__, __LINE__, len, threadName);
 	pKThread2 = kthread_run(_testcase_thread_dispatch,
 		(void *)(&engineFlag2), threadName);
 	if (IS_ERR(pKThread2)) {
@@ -2292,10 +2167,14 @@ static void testcase_full_thread_array(void)
 {
 	char threadName[20];
 	struct task_struct *pKThread;
+	int len;
 
 	CMDQ_LOG("%s\n", __func__);
 
-	sprintf(threadName, "cmdqKTHR");
+	len = sprintf(threadName, "cmdqKTHR");
+	if (len >= 20)
+		pr_debug("%s:%d len:%d threadName:%s\n",
+			__func__, __LINE__, len, threadName);
 	pKThread = kthread_run(_testcase_full_thread_array, NULL, threadName);
 	if (IS_ERR(pKThread)) {
 		/* create thread failed */
@@ -2348,38 +2227,13 @@ static void testcase_module_full_dump(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-static void testcase_profile_marker(void)
-{
-	struct cmdqRecStruct *handle = NULL;
-	/* const u32 PATTERN = (1 << 0) | (1 << 2) | (1 << 16); */
-	/* u32 value = 0; */
-
-	CMDQ_LOG("%s\n", __func__);
-
-	CMDQ_MSG("%s: delay op with profile marker\n", __func__);
-	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
-	cmdq_task_reset(handle);
-	cmdq_op_profile_marker(handle, "100UB");
-	cmdq_op_delay_us(handle, 100);
-	cmdq_op_profile_marker(handle, "100UE");
-
-	cmdq_pkt_dump_command(handle);
-	cmdq_task_flush(handle);
-
-	cmdq_task_destroy(handle);
-
-	CMDQ_LOG("%s END\n", __func__);
-}
-#endif
-
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 #include "cmdq_sec.h"
 #include "cmdq_sec_iwc_common.h"
 #include "cmdqsectl_api.h"
 s32 cmdq_sec_submit_to_secure_world_async_unlocked(u32 iwcCommand,
 	struct cmdqRecStruct *handle, s32 thread,
-	CmdqSecFillIwcCB iwcFillCB, void *data);
+	CmdqSecFillIwcCB iwcFillCB, void *data, const bool mtee);
 #endif
 
 void testcase_secure_basic(void)
@@ -2394,7 +2248,8 @@ void testcase_secure_basic(void)
 		CMDQ_MSG("=========== Hello cmdqSecTl ===========\n ");
 		status = cmdq_sec_submit_to_secure_world_async_unlocked(
 			CMD_CMDQ_TL_TEST_HELLO_TL, NULL,
-			CMDQ_INVALID_THREAD, NULL, NULL);
+			CMDQ_INVALID_THREAD, NULL, NULL,
+			gCmdqTestSecure < 0 ? true : false);
 		if (status < 0) {
 			/* entry cmdqSecTL failed */
 			CMDQ_ERR("entry cmdqSecTL failed, status:%d\n",
@@ -2404,7 +2259,8 @@ void testcase_secure_basic(void)
 		CMDQ_MSG("=========== Hello cmdqSecDr ===========\n ");
 		status = cmdq_sec_submit_to_secure_world_async_unlocked(
 			CMD_CMDQ_TL_TEST_DUMMY, NULL,
-			CMDQ_INVALID_THREAD, NULL, NULL);
+			CMDQ_INVALID_THREAD, NULL, NULL,
+			gCmdqTestSecure < 0 ? true : false);
 		if (status < 0) {
 			/* entry cmdqSecDr failed */
 			CMDQ_ERR("entry cmdqSecDr failed, status:%d\n",
@@ -2434,6 +2290,9 @@ void testcase_secure_disp_scenario(void)
 	cmdq_task_create(CMDQ_SCENARIO_PRIMARY_DISP, &hDISP);
 	cmdq_task_reset(hDISP);
 	cmdq_task_set_secure(hDISP, true);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(hDISP, true);
+
 	cmdq_op_write_reg(hDISP, CMDQ_TEST_MMSYS_DUMMY_PA, PATTERN, ~0);
 	cmdq_task_flush(hDISP);
 	cmdq_task_destroy(hDISP);
@@ -2442,6 +2301,9 @@ void testcase_secure_disp_scenario(void)
 	cmdq_task_create(CMDQ_SCENARIO_SUB_DISP, &hSubDisp);
 	cmdq_task_reset(hSubDisp);
 	cmdq_task_set_secure(hSubDisp, true);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(hSubDisp, true);
+
 	cmdq_op_write_reg(hSubDisp, CMDQ_TEST_MMSYS_DUMMY_PA, PATTERN, ~0);
 	cmdq_task_flush(hSubDisp);
 	cmdq_task_destroy(hSubDisp);
@@ -2451,6 +2313,9 @@ void testcase_secure_disp_scenario(void)
 		&hDisableDISP);
 	cmdq_task_reset(hDisableDISP);
 	cmdq_task_set_secure(hDisableDISP, true);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(hDisableDISP, true);
+
 	cmdq_op_write_reg(hDisableDISP, CMDQ_TEST_MMSYS_DUMMY_PA, PATTERN, ~0);
 	cmdq_task_flush(hDisableDISP);
 	cmdq_task_destroy(hDisableDISP);
@@ -2477,6 +2342,8 @@ void testcase_secure_meta_data(void)
 	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &hReqMDP);
 	cmdq_task_reset(hReqMDP);
 	cmdq_task_set_secure(hReqMDP, true);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(hReqMDP, true);
 
 	/* specify use MDP engine */
 	hReqMDP->engineFlag = (1LL << CMDQ_ENG_MDP_RDMA0) |
@@ -2506,6 +2373,8 @@ void testcase_secure_meta_data(void)
 	cmdq_task_create(CMDQ_SCENARIO_SUB_DISP, &hReqDISP);
 	cmdq_task_reset(hReqDISP);
 	cmdq_task_set_secure(hReqDISP, true);
+	if (!~gCmdqTestSecure)
+		cmdq_task_set_mtee(hReqDISP, true);
 
 	/* enable secure test */
 	cmdq_task_secure_enable_dapc(hReqDISP, (1LL << CMDQ_ENG_DISP_WDMA1));
@@ -2974,40 +2843,6 @@ static void testcase_manual_suspend_resume_test(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-static void testcase_delay_for_suspend_resume_test(void)
-{
-	struct cmdqRecStruct *handle = NULL;
-
-	CMDQ_LOG("%s\n", __func__);
-
-	/* clear token */
-	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
-
-	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
-	cmdq_task_reset(handle);
-	cmdq_task_set_secure(handle, false);
-	handle->engineFlag = (1LL << CMDQ_ENG_CMDQ);
-	cmdq_op_delay_us(handle, 10000);
-
-	cmdq_task_flush_async(handle);
-
-	/* Manual suspend and resume */
-	cmdq_core_suspend();
-
-	cmdq_task_flush_async(handle);
-	cmdq_task_flush_async(handle);
-	cmdq_task_flush_async(handle);
-
-	cmdq_core_resume_notifier();
-
-	cmdq_task_flush_async(handle);
-	cmdq_task_destroy(handle);
-
-	CMDQ_LOG("%s END\n", __func__);
-}
-#endif
-
 static void testcase_timeout_wait_early_test(void)
 {
 	struct cmdqRecStruct *handle = NULL;
@@ -3173,19 +3008,6 @@ static void testcase_error_irq(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-#if 0
-static void testcase_open_buffer_dump(s32 scenario, s32 bufferSize)
-{
-	CMDQ_LOG("%s\n", __func__);
-
-	CMDQ_MSG("[TESTCASE]CONFIG: bufferSize:%d scenario:%d\n",
-		bufferSize, scenario);
-	cmdq_core_set_command_buffer_dump(scenario, bufferSize);
-
-	CMDQ_LOG("%s END\n", __func__);
-}
-#endif
-
 static void testcase_check_dts_correctness(void)
 {
 	CMDQ_LOG("%s\n", __func__);
@@ -3198,8 +3020,8 @@ static void testcase_check_dts_correctness(void)
 static s32 testcase_monitor_callback(unsigned long data)
 {
 	u32 i;
-	u32 monitorValue[CMDQ_MONITOR_EVENT_MAX];
-	u32 durationTime[CMDQ_MONITOR_EVENT_MAX];
+	u32 monitorValue[CMDQ_MONITOR_EVENT_MAX] = {0};
+	u32 durationTime[CMDQ_MONITOR_EVENT_MAX] = {0};
 
 	if (!gEventMonitor.status)
 		return 0;
@@ -4603,73 +4425,6 @@ static void testcase_long_jump_c(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-static void testcase_basic_delay(u32 delay_time_us)
-{
-#define CMDQ_DELAY_TOLERANCE_US (100)
-	struct cmdqRecStruct *handle;
-	cmdqBackupSlotHandle slot_handle = 0;
-	const CMDQ_VARIABLE arg_tpr =
-		(CMDQ_BIT_VAR<<CMDQ_DATA_BIT) | CMDQ_TPR_ID;
-	uint32_t begin_tpr, end_tpr;
-	int32_t duration_time;
-	u32 tpr_last_bit_mask = 0x8000000;
-
-	CMDQ_LOG("%s\n", __func__);
-
-#ifdef CMDQ_TIMER_ENABLE
-	cmdq_delay_dump_thread(false);
-#endif
-
-	cmdq_alloc_mem(&slot_handle, 3);
-	cmdq_task_create(CMDQ_SCENARIO_DEBUG_MDP, &handle);
-
-	cmdq_task_reset(handle);
-
-	/* always enable tpr so that we can backup tpr value for duration */
-	cmdq_op_write_reg(handle, CMDQ_TPR_MASK_PA, tpr_last_bit_mask,
-		tpr_last_bit_mask);
-
-	cmdq_op_backup_CPR(handle, arg_tpr, slot_handle, 0);
-	cmdq_op_delay_us(handle, delay_time_us);
-	cmdq_op_backup_CPR(handle, arg_tpr, slot_handle, 1);
-
-	/* turn off tpr */
-	cmdq_op_write_reg(handle, CMDQ_TPR_MASK_PA, 0, tpr_last_bit_mask);
-
-	cmdq_op_finalize_command(handle, false);
-	_test_flush_task_async(handle);
-	cmdq_pkt_dump_command(handle);
-	cmdq_pkt_wait_flush_ex_result(handle);
-
-	cmdq_cpu_read_mem(slot_handle, 0, &begin_tpr);
-	cmdq_cpu_read_mem(slot_handle, 1, &end_tpr);
-	duration_time = (end_tpr - begin_tpr) * 38;
-	CMDQ_LOG("TEST TPR before: 0x%08x, after: 0x%08x\n",
-		begin_tpr, end_tpr);
-	CMDQ_LOG("TEST delay API duration time, %u, ns\n", duration_time);
-
-	if ((duration_time/1000 > (delay_time_us + CMDQ_DELAY_TOLERANCE_US)) ||
-		(duration_time/1000 < (delay_time_us -
-		CMDQ_DELAY_TOLERANCE_US))) {
-		CMDQ_TEST_FAIL("basic_delay test failed! over tolerance!\n");
-		CMDQ_TEST_FAIL("expect:(%u), result:(%u), tolerance(%u)\n",
-			delay_time_us, duration_time/1000,
-			CMDQ_DELAY_TOLERANCE_US);
-	} else {
-		CMDQ_LOG("basic_delay test passed!\n");
-		CMDQ_LOG("expect:(%u), result:(%u), tolerance(%u)\n",
-			delay_time_us, duration_time/1000,
-			CMDQ_DELAY_TOLERANCE_US);
-	}
-
-	cmdq_task_destroy(handle);
-	cmdq_free_mem(slot_handle);
-
-	CMDQ_LOG("%s END\n", __func__);
-}
-#endif
-
 static void testcase_move_data_between_SRAM(void)
 {
 	void *p_va_src = NULL;
@@ -4686,8 +4441,18 @@ static void testcase_move_data_between_SRAM(void)
 	/* Allocate DRAM memory */
 	p_va_src = cmdq_core_alloc_hw_buffer(cmdq_dev_get(), buffer_size,
 		&pa_src, GFP_KERNEL);
+	if (!p_va_src) {
+		CMDQ_ERR("p_va_src allocate failed\n");
+		return;
+	}
+
 	p_va_dest = cmdq_core_alloc_hw_buffer(cmdq_dev_get(), buffer_size,
 		&pa_dest, GFP_KERNEL);
+	if (!p_va_dest) {
+		CMDQ_ERR("p_va_dest allocate failed\n");
+		return;
+	}
+
 	memset(p_va_src, 0xda, buffer_size);
 	memset(p_va_dest, 0xcc, buffer_size);
 
@@ -4805,157 +4570,6 @@ static void testcase_run_command_on_SRAM(void)
 	CMDQ_LOG("%s END\n", __func__);
 }
 
-#ifdef CMDQ_TIMER_ENABLE
-/**
- * Make sure driver support linux wait_event_timeout via GCE command
- * Coverage:
- *     Can execute before timeout (return remaining time)
- *     Can execute after timeout (return 0)
- *     Make sure multiple wait_event_timeout can also work
- */
-static void testcase_wait_event_timeout(u32 max_round)
-{
-	struct cmdqRecStruct *handle;
-	cmdqBackupSlotHandle slot_handle = 0;
-	const CMDQ_VARIABLE arg_tpr = (CMDQ_BIT_VAR<<CMDQ_DATA_BIT) |
-		CMDQ_TPR_ID;
-	const CMDQ_VARIABLE loop_debug_cpr = (CMDQ_BIT_VAR<<CMDQ_DATA_BIT) |
-		CMDQ_SPR_FOR_LOOP_DEBUG;
-	CMDQ_VARIABLE wait_result_var = CMDQ_TASK_CPR_INITIAL_VALUE;
-	u32 wait_result, begin_tpr, end_tpr, loop_count;
-	u32 round;
-
-	CMDQ_LOG("%s\n", __func__);
-
-	cmdq_alloc_mem(&slot_handle, 4);
-
-	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
-	/* round wait: 3ms, 5ms, 7ms, 9ms, 11ms*/
-	for (round = 0; round < max_round; round++) {
-		wait_result_var = CMDQ_TASK_CPR_INITIAL_VALUE;
-		cmdq_task_reset(handle);
-		cmdqCoreClearEvent(CMDQ_SYNC_TOKEN_USER_0);
-
-		cmdq_op_backup_CPR(handle, arg_tpr, slot_handle, 0);
-		cmdq_op_wait_event_timeout(handle, &wait_result_var,
-			CMDQ_SYNC_TOKEN_USER_0, 10000);
-		cmdq_op_backup_CPR(handle, arg_tpr, slot_handle, 1);
-		cmdq_op_backup_CPR(handle, wait_result_var, slot_handle, 2);
-		cmdq_op_backup_CPR(handle, loop_debug_cpr, slot_handle, 3);
-		cmdq_op_wait_event_timeout(handle, &wait_result_var,
-			CMDQ_SYNC_TOKEN_USER_0, 3000);
-		cmdq_op_wait_event_timeout(handle, &wait_result_var,
-			CMDQ_SYNC_TOKEN_USER_0, 3000);
-
-		cmdq_op_finalize_command(handle, false);
-		_test_flush_async(handle);
-
-		/* sleep 5ms and trigger event */
-		mdelay(3 + 2 * round);
-		cmdqCoreSetEvent(CMDQ_SYNC_TOKEN_USER_0);
-		cmdq_pkt_dump_command(handle);
-
-		cmdq_pkt_wait_flush_ex_result(handle);
-
-		cmdq_cpu_read_mem(slot_handle, 0, &begin_tpr);
-		cmdq_cpu_read_mem(slot_handle, 1, &end_tpr);
-		cmdq_cpu_read_mem(slot_handle, 2, &wait_result);
-		cmdq_cpu_read_mem(slot_handle, 3, &loop_count);
-		CMDQ_LOG("Round#%d wait result:0x%08x = %u ns\n",
-			round, wait_result, wait_result * 38);
-		CMDQ_LOG("Round#%d wait loop count:%u\n", round, loop_count);
-		CMDQ_LOG("Round#%d TPR before:0x%08x after:0x%08x %u ns\n",
-			round, begin_tpr, end_tpr, (end_tpr - begin_tpr)*38);
-	}
-
-	cmdq_task_destroy(handle);
-	cmdq_free_mem(slot_handle);
-
-	CMDQ_LOG("%s END\n", __func__);
-}
-
-/* Simulate DISP use case */
-static void testcase_disp_simulate(void)
-{
-	/*
-	 * int a = 0;
-	 * int b = 5;
-	 * int c;
-	 * while (a++ <= b) {
-	 *   c = wait_event_timeout(event, 10ms);
-	 *   if (c > 0)
-	 *     break;
-	 *   sleep(30ms);
-	 * }
-	 */
-	CMDQ_VARIABLE a_var = CMDQ_TASK_CPR_INITIAL_VALUE,
-		b_var = CMDQ_TASK_CPR_INITIAL_VALUE,
-		c_var = CMDQ_TASK_CPR_INITIAL_VALUE;
-	struct cmdqRecStruct *handle;
-	cmdqBackupSlotHandle slot_handle = 0;
-	u32 begin_time, end_time, duration_time_ms;
-	struct thread_set_event_config config;
-
-	config = (struct thread_set_event_config){
-		.event = CMDQ_SYNC_TOKEN_USER_0,
-		.loop = false, .sleep_ms = 100};
-
-	CMDQ_LOG("%s\n", __func__);
-
-	cmdq_alloc_mem(&slot_handle, 2);
-	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
-	cmdq_task_reset(handle);
-
-	cmdq_op_backup_TPR(handle, slot_handle, 0);
-	cmdq_op_assign(handle, &a_var, 1);
-	cmdq_op_assign(handle, &b_var, 5);
-	cmdq_op_while(handle, a_var, CMDQ_LESS_THAN_AND_EQUAL, b_var);
-		cmdq_op_add(handle, &a_var, a_var, 1);
-		cmdq_op_wait_event_timeout(handle, &c_var,
-			CMDQ_SYNC_TOKEN_USER_0, 10000);
-		cmdq_op_if(handle, c_var, CMDQ_GREATER_THAN, 0);
-			cmdq_op_break(handle);
-		cmdq_op_end_if(handle);
-		cmdq_op_delay_us(handle, 30000);
-	cmdq_op_end_while(handle);
-	cmdq_op_backup_TPR(handle, slot_handle, 1);
-
-	/* test round 1: expect event got early*/
-	cmdqCoreClearEvent(CMDQ_SYNC_TOKEN_USER_0);
-	testcase_run_set_gce_event((void *)(&config));
-
-	cmdq_task_flush(handle);
-
-	cmdq_cpu_read_mem(slot_handle, 0, &begin_time);
-	cmdq_cpu_read_mem(slot_handle, 1, &end_time);
-	duration_time_ms = (end_time - begin_time) * 76 / 1000000;
-
-	CMDQ_LOG("%s expect wait: 50~150ms, real wait:%dms\n",
-		__func__, duration_time_ms);
-	if (duration_time_ms > 100)
-		CMDQ_TEST_FAIL("%s wait valid event failed:%dms (100)\n",
-		__func__, duration_time_ms);
-
-	/* test round 2: expect event not got and timeout*/
-	cmdqCoreClearEvent(CMDQ_SYNC_TOKEN_USER_0);
-
-	cmdq_task_flush(handle);
-
-	cmdq_cpu_read_mem(slot_handle, 0, &begin_time);
-	cmdq_cpu_read_mem(slot_handle, 1, &end_time);
-	duration_time_ms = (end_time - begin_time) * 76 / 1000000;
-
-	CMDQ_LOG("%s expect timeout: 200ms, real wait:%dms\n",
-		__func__, duration_time_ms);
-	if (duration_time_ms > 202 || duration_time_ms < 198)
-		CMDQ_TEST_FAIL("%s wait valid event failed:%dms (200)\n",
-		__func__, duration_time_ms);
-
-	cmdq_task_destroy(handle);
-	CMDQ_LOG("%s END\n", __func__);
-}
-#endif
-
 static void testcase_read_with_mask(void)
 {
 	struct cmdqRecStruct *handle;
@@ -5005,7 +4619,7 @@ static void testcase_global_variable(void)
 	s32 status = 0;
 	struct cmdqRecStruct *handle;
 	cmdqBackupSlotHandle slot_handle = 0;
-	u32 cpr_offset;
+	u32 cpr_offset = 0;
 	u32 gpr_buffer_size = 2*sizeof(u32);
 	CMDQ_VARIABLE global_x, global_y;
 	u32 test_x = 0, test_y = 0;
@@ -5295,9 +4909,9 @@ void _testcase_longloop_inst(u32 inst_num)
 
 	g_loopIter = 0;
 
-	setup_timer(&g_loopTimer, &_testcase_loop_timer_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&g_loopTimer, jiffies + msecs_to_jiffies(300));
+	cmdq_ttm.event = CMDQ_SYNC_TOKEN_USER_0;
+	timer_setup(&cmdq_tltm.test_timer, _testcase_loop_timer_func, 0);
+	mod_timer(&cmdq_tltm.test_timer, jiffies + msecs_to_jiffies(300));
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	/*
@@ -5322,7 +4936,7 @@ void _testcase_longloop_inst(u32 inst_num)
 
 	CMDQ_MSG("%s ===== stop timer\n", __func__);
 	cmdq_task_destroy(hLoopReq);
-	del_timer(&g_loopTimer);
+	del_timer(&cmdq_tltm.test_timer);
 
 	/* verify data */
 	do {
@@ -5480,6 +5094,8 @@ static void testcase_end_behavior(bool test_prefetch, u32 dummy_size)
 	cmdqCoreClearEvent(CMDQ_SYNC_TOKEN_GPR_SET_4);
 	va_base = cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
 		CMDQ_CMD_BUFFER_SIZE, &pa_base, GFP_KERNEL);
+	if (!va_base)
+		return;
 	cmd_end = va_base;
 	cmd_end[1] = (CMDQ_CODE_MOVE << 24) |
 		((CMDQ_DATA_REG_DEBUG_DST & 0x1f) << 16) | (4 << 21);
@@ -5853,6 +5469,83 @@ static void testcase_write_dma(void)
 	testcase_write_dma_value(0);
 	testcase_write_dma_value(1);
 }
+
+void testcase_cmdq_trigger_devapc(void)
+{
+	struct cmdqRecStruct *handle = NULL;
+	u32 PATTERN = 0xdeadabcd;
+	u32 dummy_pa = 0x14009000;
+
+	/* use CMDQ to set to PATTERN */
+	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
+	cmdq_op_write_reg(handle, dummy_pa, PATTERN, ~0);
+	cmdq_task_flush(handle);
+	cmdq_task_destroy(handle);
+
+	CMDQ_LOG("%s END\n", __func__);
+}
+
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+void testcase_read_pq_sec(void)
+{
+	struct cmdqRecStruct *handle = NULL;
+	const u32 total_read = 1024;
+	u32 i;
+	dma_addr_t out_pa;
+	u32 *out_va;
+
+	CMDQ_LOG("%s\n", __func__);
+
+	/* Create Slot */
+	cmdq_dev_enable_gce_clock(true);
+
+	out_va = (u32 *)dma_alloc_coherent(cmdq_dev_get(), total_read * 4,
+		&out_pa, GFP_KERNEL);
+
+	/* assign efault value to detect */
+	for (i = 0; i < total_read; i++)
+		out_va[i] = 0xdead0000 + i;
+
+	/* flush empty task to secure world */
+	cmdq_task_create(CMDQ_SCENARIO_DEBUG, &handle);
+	cmdq_task_set_secure(handle, true);
+	handle->secData.extension = 0xffff;
+	handle->reg_values = out_va;
+	handle->reg_values_pa = out_pa;
+	handle->reg_count = total_read;
+	cmdq_pkt_jump(handle->pkt, CMDQ_INST_SIZE);
+
+	_test_flush_task(handle);
+
+	handle->reg_values = NULL;
+	handle->reg_values_pa = 0;
+	handle->reg_count = 0;
+
+	CMDQ_LOG("dump results ...\n");
+	for (i = 0; i < total_read; i += 16)
+		CMDQ_LOG(
+			"%#x:%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x\n",
+			i, out_va[i], out_va[i+1], out_va[i+2], out_va[i+3],
+			out_va[i+4], out_va[i+5], out_va[i+6], out_va[i+7],
+			out_va[i+8], out_va[i+9], out_va[i+10], out_va[i+11],
+			out_va[i+12], out_va[i+13], out_va[i+14], out_va[i+15]);
+
+	CMDQ_LOG("spr:%#x %#x %#x %#x gpr:%#x %#x %#x\n",
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF0)),
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF4)),
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF8)),
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xFC)),
+		CMDQ_REG_GET32(CMDQ_GPR_R32(5)),
+		CMDQ_REG_GET32(CMDQ_GPR_R32(8)),
+		CMDQ_REG_GET32(CMDQ_GPR_R32(9)));
+
+	dma_free_coherent(cmdq_dev_get(), total_read * 4, out_va, out_pa);
+
+	cmdq_task_destroy(handle);
+
+	cmdq_dev_enable_gce_clock(false);
+}
+#endif
 
 /* CMDQ driver stress test */
 
@@ -6362,7 +6055,8 @@ static bool _append_op_condition(struct cmdqRecStruct *handle,
 }
 
 static bool _append_random_instructions(struct cmdqRecStruct *handle,
-	struct random_data *random_context, u32 limit_size) {
+	struct random_data *random_context, u32 limit_size)
+{
 	typedef bool(*append_op_func)(struct cmdqRecStruct *handle,
 		struct random_data *data, u32 limit_size);
 	const append_op_func op_funcs[] = {
@@ -6625,7 +6319,7 @@ static s32 _testcase_gen_task_thread_each(void *data, u32 task_count,
 	random_context->ref_count = task_ref_count;
 	random_context->slot_reserve_count = reserve_slot_count;
 	random_context->slot_count = max_slot_count;
-	random_context->slot_expect_values = kzalloc(total_slot *
+	random_context->slot_expect_values = kcalloc(total_slot,
 		sizeof(*random_context->slot_expect_values), GFP_KERNEL);
 	random_context->scenario =
 		stress_scene[get_random_int() % ARRAY_SIZE(stress_scene)];
@@ -7181,9 +6875,9 @@ void testmbox_write(unsigned long dummy_va, unsigned long dummy_pa,
 		CMDQ_REG_SET32((void *)dummy_va, 0);
 
 	/* use CMDQ to set to PATTERN */
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_write(pkt, clt_base, dummy_pa, pattern, mask);
-	cmdq_pkt_flush(clt, pkt);
+	cmdq_pkt_flush(pkt);
 
 	/* value check */
 	value = CMDQ_REG_GET32((void *)dummy_va);
@@ -7240,15 +6934,15 @@ void testmbox_loop(void)
 
 	CMDQ_LOG("%s\n", __func__);
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_wfe(pkt, CMDQ_SYNC_TOKEN_USER_0);
 	cmdq_pkt_finalize_loop(pkt);
 
-	cmdq_dump_pkt(pkt);
+	cmdq_dump_pkt(pkt, 0, true);
 
-	setup_timer(&g_loopTimer, &_testcase_loop_timer_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&g_loopTimer, jiffies + msecs_to_jiffies(300));
+	cmdq_tltm.event = CMDQ_SYNC_TOKEN_USER_0;
+	timer_setup(&cmdq_tltm.test_timer, _testcase_loop_timer_func, 0);
+	mod_timer(&cmdq_tltm.test_timer, jiffies + msecs_to_jiffies(300));
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	g_loopIter = 0;
@@ -7256,7 +6950,7 @@ void testmbox_loop(void)
 	/* should success */
 	CMDQ_LOG("%s start loop thread:%d pkt:0x%p\n",
 		__func__, thread->idx, pkt);
-	err = cmdq_pkt_flush_async(clt, pkt, NULL, 0);
+	err = cmdq_pkt_flush_async(pkt, NULL, 0);
 
 	/* WAIT */
 	while (g_loopIter < 20)
@@ -7264,7 +6958,7 @@ void testmbox_loop(void)
 
 	CMDQ_LOG("%s stop timer\n", __func__);
 	cmdq_mbox_stop(clt);
-	del_timer(&g_loopTimer);
+	del_timer(&cmdq_tltm.test_timer);
 	cmdq_pkt_destroy(pkt);
 
 	CMDQ_LOG("%s end\n", __func__);
@@ -7308,11 +7002,11 @@ void testmbox_dma_access(void)
 	va[2] = pattern2;
 
 	/* use CMDQ to set to PATTERN */
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_mem_move(pkt, clt_base, dummy_pa, slot, CMDQ_THR_SPR_IDX1);
 	cmdq_pkt_mem_move(pkt, clt_base, slot, slot + 4, CMDQ_THR_SPR_IDX1);
 	cmdq_pkt_mem_move(pkt, clt_base, slot + 8, dummy_pa, CMDQ_THR_SPR_IDX1);
-	cmdq_pkt_flush(clt, pkt);
+	cmdq_pkt_flush(pkt);
 	cmdq_pkt_dump_buf(pkt, 0);
 	cmdq_pkt_destroy(pkt);
 
@@ -7331,7 +7025,7 @@ void testmbox_dma_access(void)
 			__func__, value, pattern2, pat_default);
 
 	/* write pattern and read */
-	cmdq_pkt_cl_create(&pkt2, clt);
+	pkt2 = cmdq_pkt_create(clt);
 	cmdq_pkt_jump(pkt2, 8);
 
 	va[mem_off / 4] = 0;
@@ -7341,7 +7035,7 @@ void testmbox_dma_access(void)
 	cmdq_pkt_write_value_addr(pkt2, slot2, 0xdeadbeef, ~0);
 	cmdq_pkt_read_addr(pkt2, slot2, CMDQ_THR_SPR_IDX1);
 	cmdq_pkt_write_reg_addr(pkt2, slot2 + 4, CMDQ_THR_SPR_IDX1, ~0);
-	cmdq_pkt_flush(clt, pkt2);
+	cmdq_pkt_flush(pkt2);
 	cmdq_pkt_dump_buf(pkt2, 0);
 	cmdq_pkt_destroy(pkt2);
 
@@ -7395,17 +7089,18 @@ void testmbox_async_flush(bool threaded)
 
 	cmplt = kcalloc(TEST_REQ_COUNT, sizeof(*cmplt), GFP_KERNEL);
 
+	cmdq_ttm.event = CMDQ_SYNC_TOKEN_USER_0;
 	test_timer_stop = false;
-	setup_timer(&test_timer, &_testcase_sync_token_timer_loop_func,
-		CMDQ_SYNC_TOKEN_USER_0);
-	mod_timer(&test_timer, jiffies + msecs_to_jiffies(10));
+	timer_setup(&cmdq_ttm.test_timer,
+		_testcase_sync_token_timer_loop_func, 0);
+	mod_timer(&cmdq_ttm.test_timer, jiffies + msecs_to_jiffies(10));
 
 	/* Queue multiple async request */
 	/* to test dynamic task allocation */
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	for (i = 0; i < TEST_REQ_COUNT; i++) {
-		cmdq_pkt_cl_create(&pkt[i], clt);
+		pkt[i] = cmdq_pkt_create(clt);
 		cmdq_pkt_wfe(pkt[i], CMDQ_SYNC_TOKEN_USER_0);
 
 		/* higher priority for later tasks */
@@ -7415,10 +7110,10 @@ void testmbox_async_flush(bool threaded)
 		cmplt[i].pkt = pkt[i];
 
 		if (threaded)
-			cmdq_pkt_flush_threaded(clt, pkt[i],
+			cmdq_pkt_flush_threaded(pkt[i],
 				testmbox_cmplt_cb_destroy, &cmplt[i]);
 		else
-			cmdq_pkt_flush_async(clt, pkt[i],
+			cmdq_pkt_flush_async(pkt[i],
 				testmbox_cmplt_cb, &cmplt[i]);
 	}
 
@@ -7447,7 +7142,7 @@ void testmbox_async_flush(bool threaded)
 	CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD, CMDQ_SYNC_TOKEN_USER_0);
 
 	test_timer_stop = true;
-	del_timer(&test_timer);
+	del_timer(&cmdq_ttm.test_timer);
 
 	CMDQ_LOG("%s END\n", __func__);
 }
@@ -7463,14 +7158,14 @@ void testmbox_large_command(void)
 
 	CMDQ_REG_SET32(CMDQ_TEST_GCE_DUMMY_VA, 0xdeaddead);
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	/* build a 64K instruction buffer */
 	for (i = 0; i < 64 * 1024 / 8; i++)
 		cmdq_pkt_write(pkt, clt_base, CMDQ_TEST_GCE_DUMMY_PA, i, ~0);
 	CMDQ_LOG("pkt:0x%p buf size:%zu size:%zu avail:%zu\n",
 		pkt, pkt->cmd_buf_size, pkt->buf_size,
 		pkt->avail_buf_size);
-	cmdq_pkt_flush(clt, pkt);
+	cmdq_pkt_flush(pkt);
 
 	/* verify data */
 	data = CMDQ_REG_GET32(CMDQ_TEST_GCE_DUMMY_VA);
@@ -7507,14 +7202,14 @@ void testmbox_poll_run(u32 poll_value, u32 poll_mask,
 		__func__, poll_value, poll_mask,
 		use_mmsys_dummy ? "true" : "false");
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_wfe(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
 	cmdq_pkt_poll(pkt, clt_base, poll_value, dst_reg_pa, poll_mask,
 		CMDQ_DATA_REG_DEBUG);
 	cmdq_pkt_set_event(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
 	init_completion(&cmplt.cmplt);
 	cmplt.pkt = pkt;
-	cmdq_pkt_flush_async(clt, pkt, testmbox_cmplt_cb, &cmplt);
+	cmdq_pkt_flush_async(pkt, testmbox_cmplt_cb, &cmplt);
 	cmdq_pkt_dump_buf(pkt, 0);
 
 	/* Set MMSYS dummy register value after clock is on */
@@ -7566,7 +7261,7 @@ void testmbox_verify_cpr(void)
 		dummy_pa = CMDQ_TEST_GCE_DUMMY_PA;
 	}
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_assign_command(pkt, var_reg_idx, pattern);
 	cmdq_pkt_write_indriect(pkt, clt_base, dummy_pa, var_reg_idx, ~0);
 	cmdq_pkt_finalize(pkt);
@@ -7581,7 +7276,7 @@ void testmbox_verify_cpr(void)
 		va[1] = (va[1] & 0xFFFF0000) | (CMDQ_CPR_STRAT_ID + idx);
 		va[4] = ((CMDQ_CPR_STRAT_ID + idx) << 16) | (va[5] & 0xFFFF);
 
-		status = cmdq_pkt_flush(clt, pkt);
+		status = cmdq_pkt_flush(pkt);
 		if (status < 0) {
 			CMDQ_TEST_FAIL("%s flush %u fail:%d\n",
 				__func__, idx, status);
@@ -7609,26 +7304,29 @@ void testmbox_dump_err(void)
 	struct cmdq_pkt *pkt = NULL;
 	struct cmdq_flush_completion cmplt = {0};
 	u32 ret;
+	u64 *inst;
+	dma_addr_t pc = 0;
 
 	CMDQ_LOG("%s\n", __func__);
 
 	cmdq_clear_event(clt->chan, CMDQ_SYNC_TOKEN_USER_0);
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_wfe(pkt, CMDQ_SYNC_TOKEN_USER_0);
 	init_completion(&cmplt.cmplt);
 	cmplt.pkt = pkt;
-	cmdq_pkt_flush_async(clt, pkt, testmbox_cmplt_cb, &cmplt);
+	cmdq_pkt_flush_async(pkt, testmbox_cmplt_cb, &cmplt);
 
 	/* try dump */
-	cmdq_thread_dump_err(clt->chan);
+	cmdq_thread_dump(clt->chan, pkt, &inst, &pc);
 
 	/* set event and complete pkt */
 	cmdq_set_event(clt->chan, CMDQ_SYNC_TOKEN_USER_0);
 	ret = wait_for_completion_timeout(&cmplt.cmplt,
 		msecs_to_jiffies(CMDQ_TIMEOUT_DEFAULT));
 	if (!ret)
-		CMDQ_TEST_FAIL("wait pkt 0x%p timeout\n", pkt);
+		CMDQ_TEST_FAIL("wait pkt 0x%p timeout inst:%llx pc:%pa\n",
+			pkt, inst ? *inst : 0, &pc);
 	else
 		cmdq_pkt_destroy(pkt);
 
@@ -7664,7 +7362,7 @@ void testmbox_poll_timeout_run(u32 poll_value, u32 poll_mask,
 		__func__, poll_value, poll_mask,
 		use_mmsys_dummy ? "true" : "false");
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_wfe(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
 
 	buf = list_last_entry(&pkt->buf, typeof(*buf), list_entry);
@@ -7675,8 +7373,8 @@ void testmbox_poll_timeout_run(u32 poll_value, u32 poll_mask,
 	*(out_va + 1) = 0;
 
 	cmdq_pkt_write_indriect(pkt, clt_base, out_pa, CMDQ_CPR_STRAT_ID, ~0);
-	cmdq_pkt_poll_timeout(pkt, clt_base, poll_value, dst_reg_pa, poll_mask,
-		100, CMDQ_DATA_REG_DEBUG);
+	cmdq_pkt_poll_timeout(pkt, poll_value, SUBSYS_NO_SUPPORT, dst_reg_pa,
+		poll_mask, 100, CMDQ_DATA_REG_DEBUG);
 	cmdq_pkt_write_indriect(pkt, clt_base, out_pa + 4,
 		CMDQ_CPR_STRAT_ID, ~0);
 	cmdq_pkt_set_event(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
@@ -7684,7 +7382,7 @@ void testmbox_poll_timeout_run(u32 poll_value, u32 poll_mask,
 	cmplt.pkt = pkt;
 
 	cpu_cost = sched_clock();
-	cmdq_pkt_flush_async(clt, pkt, testmbox_cmplt_cb, &cmplt);
+	cmdq_pkt_flush_async(pkt, testmbox_cmplt_cb, &cmplt);
 
 	if (!timeout) {
 		/* Set dummy register value after clock is on */
@@ -7749,7 +7447,7 @@ void testmbox_gpr_timer(void)
 	struct cmdq_pkt_buffer *buf;
 	const u16 reg_gpr = CMDQ_DATA_REG_DEBUG;
 	const u32 tpr_en = 1 << reg_gpr;
-	const u16 event = (u16)GCE_TOKEN_GPR_TIMER + reg_gpr;
+	const u16 event = (u16)CMDQ_EVENT_GPR_TIMER + reg_gpr;
 	struct cmdq_operand lop = {.reg = true, .idx = CMDQ_TPR_ID};
 	struct cmdq_operand rop = {.reg = false, .value = 100};
 	u32 cost;
@@ -7762,7 +7460,7 @@ void testmbox_gpr_timer(void)
 
 	CMDQ_LOG("%s GCE PA:%pa\n", __func__, &thread->gce_pa);
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_write(pkt, clt_base, timeout_en, tpr_en, tpr_en);
 	cmdq_pkt_clear_event(pkt, event);
 
@@ -7789,7 +7487,7 @@ void testmbox_gpr_timer(void)
 	cmdq_pkt_write_indriect(pkt, clt_base, out_pa + 4, CMDQ_TPR_ID, ~0);
 
 	cpu_cost = sched_clock();
-	cmdq_pkt_flush(clt, pkt);
+	cmdq_pkt_flush(pkt);
 	cpu_cost = div_u64(sched_clock() - cpu_cost, 1000000);
 
 	cmdq_pkt_dump_buf(pkt, 0);
@@ -7832,7 +7530,7 @@ void testmbox_sleep(void)
 
 	CMDQ_LOG("%s\n", __func__);
 
-	cmdq_pkt_cl_create(&pkt, clt);
+	pkt = cmdq_pkt_create(clt);
 	cmdq_pkt_wfe(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
 
 	buf = list_last_entry(&pkt->buf, typeof(*buf), list_entry);
@@ -7852,7 +7550,7 @@ void testmbox_sleep(void)
 	*(out_va + 1) = 0;
 
 	cmdq_pkt_write_indriect(pkt, clt_base, out_pa, CMDQ_TPR_ID, ~0);
-	cmdq_pkt_sleep(pkt, clt_base, 100, CMDQ_DATA_REG_DEBUG);
+	cmdq_pkt_sleep(pkt, 100, CMDQ_DATA_REG_DEBUG);
 	cmdq_pkt_write_indriect(pkt, clt_base, out_pa + 4, CMDQ_TPR_ID, ~0);
 	cmdq_pkt_set_event(pkt, CMDQ_SYNC_TOKEN_GPR_SET_4);
 
@@ -7860,7 +7558,7 @@ void testmbox_sleep(void)
 		CMDQ_GPR_CNT_ID + CMDQ_DATA_REG_DEBUG, ~0);
 
 	cpu_cost = sched_clock();
-	cmdq_pkt_flush(clt, pkt);
+	cmdq_pkt_flush(pkt);
 	cpu_cost = div_u64(sched_clock() - cpu_cost, 1000000);
 
 	cmdq_pkt_dump_buf(pkt, 0);
@@ -7933,7 +7631,7 @@ enum CMDQ_TESTCASE_ENUM {
 	CMDQ_TESTCASE_END,	/* always at the end */
 };
 
-void testcase_general_handling(s32 testID)
+static void testcase_general_handling(s32 testID)
 {
 	u32 i;
 
@@ -7997,6 +7695,14 @@ void testcase_general_handling(s32 testID)
 	case 300:
 		testcase_stress_basic();
 		break;
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+	case 164:
+		testcase_read_pq_sec();
+		break;
+#endif
+	case 163:
+		testcase_cmdq_trigger_devapc();
+		break;
 	case 162:
 		testcase_write_dma();
 		break;
@@ -8018,11 +7724,6 @@ void testcase_general_handling(s32 testID)
 	case 156:
 		testcase_verify_timer();
 		break;
-#ifdef CMDQ_TIMER_ENABLE
-	case 155:
-		cmdq_delay_dump_thread(true);
-		break;
-#endif
 	case 154:
 		testcase_end_behavior(true, 0);
 		testcase_end_behavior(false, 0);
@@ -8030,11 +7731,6 @@ void testcase_general_handling(s32 testID)
 			testcase_end_behavior(false,
 				get_random_int() % 50 + 1);
 		break;
-#ifdef CMDQ_TIMER_ENABLE
-	case 153:
-		testcase_delay_for_suspend_resume_test();
-		break;
-#endif
 	case 152:
 		testcase_end_addr_conflict();
 		break;
@@ -8050,17 +7746,6 @@ void testcase_general_handling(s32 testID)
 	case 147:
 		testcase_efficient_polling();
 		break;
-#ifdef CMDQ_TIMER_ENABLE
-	case 146:
-		testcase_disp_simulate();
-		break;
-	case 145:
-		testcase_wait_event_timeout(20);
-		break;
-	case 144:
-		testcase_wait_event_timeout(1);
-		break;
-#endif
 	case 143:
 		testcase_run_command_on_SRAM();
 		break;
@@ -8082,14 +7767,6 @@ void testcase_general_handling(s32 testID)
 	case 128:
 		testcase_boundary_mem_param();
 		break;
-#ifdef CMDQ_TIMER_ENABLE
-	case 126:
-		testcase_basic_delay(100);
-		testcase_basic_delay(1000);
-		testcase_basic_delay(10000);
-		testcase_basic_delay(100000);
-		break;
-#endif
 	case 125:
 		testcase_do_while_continue();
 		testcase_jump_c();
@@ -8136,11 +7813,6 @@ void testcase_general_handling(s32 testID)
 	case 110:
 		testcase_nonsuspend_irq();
 		break;
-#ifdef CMDQ_TIMER_ENABLE
-	case 108:
-		testcase_profile_marker();
-		break;
-#endif
 	case 107:
 		testcase_prefetch_multiple_command();
 		break;
@@ -8370,6 +8042,7 @@ ssize_t cmdq_test_proc(struct file *fp, char __user *u, size_t s, loff_t *l)
 	switch (testParameter[0]) {
 	case CMDQ_TEST_TYPE_NORMAL:
 	case CMDQ_TEST_TYPE_SECURE:
+	case CMDQ_TEST_TYPE_SECURE_MTEE:
 		testcase_general_handling((s32)testParameter[1]);
 		break;
 	case CMDQ_TEST_TYPE_MONITOR_EVENT:
@@ -8383,13 +8056,6 @@ ssize_t cmdq_test_proc(struct file *fp, char __user *u, size_t s, loff_t *l)
 			(u64)testParameter[2],
 			(u64)testParameter[3]);
 		break;
-#if 0
-	case CMDQ_TEST_TYPE_OPEN_COMMAND_DUMP:
-		/* (scenario, buffersize) */
-		testcase_open_buffer_dump((s32)testParameter[1],
-			(s32)testParameter[2]);
-		break;
-#endif
 	case CMDQ_TEST_TYPE_DUMP_DTS:
 		cmdq_core_dump_dts_setting();
 		break;
@@ -8407,7 +8073,7 @@ ssize_t cmdq_test_proc(struct file *fp, char __user *u, size_t s, loff_t *l)
 	cmdq_dev_enable_gce_clock(false);
 #endif
 
-	CMDQ_MSG("cmdq_test_proc ended\n");
+	CMDQ_MSG("%s ended\n", __func__);
 	return 0;
 }
 
@@ -8415,8 +8081,8 @@ static ssize_t cmdq_write_test_proc_config(struct file *file,
 	const char __user *userBuf, size_t count, loff_t *data)
 {
 	char desc[50];
-	long long int testConfig[CMDQ_TESTCASE_PARAMETER_MAX];
-	s32 len = 0;
+	long long testConfig[CMDQ_TESTCASE_PARAMETER_MAX];
+	u64 len = 0ULL;
 
 	do {
 		/* copy user input */
@@ -8457,10 +8123,9 @@ static ssize_t cmdq_write_test_proc_config(struct file *file,
 		smp_mb();
 
 		memcpy(&gCmdqTestConfig, &testConfig, sizeof(testConfig));
-		if (testConfig[0] == CMDQ_TEST_TYPE_NORMAL)
-			gCmdqTestSecure = false;
-		else
-			gCmdqTestSecure = true;
+		gCmdqTestSecure = testConfig[0];
+		if (testConfig[0] == CMDQ_TEST_TYPE_SECURE_MTEE)
+			gCmdqTestSecure = -1;
 
 		mutex_unlock(&gCmdqTestProcLock);
 	} while (0);
@@ -8489,7 +8154,7 @@ static const struct file_operations cmdq_fops = {
 static int __init cmdq_test_init(void)
 {
 #ifdef CMDQ_TEST_PROC
-	CMDQ_MSG("cmdq_test_init\n");
+	CMDQ_MSG("%s\n", __func__);
 	/* Initial value */
 	gCmdqTestSecure = false;
 	gCmdqTestConfig[0] = 0LL;
@@ -8500,7 +8165,7 @@ static int __init cmdq_test_init(void)
 		if (proc_create("test", 0660, gCmdqTestProcEntry,
 			&cmdq_fops) == NULL) {
 			/* cmdq_test_init failed */
-			CMDQ_MSG("cmdq_test_init failed\n");
+			CMDQ_ERR("%s failed\n", __func__);
 		}
 	}
 #endif
@@ -8510,7 +8175,7 @@ static int __init cmdq_test_init(void)
 static void __exit cmdq_test_exit(void)
 {
 #ifdef CMDQ_TEST_PROC
-	CMDQ_MSG("cmdq_test_exit\n");
+	CMDQ_MSG("%s\n", __func__);
 	if (gCmdqTestProcEntry != NULL) {
 		proc_remove(gCmdqTestProcEntry);
 		gCmdqTestProcEntry = NULL;

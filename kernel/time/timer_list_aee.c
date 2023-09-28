@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/proc_fs.h>
@@ -21,20 +13,19 @@
 
 #include <linux/uaccess.h>
 #ifdef CONFIG_MTK_AEE_IPANIC
-#include <mt-plat/mtk_ram_console.h>
+#include <mt-plat/mboot_params.h>
 #endif
 
 #include "tick-internal.h"
 
 static char print_at_AEE_buffer[256];
-#define SEQ_printf_at_AEE(m, x...) \
-do { \
-	snprintf(print_at_AEE_buffer, sizeof(print_at_AEE_buffer), x); \
-	aee_sram_fiq_log(print_at_AEE_buffer); \
-} while (0)
+#define SEQ_printf_at_AEE(m, x...)	do { \
+	if (snprintf(print_at_AEE_buffer, sizeof(print_at_AEE_buffer), x) > 0) \
+		aee_sram_fiq_log(print_at_AEE_buffer);\
+	} while (0)
 
 static void print_name_offset(struct seq_file *m, void *sym,
-		struct hrtimer *timer)
+				  struct hrtimer *timer)
 {
 	char symname[KSYM_NAME_LEN];
 
@@ -43,10 +34,10 @@ static void print_name_offset(struct seq_file *m, void *sym,
 	} else {
 		SEQ_printf_at_AEE(m, "%s", symname);
 		if (timer && !strncmp(symname, "hrtimer_wakeup",
-						strlen("hrtimer_wakeup"))) {
+		    strlen("hrtimer_wakeup"))) {
 			struct hrtimer_sleeper *t =
 				container_of(timer, struct hrtimer_sleeper,
-							timer);
+					      timer);
 			SEQ_printf_at_AEE(m, " (task: %s)", t->task->comm);
 		}
 	}
@@ -84,9 +75,9 @@ static void
 print_active_timers(struct seq_file *m, struct hrtimer_clock_base *base,
 		    u64 now)
 {
-	struct hrtimer *timer, tmp;
+	struct hrtimer *timer = NULL, tmp;
 	unsigned long next = 0, i;
-	struct timerqueue_node *curr;
+	struct timerqueue_node *curr = NULL;
 	unsigned long flags;
 
 next_one:
@@ -125,8 +116,7 @@ print_base(struct seq_file *m, struct hrtimer_clock_base *base, u64 now)
 	SEQ_printf_at_AEE(m, "  .base:       %pK\n", base);
 	SEQ_printf_at_AEE(m, "  .index:      %d\n", base->index);
 
-	SEQ_printf_at_AEE(m, "  .resolution: %u nsecs\n",
-			(unsigned int) hrtimer_resolution);
+	SEQ_printf_at_AEE(m, "  .resolution: %u nsecs\n", hrtimer_resolution);
 
 	SEQ_printf_at_AEE(m,   "  .get_time:   ");
 	print_name_offset(m, base->get_time, NULL);
@@ -228,7 +218,7 @@ print_tickdevice(struct seq_file *m, struct tick_device *td, int cpu)
 	SEQ_printf_at_AEE(m, " mult:           %u\n", dev->mult);
 	SEQ_printf_at_AEE(m, " shift:          %u\n", dev->shift);
 	SEQ_printf_at_AEE(m, " mode:           %d\n",
-				clockevent_get_state(dev));
+			clockevent_get_state(dev));
 	SEQ_printf_at_AEE(m, " next_event:     %lld nsecs\n",
 		   (unsigned long long) ktime_to_ns(dev->next_event));
 
@@ -272,13 +262,27 @@ print_tickdevice(struct seq_file *m, struct tick_device *td, int cpu)
 	SEQ_printf_at_AEE(m, " retries:        %lu\n", dev->retries);
 	SEQ_printf_at_AEE(m, "\n");
 }
+
+static void timer_list_show_tickdevices_header(struct seq_file *m)
+{
+#ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
+	print_tickdevice(m, tick_get_broadcast_device(), -1);
+	SEQ_printf_at_AEE(m, "tick_broadcast_mask: %*pb\n",
+			cpumask_pr_args(tick_get_broadcast_mask()));
+#ifdef CONFIG_TICK_ONESHOT
+	SEQ_printf_at_AEE(m, "tick_broadcast_oneshot_mask: %*pb\n",
+			cpumask_pr_args(tick_get_broadcast_oneshot_mask()));
+#endif
+	SEQ_printf_at_AEE(m, "\n");
+#endif
+}
 #endif
 
 static inline void timer_list_header(struct seq_file *m, u64 now)
 {
 	SEQ_printf_at_AEE(m, "Timer List Version: v0.8\n");
 	SEQ_printf_at_AEE(m, "HRTIMER_MAX_CLOCK_BASES: %d\n",
-				HRTIMER_MAX_CLOCK_BASES);
+			HRTIMER_MAX_CLOCK_BASES);
 	SEQ_printf_at_AEE(m, "now at %lld nsecs\n", (unsigned long long)now);
 	SEQ_printf_at_AEE(m, "\n");
 }
@@ -295,9 +299,9 @@ void timer_list_aee_dump(int exclude_cpus)
 			print_cpu(NULL, cpu, now);
 
 #ifdef CONFIG_GENERIC_CLOCKEVENTS
+	timer_list_show_tickdevices_header(NULL);
 	for_each_online_cpu(cpu)
 		if ((exclude_cpus & (1 << cpu)) == 0)
 			print_tickdevice(NULL, tick_get_device(cpu), cpu);
 #endif
 }
-

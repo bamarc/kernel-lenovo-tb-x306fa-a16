@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "ddp_reg.h"
@@ -162,7 +154,7 @@ static int ddp_mutex_set_l(int mutex_id, int *module_list,
 	int i = 0;
 	unsigned int value = 0;
 	unsigned int sof_val;
-	unsigned int sof_src = 0, eof_src = 0;
+	unsigned int sof_src, eof_src;
 	int module_num = ddp_get_module_num_l(module_list);
 
 	if (mutex_id < DISP_MUTEX_DDP_FIRST ||
@@ -199,7 +191,7 @@ static void ddp_check_mutex_l(int mutex_id, int *module_list,
 	uint32_t real_value0 = 0;
 	uint32_t expect_value0 = 0;
 	unsigned int real_sof, real_eof, val;
-	unsigned int expect_sof = 0, expect_eof = 0;
+	unsigned int expect_sof, expect_eof;
 	int module_num = ddp_get_module_num_l(module_list);
 
 	if (mutex_id < DISP_MUTEX_DDP_FIRST ||
@@ -350,7 +342,7 @@ int ddp_mutex_enable(int mutex_id, enum DDP_SCENARIO_ENUM scenario,
 	DDPDBG("mutex %d enable\n", mutex_id);
 
 	/* disable mutex dcm */
-	/* Cervino use default value */
+	/* mt6765 use default value */
 /*	DISP_REG_SET(handle, DISP_REG_CONFIG_MUTEX_CFG, 0); */
 
 	DISP_REG_SET(handle, DISP_REG_CONFIG_MUTEX_EN(mutex_id), 1);

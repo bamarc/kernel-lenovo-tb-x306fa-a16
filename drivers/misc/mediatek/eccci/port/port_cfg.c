@@ -1,34 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #include "ccci_hif.h"
 #include "port_cfg.h"
 
-#if (MD_GENERATION <= 6292)
-#define EXP_CTRL_Q		3
-#define DATA_TX_Q		3
-#define DATA_RX_Q		3
-#define DATA_TX_ACK_Q		4
-#define DATA1_TX_Q		3
-#define DATA1_RX_Q		4
-#define DATA2_Q			5
-#define DATA2_RX_Q		5
-#define DATA_MDT_Q		7
-#define DATA_C2K_PPP_Q	1
-#define DATA_FSD_Q		1
-#define DATA_AT_CMD_Q	1
-#else
 #define EXP_CTRL_Q		6
 #define DATA_TX_Q		0
 #define DATA_RX_Q		0
@@ -41,10 +20,12 @@
 #define DATA_C2K_PPP_Q	3
 #define DATA_FSD_Q		4
 #define DATA_AT_CMD_Q	5
-#endif
 
+#if (MD_GENERATION >= 6295)
 #define DATA_TCHE	8
-
+#else
+#define DATA_TCHE	2
+#endif
 
 #define SMEM_Q			AP_MD_CCB_WAKEUP
 
@@ -204,11 +185,10 @@ static struct port_t md1_ccci_ports[] = {
 	{CCCI_BIP_TX, CCCI_BIP_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
 		&char_port_ops, 27, "ccci_bip",},
-#if (MD_GENERATION >= 6293)
 	{CCCI_UDC_TX, CCCI_UDC_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, 0,
 		&ccci_udc_port_ops, 0, "ccci_udc",},
-#endif
+
 /* IPC char port minor= minor idx + CCCI_IPC_MINOR_BASE(100) */
 	{CCCI_IPC_TX, CCCI_IPC_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
@@ -251,11 +231,10 @@ static struct port_t md1_ccci_ports[] = {
 	{CCCI_CCB_CTRL, CCCI_CCB_CTRL, 0xFF, 0xFF, 0xFF, 0xFF,
 		CCIF_HIF_ID, PORT_F_WITH_CHAR_NODE, &smem_port_ops,
 		SMEM_USER_RAW_CCB_CTRL, "ccci_ccb_ctrl",},
-#if (MD_GENERATION >= 6292)
 	{CCCI_SMEM_CH, CCCI_SMEM_CH, SMEM_Q, SMEM_Q, SMEM_Q, SMEM_Q,
 		CCIF_HIF_ID, PORT_F_WITH_CHAR_NODE,
 		&smem_port_ops, SMEM_USER_CCB_DHL, "ccci_ccb_dhl",},
-#endif
+
 	{CCCI_SMEM_CH, CCCI_SMEM_CH, 0xFF, 0xFF, 0xFF, 0xFF,
 		CCIF_HIF_ID, PORT_F_WITH_CHAR_NODE, &smem_port_ops,
 		SMEM_USER_RAW_DHL, "ccci_raw_dhl",},

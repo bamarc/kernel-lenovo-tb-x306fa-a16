@@ -1,14 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Sagy Shih <sagy.shih@mediatek.com>
  */
 
 #include <linux/kernel.h>
@@ -17,13 +10,15 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/device.h>
-#include <mt-plat/mtk_io.h>
 #include <mt-plat/sync_write.h>
 
+#include <emi_io.h>
 #include <mt_emi.h>
 #include <bwl_platform.h>
 #include "bwl_v1.h"
-
+#if DBG_INFO_READY
+#include <plat_dbg_info.h>
+#endif
 #ifdef DECS_ON_SSPM
 #include <dramc.h>
 #endif
@@ -158,7 +153,7 @@ int bwl_ctrl(unsigned int scn, unsigned int op)
 #define BWL_MAX_CMD_LEN	128
 #define BWL_MAX_TOKEN	4
 
-static ssize_t bwl_show(struct device_driver *driver, char *buf)
+static ssize_t bwl_config_show(struct device_driver *driver, char *buf)
 {
 	ssize_t ret;
 	unsigned int decs_ctrl;
@@ -174,8 +169,8 @@ static ssize_t bwl_show(struct device_driver *driver, char *buf)
 	return ret;
 }
 
-static ssize_t bwl_store(struct device_driver *driver,
-	const char *buf, size_t count)
+static ssize_t bwl_config_store
+	(struct device_driver *driver, const char *buf, size_t count)
 {
 	char *command;
 	char *ptr;
@@ -237,10 +232,11 @@ bwl_store_end:
 	return count;
 }
 
-DRIVER_ATTR(bwl_config, 0644, bwl_show, bwl_store);
+static DRIVER_ATTR_RW(bwl_config);
 #endif
 
-static ssize_t scn_show(struct device_driver *driver, char *buf)
+static ssize_t concurrency_scenario_show
+	(struct device_driver *driver, char *buf)
 {
 	ssize_t ret = 0;
 	unsigned int offset;
@@ -287,8 +283,8 @@ static ssize_t scn_show(struct device_driver *driver, char *buf)
 	return strlen(buf);
 }
 
-static ssize_t scn_store(struct device_driver *driver,
-	const char *buf, size_t count)
+static ssize_t concurrency_scenario_store
+	(struct device_driver *driver, const char *buf, size_t count)
 {
 	int i;
 	char *name;
@@ -317,7 +313,7 @@ static ssize_t scn_store(struct device_driver *driver,
 	return count;
 }
 
-DRIVER_ATTR(concurrency_scenario, 0644, scn_show, scn_store);
+static DRIVER_ATTR_RW(concurrency_scenario);
 
 void bwl_init(struct platform_driver *emi_ctrl)
 {
@@ -329,7 +325,7 @@ void bwl_init(struct platform_driver *emi_ctrl)
 	for (i = 0; i < MAX_CH; i++)
 		CHN_EMI_BASE[i] = mt_chn_emi_base_get(i);
 
-#ifdef DECS_ON_SSPM
+#if (defined(DECS_ON_SSPM) && DBG_INFO_READY)
 	LAST_EMI_BASE = get_dbg_info_base(0xE31C);
 #endif
 

@@ -1,18 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
 
 /*******************************************************************************
@@ -115,7 +104,7 @@ enum DEBUG_DL2 {
 	DEBUG_DL2_AEE_OTHERS = 8
 };
 
-#define PRINTK_DEBUG_LOG(format, args...)                                      \
+#define PRINT_DEBUG_LOG(format, args...)                                      \
 	{                                                                      \
 		if (unlikely(get_LowLatencyDebug() & DEBUG_DL2_LOG))           \
 			pr_debug(format, ##args);                              \
@@ -129,7 +118,7 @@ enum DEBUG_DL2 {
 /* void StopAudioPcmHardware(void); */
 static int mtk_soc_dl2_probe(struct platform_device *pdev);
 static int mtk_soc_pcm_dl2_close(struct snd_pcm_substream *substream);
-static int mtk_asoc_dl2_probe(struct snd_soc_platform *platform);
+static int mtk_asoc_dl2_component_probe(struct snd_soc_component *component);
 
 static bool mPrepareDone;
 
@@ -165,7 +154,7 @@ static struct snd_pcm_hardware mtk_pcm_dl2_hardware = {
 
 static int mtk_pcm_dl2_stop(struct snd_pcm_substream *substream)
 {
-	PRINTK_DEBUG_LOG("%s\n", __func__);
+	PRINT_DEBUG_LOG("%s\n", __func__);
 
 	StartCheckTime = false;
 	if (unlikely(get_LowLatencyDebug())) {
@@ -241,7 +230,7 @@ mtk_pcm_dl2_pointer(struct snd_pcm_substream *substream)
 		Afe_consumed_bytes = word_size_align(Afe_consumed_bytes);
 #endif
 
-		PRINTK_DEBUG_LOG(
+		PRINT_DEBUG_LOG(
 			"+%s DataRemained:%d, consumed_bytes:%d, HW_memory_index = %d, ReadIdx:%d, WriteIdx:%d\n",
 			__func__, Afe_Block->u4DataRemained, Afe_consumed_bytes,
 			HW_memory_index, Afe_Block->u4DMAReadIdx,
@@ -251,14 +240,14 @@ mtk_pcm_dl2_pointer(struct snd_pcm_substream *substream)
 		Afe_Block->u4DMAReadIdx += Afe_consumed_bytes;
 		Afe_Block->u4DMAReadIdx %= Afe_Block->u4BufferSize;
 
-		PRINTK_DEBUG_LOG(
+		PRINT_DEBUG_LOG(
 			"-%s DataRemained:%d, consumed_bytes:%d, HW_memory_index = %d, ReadIdx:%d, WriteIdx:%d\n",
 			__func__, Afe_Block->u4DataRemained, Afe_consumed_bytes,
 			HW_memory_index, Afe_Block->u4DMAReadIdx,
 			Afe_Block->u4WriteIdx);
 
 		if (Afe_Block->u4DataRemained < 0)
-			PRINTK_DEBUG_LOG("[AudioWarn] u4DataRemained=0x%x\n",
+			PRINT_DEBUG_LOG("[AudioWarn] u4DataRemained=0x%x\n",
 					 Afe_Block->u4DataRemained);
 		Frameidx = audio_bytes_to_frame(substream,
 						Afe_Block->u4DMAReadIdx);
@@ -299,7 +288,7 @@ static int mtk_pcm_dl2_params(struct snd_pcm_substream *substream,
 static int mtk_pcm_dl2_hw_free(struct snd_pcm_substream *substream)
 {
 #if defined(DL2_DEBUG_LOG)
-	pr_debug("mtk_pcm_dl2_hw_free\n");
+	pr_debug("%s()\n", __func__);
 #endif
 	return 0;
 }
@@ -557,7 +546,7 @@ static int mtk_pcm_dl2_trigger(struct snd_pcm_substream *substream, int cmd)
 	return -EINVAL;
 }
 
-static int mtk_pcm_dl2_copy_(void __user *dst, snd_pcm_uframes_t *size,
+static int mtk_pcm_dl2_copy_(void __user *dst, unsigned long *size,
 			     struct afe_block_t *Afe_Block, bool bCopy)
 {
 	int copy_size = 0, Afe_WriteIdx_tmp;
@@ -565,7 +554,7 @@ static int mtk_pcm_dl2_copy_(void __user *dst, snd_pcm_uframes_t *size,
 	/* struct snd_pcm_runtime *runtime = substream->runtime; */
 	char *data_w_ptr = (char *)dst;
 
-	snd_pcm_uframes_t count = *size;
+	unsigned long count = *size;
 #ifdef DL2_DEBUG_LOG
 	pr_debug(
 		"AudDrv_write WriteIdx=0x%x, ReadIdx=0x%x, DataRemained=0x%x\n",
@@ -598,13 +587,13 @@ static int mtk_pcm_dl2_copy_(void __user *dst, snd_pcm_uframes_t *size,
 	copy_size = word_size_align(copy_size);
 #endif
 	*size = copy_size;
-	PRINTK_DEBUG_LOG(
+	PRINT_DEBUG_LOG(
 		"%s, copy_size=%d, count=%d, bCopy %d, %pf %pf %pf %pf\n",
 		__func__, copy_size, (unsigned int)count, bCopy,
 		(void *)CALLER_ADDR0, (void *)CALLER_ADDR1,
 		(void *)CALLER_ADDR2, (void *)CALLER_ADDR3);
 
-	PRINTK_DEBUG_LOG(
+	PRINT_DEBUG_LOG(
 		"AudDrv_write DataRemained:%d, ReadIdx=%d, WriteIdx:%d\r\n",
 		Afe_Block->u4DataRemained, Afe_Block->u4DMAReadIdx,
 		Afe_Block->u4WriteIdx);
@@ -636,7 +625,7 @@ static int mtk_pcm_dl2_copy_(void __user *dst, snd_pcm_uframes_t *size,
 			data_w_ptr += copy_size;
 			count -= copy_size;
 #ifdef DL2_DEBUG_LOG
-			PRINTK_DEBUG_LOG(
+			PRINT_DEBUG_LOG(
 				"AudDrv_write finish1, DataRemained:%d, ReadIdx=%d, WriteIdx:%d\r\n",
 				Afe_Block->u4DataRemained,
 				Afe_Block->u4DMAReadIdx, Afe_Block->u4WriteIdx);
@@ -688,7 +677,7 @@ static int mtk_pcm_dl2_copy_(void __user *dst, snd_pcm_uframes_t *size,
 			count -= copy_size;
 			data_w_ptr += copy_size;
 
-			PRINTK_DEBUG_LOG(
+			PRINT_DEBUG_LOG(
 				"AudDrv_write finish2, DataRemained:%d, ReadIdx=%d, WriteIdx:%d\r\n",
 				Afe_Block->u4DataRemained,
 				Afe_Block->u4DMAReadIdx, Afe_Block->u4WriteIdx);
@@ -732,7 +721,7 @@ void mtk_dl2_copy2buffer(const void *addr, uint32_t size)
 {
 	bool again = false;
 
-	PRINTK_DEBUG_LOG("%s, addr 0x%p 0x%p, size %d %d\n", __func__, addr,
+	PRINT_DEBUG_LOG("%s, addr 0x%p 0x%p, size %d %d\n", __func__, addr,
 			 ISRCopyBuffer.pBufferBase, size,
 			 ISRCopyBuffer.u4BufferSize);
 
@@ -785,7 +774,7 @@ exit:
 void mtk_dl2_copy_l(void)
 {
 	struct afe_block_t Afe_Block = pMemControl->rBlock;
-	snd_pcm_uframes_t count = ISRCopyBuffer.u4BufferSize;
+	unsigned long count = ISRCopyBuffer.u4BufferSize;
 
 	if (unlikely(!ISRCopyBuffer.u4BufferSize || !ISRCopyBuffer.pBufferIndx))
 		return;
@@ -802,8 +791,8 @@ void mtk_dl2_copy_l(void)
 }
 
 static int mtk_pcm_dl2_copy(struct snd_pcm_substream *substream, int channel,
-			    snd_pcm_uframes_t pos, void __user *dst,
-			    snd_pcm_uframes_t count)
+			    unsigned long pos, void __user *dst,
+			    unsigned long count)
 {
 	struct afe_block_t *Afe_Block = &pMemControl->rBlock;
 	int remainCount = 0;
@@ -815,9 +804,6 @@ static int mtk_pcm_dl2_copy(struct snd_pcm_substream *substream, int channel,
 		__func__, pos, count, ISRCopyBuffer.u4BufferSize,
 		ISRCopyBuffer.u4IsrConsumeSize);
 #endif
-	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
-
 	Auddrv_Dl2_Spinlock_lock();
 
 	if (unlikely(!ISRCopyBuffer.pBufferIndx))
@@ -919,24 +905,28 @@ static int dataTransfer(void *dest, const void *src, uint32_t size)
 	return ret;
 }
 
-static int mtk_pcm_dl2_copy(struct snd_pcm_substream *substream, int channel,
-			    snd_pcm_uframes_t pos, void __user *dst,
-			    snd_pcm_uframes_t count)
+static int mtk_pcm_dl2_copy(struct snd_pcm_substream *substream,
+			    int channel,
+			    unsigned long pos,
+			    void __user *buf,
+			    unsigned long bytes)
 {
 	struct afe_block_t *Afe_Block = &pMemControl->rBlock;
 
 	/* get total bytes to copy */
-	count = audio_frame_to_bytes(substream, count);
+	unsigned long count = bytes;
 #if defined(DL2_DEBUG_LOG)
-	pr_debug("mtk_pcm_dl2_copy+ pos = %lu count = %lu\n", pos, count);
+	pr_debug("+%s(), pos = %lu, count = %lu\n", __func__, pos, count);
 #endif
-	return mtk_pcm_dl2_copy_(dst, &count, Afe_Block, true);
+	return mtk_pcm_dl2_copy_(buf, &count, Afe_Block, true);
 }
 
 #endif
 
-static int mtk_pcm_dl2_silence(struct snd_pcm_substream *substream, int channel,
-			       snd_pcm_uframes_t pos, snd_pcm_uframes_t count)
+static int mtk_pcm_dl2_silence(struct snd_pcm_substream *substream,
+			       int channel,
+			       unsigned long pos,
+			       unsigned long bytes)
 {
 	return 0; /* do nothing */
 }
@@ -958,14 +948,16 @@ static struct snd_pcm_ops mtk_dl2_ops = {
 	.prepare = mtk_pcm_dl2_prepare,
 	.trigger = mtk_pcm_dl2_trigger,
 	.pointer = mtk_pcm_dl2_pointer,
-	.copy = mtk_pcm_dl2_copy,
-	.silence = mtk_pcm_dl2_silence,
+	.copy_user = mtk_pcm_dl2_copy,
+	.fill_silence = mtk_pcm_dl2_silence,
 	.page = mtk_pcm_dl2_page,
 	.mmap = mtk_pcm_mmap,
 };
 
-static struct snd_soc_platform_driver mtk_soc_platform = {
-	.ops = &mtk_dl2_ops, .probe = mtk_asoc_dl2_probe,
+static const struct snd_soc_component_driver mtk_soc_component = {
+	.name = AFE_PCM_NAME,
+	.ops = &mtk_dl2_ops,
+	.probe = mtk_asoc_dl2_component_probe,
 };
 
 #ifdef CONFIG_OF
@@ -983,12 +975,13 @@ static int mtk_soc_dl2_probe(struct platform_device *pdev)
 #if defined(DL2_DEBUG_LOG)
 	pr_debug("%s\n", __func__);
 #endif
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(64);
+	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	if (!pdev->dev.dma_mask)
 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
 
 	if (pdev->dev.of_node) {
 		dev_set_name(&pdev->dev, "%s", MT_SOC_DL2_PCM);
+		pdev->name = pdev->dev.kobj.name;
 	} else {
 		pr_err("%s invalid of_node\n", __func__);
 		return -ENODEV;
@@ -996,20 +989,25 @@ static int mtk_soc_dl2_probe(struct platform_device *pdev)
 
 	pr_debug("%s: dev name %s\n", __func__, dev_name(&pdev->dev));
 
-	return snd_soc_register_platform(&pdev->dev, &mtk_soc_platform);
+	return snd_soc_register_component(&pdev->dev,
+					  &mtk_soc_component,
+					  NULL,
+					  0);
 }
 
-static int mtk_asoc_dl2_probe(struct snd_soc_platform *platform)
+static int mtk_asoc_dl2_component_probe(struct snd_soc_component *component)
 {
 #if defined(DL2_DEBUG_LOG)
-	pr_debug("mtk_asoc_dl2_probe\n");
+	pr_debug("%s\n", __func__);
 #endif
-	snd_soc_add_platform_controls(platform, fast_dl_controls,
+	snd_soc_add_component_controls(component, fast_dl_controls,
 				      ARRAY_SIZE(fast_dl_controls));
 
 	/* allocate dram */
-	AudDrv_Allocate_mem_Buffer(platform->dev, Soc_Aud_Digital_Block_MEM_DL2,
+	AudDrv_Allocate_mem_Buffer(component->dev,
+				   Soc_Aud_Digital_Block_MEM_DL2,
 				   Dl2_MAX_BUFFER_SIZE);
+
 	Dl2_Playback_dma_buf = Get_Mem_Buffer(Soc_Aud_Digital_Block_MEM_DL2);
 	return 0;
 }
@@ -1017,7 +1015,7 @@ static int mtk_asoc_dl2_probe(struct snd_soc_platform *platform)
 static int mtk_soc_dl2_remove(struct platform_device *pdev)
 {
 	AudDrv_Clk_Deinit(&pdev->dev);
-	snd_soc_unregister_platform(&pdev->dev);
+	snd_soc_unregister_component(&pdev->dev);
 	return 0;
 }
 

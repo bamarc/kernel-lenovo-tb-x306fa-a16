@@ -1,21 +1,15 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * mtk-base-afe.h  --  Mediatek base afe structure
  *
  * Copyright (c) 2016 MediaTek Inc.
  * Author: Garlic Tseng <garlic.tseng@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
  */
 
 #ifndef _MTK_BASE_AFE_H_
 #define _MTK_BASE_AFE_H_
+
+#define MTK_STREAM_NUM (SNDRV_PCM_STREAM_LAST + 1)
 
 struct mtk_base_memif_data {
 	int id;
@@ -99,6 +93,7 @@ struct mtk_base_afe {
 
 	struct mtk_base_afe_memif *memif;
 	int memif_size;
+	int memif_32bit_supported;
 	struct mtk_base_afe_irq *irqs;
 	int irqs_size;
 
@@ -126,10 +121,8 @@ struct mtk_base_afe {
 };
 
 struct mtk_base_afe_memif {
-	unsigned char *dma_area;
-	dma_addr_t dma_addr;
-	size_t dma_bytes;
-
+	unsigned int phys_buf_addr;
+	int buffer_size;
 	struct snd_pcm_substream *substream;
 	const struct mtk_base_memif_data *data;
 	int irq_usage;
@@ -137,6 +130,9 @@ struct mtk_base_afe_memif {
 
 	int using_sram;
 	int use_dram_only;
+	unsigned char *dma_area;
+	dma_addr_t dma_addr;
+	size_t dma_bytes;
 	int use_adsp_share_mem;
 #if defined(CONFIG_MTK_VOW_BARGE_IN_SUPPORT)
 	bool vow_bargein_enable;
@@ -144,6 +140,7 @@ struct mtk_base_afe_memif {
 #if defined(CONFIG_SND_SOC_MTK_SCP_SMARTPA)
 	bool scp_spk_enable;
 #endif
+
 	bool ack_enable;
 	int (*ack)(struct snd_pcm_substream *substream);
 };

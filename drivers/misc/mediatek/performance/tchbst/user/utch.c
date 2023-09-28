@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 #define pr_fmt(fmt) "[usrtch]"fmt
 
@@ -21,7 +13,7 @@
 #include "fstb.h"
 #include "mtk_perfmgr_internal.h"
 
-static void notify_touch_up_timeout(void);
+static void notify_touch_up_timeout(struct work_struct *work);
 static DECLARE_WORK(mt_touch_timeout_work, (void *) notify_touch_up_timeout);
 
 static struct workqueue_struct *wq;
@@ -31,9 +23,8 @@ static struct hrtimer hrt1;
 static int usrtch_dbg;
 static int  touch_boost_value;
 static int touch_boost_opp; /* boost freq of touch boost */
-static struct ppm_limit_data *target_freq, *reset_freq;
+static struct cpu_ctrl_data *target_freq, *reset_freq;
 static int touch_boost_duration;
-static int prev_boost_pid;
 static long long active_time;
 static int usrtch_debug;
 static int touch_event;/*touch down:1 */
@@ -51,8 +42,12 @@ void switch_init_opp(int boost_opp)
 
 	touch_boost_opp = boost_opp;
 	for (i = 0; i < perfmgr_clusters; i++)
+#ifdef CONFIG_MTK_CPU_FREQ
 		target_freq[i].min =
 			mt_cpufreq_get_freq_by_idx(i, touch_boost_opp);
+#else
+		target_freq[i].min = -1;
+#endif
 }
 
 void switch_init_duration(int duration)
@@ -99,8 +94,7 @@ static int notify_touch(int action)
 	WARN_ON(!mutex_is_locked(&notify_lock));
 	isact = is_fstb_active(active_time);
 
-	prev_boost_pid = current->pid;
-	fpsgo_systrace_c_fbt(prev_boost_pid, isact, "isact");
+	perfmgr_trace_count(isact, "isact");
 
 	if (is_fstb_active(active_time) || usrtch_dbg)
 		return ret;
@@ -111,31 +105,35 @@ static int notify_touch(int action)
 		enable_touch_boost_timer();
 
 		/* boost */
-		update_eas_boost_value(EAS_KIR_TOUCH,
+#ifdef CONFIG_MTK_SCHED_EXTENSION
+		update_eas_uclamp_min(EAS_UCLAMP_KIR_TOUCH,
 				CGROUP_TA, touch_boost_value);
+#endif
 		update_userlimit_cpu_freq(CPU_KIR_TOUCH,
 				perfmgr_clusters, target_freq);
 		if (usrtch_debug)
 			pr_debug("touch down\n");
-		fpsgo_systrace_c_fbt(prev_boost_pid, 1, "touch");
+		perfmgr_trace_count(1, "touch");
 		touch_event = 1;
 	}
 
-
-
 	return ret;
 }
+
 void switch_init_boost(int boost_value)
 {
 	touch_boost_value = boost_value;
 }
-static void notify_touch_up_timeout(void)
+
+static void notify_touch_up_timeout(struct work_struct *work)
 {
 	mutex_lock(&notify_lock);
 
-	update_eas_boost_value(EAS_KIR_TOUCH, CGROUP_TA, 0);
+#ifdef CONFIG_MTK_SCHED_EXTENSION
+	update_eas_uclamp_min(EAS_UCLAMP_KIR_TOUCH, CGROUP_TA, 0);
+#endif
 	update_userlimit_cpu_freq(CPU_KIR_TOUCH, perfmgr_clusters, reset_freq);
-	fpsgo_systrace_c_fbt(prev_boost_pid, 0, "touch");
+	perfmgr_trace_count(0, "touch");
 	touch_event = 2;
 	if (usrtch_debug)
 		pr_debug("touch timeout\n");
@@ -289,9 +287,9 @@ int init_utch(struct proc_dir_entry *parent)
 	active_time = TOUCH_FSTB_ACTIVE_US;
 
 	target_freq = kcalloc(perfmgr_clusters,
-			sizeof(struct ppm_limit_data), GFP_KERNEL);
+			sizeof(struct cpu_ctrl_data), GFP_KERNEL);
 	reset_freq = kcalloc(perfmgr_clusters,
-			sizeof(struct ppm_limit_data), GFP_KERNEL);
+			sizeof(struct cpu_ctrl_data), GFP_KERNEL);
 
 	for (i = 0; i < perfmgr_clusters; i++) {
 		target_freq[i].min =

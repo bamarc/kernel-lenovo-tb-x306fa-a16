@@ -11,20 +11,29 @@
 # GNU General Public License for more details.
 #
 
+
+ifeq ($(CONFIG_MTK_M4U),y)
+
+#platform code
+$(info M4U platform folder:$(CONFIG_MTK_PLATFORM))
 obj-y += $(subst ",,$(CONFIG_MTK_PLATFORM))/
 
-obj-$(CONFIG_ARCH_MT6570) += 2.0/
-obj-$(CONFIG_ARCH_MT6580) += 2.0/
-obj-$(CONFIG_ARCH_MT6735) += 2.0/
-obj-$(CONFIG_ARCH_MT6735M) += 2.0/
-obj-$(CONFIG_ARCH_MT6753) += 2.0/
-obj-$(CONFIG_ARCH_MT6755) += 2.0/
-obj-$(CONFIG_ARCH_MT6797) += 2.0/
-obj-$(CONFIG_MACH_MT6757) += 2.0/
-obj-$(CONFIG_MACH_MT6758) += 2.4/
-obj-$(CONFIG_MACH_MT3967) += 2.4/
-obj-$(CONFIG_ARCH_ELBRUS) += 2.0/
-obj-$(CONFIG_MACH_MT6765) += 2.0/
-obj-$(CONFIG_MACH_MT6763) += 2.0/
-obj-$(CONFIG_MACH_MT6761) += 2.0/
-obj-$(CONFIG_MACH_MT6779) += 3.2/
+#version code
+ifneq (,$(filter $(strip $(CONFIG_MTK_PLATFORM)), "mt6761" "mt6765"))
+    $(info M4U version:2.0)
+    obj-y += 2.0/
+else ifneq (,$(filter $(strip $(CONFIG_MTK_PLATFORM)), "mt6779"))
+    $(info M4U version:3.2)
+    obj-y += 3.2/
+else ifeq (,$(filter $(strip $(CONFIG_MTK_PLATFORM)), "mt8173"))
+    $(error M4U error: platform error)
+endif
+
+
+#m4u related macro define
+ifeq ($(CONFIG_FPGA_EARLY_PORTING),y)
+    subdir-ccflags-y += -DM4U_FPGAPORTING
+endif
+
+endif
+

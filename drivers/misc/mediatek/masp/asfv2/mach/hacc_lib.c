@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2011 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #include "sec_osal.h"
@@ -129,6 +121,6 @@ error:
 	/* try to release hacc lock */
 	osal_hacc_unlock();
 
-	pr_notice("[%s] masp_hal_secure_algo error (0x%x)\n", MOD, err);
+	pr_notice("[%s] %s error (0x%x)\n", MOD, __func__, err);
 	WARN_ON(!(0));
 }

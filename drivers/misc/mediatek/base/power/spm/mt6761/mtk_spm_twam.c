@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -120,7 +112,7 @@ void spm_twam_enable_monitor(bool en_monitor,
 			((twamcfg.byte[2].id & 0x1f) << 22) |
 			((twamcfg.byte[3].id & 0x1f) << 27) |
 			(twam_speed_mode ? TWAM_SPEED_MODE_ENABLE_LSB : 0) |
-				TWAM_ENABLE_LSB);
+			TWAM_ENABLE_LSB);
 
 	spm_d.u.args.args4 = (((twamcfg.byte[0].signal & 0x3) << 0) |
 			((twamcfg.byte[1].signal & 0x3) << 2) |

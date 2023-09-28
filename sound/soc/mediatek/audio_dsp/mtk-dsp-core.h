@@ -1,17 +1,9 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * mtk-dsp-core.h  --  Mediatek audiodsp operator definition
+ * audio_mem_control.h --  Mediatek ADSP dmemory control
  *
  * Copyright (c) 2018 MediaTek Inc.
- * Author: Celine Liu <Celine.Liu@mediatek.com>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Author: Chipeng <Chipeng.chang@mediatek.com>
  */
 
 #ifndef _MTK_DSP_CORE_H_
@@ -21,4 +13,3 @@ bool is_adsp_core_ready(void);
 bool is_adsp_feature_registered(void);
 
 #endif /* _MTK_DSP_CORE_H_ */
-

@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #ifndef AUDIO_TASK_MANAGER_H
@@ -19,8 +11,6 @@
 #include <audio_task.h>
 #include <audio_messenger_ipi.h>
 
-
-
 /*
  * =============================================================================
  *                     hook function
@@ -29,8 +19,6 @@
 
 typedef void (*task_unloaded_t)(void);
 
-
-
 /*
  * =============================================================================
  *                     public function
@@ -38,21 +26,11 @@ typedef void (*task_unloaded_t)(void);
  */
 
 void audio_task_manager_init(void);
-
-
 void audio_task_manager_deinit(void);
-
-
 int audio_task_register_callback(
 	const uint8_t task_scene,
 	recv_message_t recv_message,
 	task_unloaded_t task_unloaded_callback);
-
-
 int audio_load_task(const uint8_t task_scene);
-
-
 #endif /* end of AUDIO_TASK_MANAGER_H */
-
-
 

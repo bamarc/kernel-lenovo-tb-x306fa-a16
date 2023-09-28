@@ -1,23 +1,14 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 #ifndef __CMDQ_MMP_H__
 #define __CMDQ_MMP_H__
 
 #include "cmdq_helper_ext.h"
-#ifdef CMDQ_PROFILE_MMP
+#if IS_ENABLED(CONFIG_MMPROFILE)
 #include "mmprofile.h"
-#include "mmprofile_function.h"
 #endif
 
 struct CMDQ_MMP_events_t {
@@ -33,6 +24,7 @@ struct CMDQ_MMP_events_t {
 	mmp_event alloc_task;
 	mmp_event wait_task;
 	mmp_event wait_task_done;
+	mmp_event task_exec;
 	mmp_event wait_thread;
 	mmp_event wait_task_clean;
 	mmp_event MDP_reset;

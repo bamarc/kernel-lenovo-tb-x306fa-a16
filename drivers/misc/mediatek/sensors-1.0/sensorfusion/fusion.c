@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "<FUSION> " fmt
@@ -25,7 +17,7 @@ static struct fusion_context *fusion_context_alloc_object(void)
 	int index = 0;
 	struct fusion_context *obj = kzalloc(sizeof(*obj), GFP_KERNEL);
 
-	pr_debug("fusion_context_alloc_object++++\n");
+	pr_debug("%s start\n", __func__);
 	if (!obj) {
 		pr_err("Alloc fusion object error!\n");
 		return NULL;
@@ -40,7 +32,7 @@ static struct fusion_context *fusion_context_alloc_object(void)
 		obj->fusion_context[index].delay_ns = -1;
 		obj->fusion_context[index].latency_ns = -1;
 	}
-	pr_debug("fusion_context_alloc_object----\n");
+	pr_debug("%s end\n", __func__);
 	return obj;
 }
 
@@ -84,7 +76,7 @@ static int handle_to_index(int handle)
 		break;
 	default:
 		index = -1;
-		pr_err("handle_to_index invalid handle:%d, index:%d\n",
+		pr_err("%s invalid handle:%d, index:%d\n", __func__,
 			handle, index);
 		return index;
 	}
@@ -145,7 +137,7 @@ static int fusion_enable_and_batch(int index)
 }
 #endif
 
-static ssize_t fusion_store_active(struct device *dev,
+static ssize_t fusionactive_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct fusion_context *cxt = fusion_context_obj;
@@ -153,11 +145,10 @@ static ssize_t fusion_store_active(struct device *dev,
 
 	err = sscanf(buf, "%d,%d", &handle, &en);
 	if (err < 0) {
-		pr_err("fusion_store_active param error: err = %d\n",
-			err);
+		pr_err("%s param error: err = %d\n", __func__, err);
 		return err;
 	}
-	pr_debug("fusion_store_active handle=%d, en=%d\n", handle, en);
+	pr_debug("%s handle=%d, en=%d\n", __func__, handle, en);
 	index = handle_to_index(handle);
 	if (index < 0) {
 		pr_err("[%s] invalid handle\n", __func__);
@@ -165,7 +156,7 @@ static ssize_t fusion_store_active(struct device *dev,
 	}
 
 	if (cxt->fusion_context[index].fusion_ctl.enable_nodata == NULL) {
-		pr_debug("[%s] ctl not registered\n", __func__);
+		pr_err("[%s] ctl not registered\n", __func__);
 		return -1;
 	}
 
@@ -175,10 +166,11 @@ static ssize_t fusion_store_active(struct device *dev,
 	else if (en == 0)
 		cxt->fusion_context[index].enable = 0;
 	else {
-		pr_err(" fusion_store_active error !!\n");
+		pr_err("%s error !!\n", __func__);
 		err = -1;
 		goto err_out;
 	}
+
 #ifdef CONFIG_NANOHUB
 	if (cxt->fusion_context[index].enable == 1) {
 		err = cxt->fusion_context[index].fusion_ctl.enable_nodata(1);
@@ -199,11 +191,14 @@ static ssize_t fusion_store_active(struct device *dev,
 	pr_debug("%s done\n", __func__);
 err_out:
 	mutex_unlock(&fusion_context_obj->fusion_op_mutex);
-	return err;
+	if (err)
+		return err;
+	else
+		return count;
 }
 
 /*----------------------------------------------------------------------------*/
-static ssize_t fusion_show_active(struct device *dev,
+static ssize_t fusionactive_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	int vendor_div[max_fusion_support];
@@ -224,14 +219,13 @@ static ssize_t fusion_show_active(struct device *dev,
 		vendor_div[ungyro], vendor_div[unmag], vendor_div[pdr]);
 }
 
-static ssize_t fusion_show_sensordevnum(struct device *dev,
+static ssize_t fusiondevnum_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-
-static ssize_t fusion_store_batch(struct device *dev,
+static ssize_t fusionbatch_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct fusion_context *cxt = fusion_context_obj;
@@ -241,8 +235,7 @@ static ssize_t fusion_store_batch(struct device *dev,
 	err = sscanf(buf, "%d,%d,%lld,%lld",
 		&handle, &flag, &samplingPeriodNs, &maxBatchReportLatencyNs);
 	if (err != 4) {
-		pr_err("fusion_store_batch param error: err = %d\n",
-			err);
+		pr_err("%s param error: err = %d\n", __func__, err);
 		return err;
 	}
 	index = handle_to_index(handle);
@@ -284,16 +277,20 @@ static ssize_t fusion_store_batch(struct device *dev,
 	pr_debug("%s done\n", __func__);
 err_out:
 	mutex_unlock(&fusion_context_obj->fusion_op_mutex);
-	return err;
+
+	if (err)
+		return err;
+	else
+		return count;
 }
 
-static ssize_t fusion_show_batch(struct device *dev,
+static ssize_t fusionbatch_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
 }
 
-static ssize_t fusion_store_flush(struct device *dev,
+static ssize_t fusionflush_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct fusion_context *cxt = NULL;
@@ -301,10 +298,9 @@ static ssize_t fusion_store_flush(struct device *dev,
 
 	err = kstrtoint(buf, 10, &handle);
 	if (err != 0)
-		pr_err("fusion_store_flush param error: err = %d\n",
-			err);
+		pr_err("%s param error: err = %d\n", __func__, err);
 
-	pr_debug("fusion_store_flush param: handle %d\n", handle);
+	pr_debug("%s param: handle %d\n", __func__, handle);
 
 	mutex_lock(&fusion_context_obj->fusion_op_mutex);
 	cxt = fusion_context_obj;
@@ -321,10 +317,13 @@ static ssize_t fusion_store_flush(struct device *dev,
 	if (err < 0)
 		pr_err("fusion enable flush err %d\n", err);
 	mutex_unlock(&fusion_context_obj->fusion_op_mutex);
-	return err;
+	if (err)
+		return err;
+	else
+		return count;
 }
 
-static ssize_t fusion_show_flush(struct device *dev,
+static ssize_t fusionflush_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d\n", 0);
@@ -334,7 +333,7 @@ static int fusion_real_driver_init(void)
 	int index = 0;
 	int err = -1;
 
-	pr_debug("fusion_real_driver_init +\n");
+	pr_debug("%s start\n", __func__);
 	for (index = 0; index < max_fusion_support; index++) {
 		pr_debug("index = %d\n", index);
 		if (fusion_init_list[index] != NULL) {
@@ -394,10 +393,10 @@ static int fusion_misc_init(struct fusion_context *cxt)
 	return err;
 }
 
-DEVICE_ATTR(fusionactive, 0644, fusion_show_active, fusion_store_active);
-DEVICE_ATTR(fusionbatch, 0644, fusion_show_batch, fusion_store_batch);
-DEVICE_ATTR(fusionflush, 0644, fusion_show_flush, fusion_store_flush);
-DEVICE_ATTR(fusiondevnum, 0644, fusion_show_sensordevnum, NULL);
+DEVICE_ATTR_RW(fusionactive);
+DEVICE_ATTR_RW(fusionbatch);
+DEVICE_ATTR_RW(fusionflush);
+DEVICE_ATTR_RO(fusiondevnum);
 
 static struct attribute *fusion_attributes[] = {
 	&dev_attr_fusionactive.attr,
@@ -631,10 +630,9 @@ int uncali_mag_flush_report(void)
 }
 static int fusion_probe(void)
 {
-
 	int err;
 
-	pr_debug("+++++++++++++fusion_probe!!\n");
+	pr_debug("%s+++!!\n", __func__);
 
 	fusion_context_obj = fusion_context_alloc_object();
 	if (!fusion_context_obj) {
@@ -662,17 +660,15 @@ static int fusion_probe(void)
 	}
 	kobject_uevent(&fusion_context_obj->mdev.this_device->kobj, KOBJ_ADD);
 
-	pr_debug("----fusion_probe OK !!\n");
+	pr_debug("%s--- OK !!\n", __func__);
 	return 0;
 
 real_driver_init_fail:
 	kfree(fusion_context_obj);
 exit_alloc_data_failed:
-	pr_debug("----fusion_probe fail !!!\n");
+	pr_debug("%s---- fail !!!\n", __func__);
 	return err;
 }
-
-
 
 static int fusion_remove(void)
 {

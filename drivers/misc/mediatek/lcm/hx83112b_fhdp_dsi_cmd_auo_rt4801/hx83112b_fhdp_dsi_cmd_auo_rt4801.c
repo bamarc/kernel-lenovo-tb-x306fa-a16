@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -42,6 +34,7 @@
 #  define LCM_LOGD(fmt, args...)  pr_debug("[KERNEL/"LOG_TAG"]"fmt, ##args)
 #endif
 
+#define LCM_ID_HX83112B 0x83
 static struct LCM_UTIL_FUNCS lcm_util;
 
 #define SET_RESET_PIN(v)	(lcm_util.set_reset_pin((v)))
@@ -78,6 +71,7 @@ static struct LCM_UTIL_FUNCS lcm_util;
 
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
+#include "lcm_i2c.h"
 
 #define FRAME_WIDTH			(1080)
 #define FRAME_HEIGHT			(2160)
@@ -107,8 +101,6 @@ static struct LCM_UTIL_FUNCS lcm_util;
 #define LCM_I2C_ADDR 0x3E
 #define LCM_I2C_BUSNUM  1	/* for I2C channel 0 */
 #define LCM_I2C_ID_NAME "I2C_LCD_BIAS"
-
-static struct i2c_client *_lcm_i2c_client;
 
 
 /*****************************************************************************
@@ -222,9 +214,9 @@ struct LCM_setting_table {
 
 static struct LCM_setting_table lcm_suspend_setting[] = {
 	{0x28, 0, {} },
-	{REGFLAG_DELAY, 50, {} },
+	{REGFLAG_DELAY, 20, {} },
 	{0x10, 0, {} },
-	{REGFLAG_DELAY, 150, {} },
+	{REGFLAG_DELAY, 120, {} },
 };
 
 static struct LCM_setting_table init_setting_vdo[] = {
@@ -349,17 +341,17 @@ static struct LCM_setting_table init_setting_vdo[] = {
 	{0x53, 0x01, {0x24} },
 	{0x55, 0x01, {0x00} },
 	{0x35, 0x01, {0x00} },
-	{0x44, 2, {0x08, 0x66} }, /* set TE event @ line 0x866(2150) */
+	{0x44, 0x02, {0x08, 0x66} }, /* set TE event @ line 0x866(2150) */
 
 	{0x11, 0, {} },
-	{REGFLAG_DELAY, 150, {} },
+	{REGFLAG_DELAY, 120, {} },
 
 	{0xE9, 0x01, {0xC2} },
 	{0xB0, 0x01, {0x01} },
 	{0xE9, 0x01, {0x00} },
 
 	{0x29, 0, {} },
-	{REGFLAG_DELAY, 50, {} },
+	{REGFLAG_DELAY, 20, {} },
 };
 
 static struct LCM_setting_table
@@ -478,6 +470,11 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->dsi.lcm_esd_check_table[0].count = 1;
 	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x9d;
 
+	/* mipi hopping part sample */
+	params->dsi.dynamic_switch_mipi = 1;
+	//params->dsi.vertical_backporch_dyn = 12;
+	params->dsi.data_rate_dyn = 1029;
+
 	/* for ARR 2.0 */
 	params->max_refresh_rate = 60;
 	params->min_refresh_rate = 45;
@@ -499,7 +496,7 @@ static void lcm_init_power(void)
 
 		_lcm_i2c_write_bytes(0x0, 0xf);
 		_lcm_i2c_write_bytes(0x1, 0xf);
-	} else
+	}	else
 		LCM_LOGI("set_gpio_lcd_enp_bias not defined...\n");
 }
 
@@ -622,6 +619,33 @@ static void lcm_update(unsigned int x, unsigned int y, unsigned int width,
 	dsi_set_cmdq(data_array, 1, 0);
 }
 
+static unsigned int lcm_compare_id(void)
+{
+	unsigned int id = 0;
+	unsigned char buffer[1];
+	unsigned int array[16];
+
+	SET_RESET_PIN(1);
+	SET_RESET_PIN(0);
+	MDELAY(1);
+
+	SET_RESET_PIN(1);
+	MDELAY(20);
+
+	array[0] = 0x00013700;  /* read id return 1byte */
+	dsi_set_cmdq(array, 1, 1);
+
+	read_reg_v2(0xDA, buffer, 1);
+	id = buffer[0];     /* we only need ID */
+
+	LCM_LOGI("%s,hx83112b id = 0x%08x\n", __func__, id);
+
+	if (id == LCM_ID_HX83112B)
+		return 1;
+	else
+		return 0;
+
+}
 struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_auo_rt4801_lcm_drv = {
 	.name = "hx83112b_fhdp_dsi_cmd_auo_rt4801_drv",
 	.set_util_funcs = lcm_set_util_funcs,
@@ -632,6 +656,7 @@ struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_auo_rt4801_lcm_drv = {
 	.init_power = lcm_init_power,
 	.resume_power = lcm_resume_power,
 	.suspend_power = lcm_suspend_power,
+	.compare_id = lcm_compare_id,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.ata_check = lcm_ata_check,
 	.update = lcm_update,

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "ddp_m4u.h"
@@ -112,7 +104,7 @@ int config_display_m4u_port(void)
 	 * ret = mtk_smi_larb_get_ext(disp_larbdev);
 	 */
 #elif defined(CONFIG_MTK_M4U)
-	M4U_PORT_STRUCT sPort;
+	struct m4u_port_config_struct sPort;
 	unsigned int i;
 	enum DISP_MODULE_ENUM module;
 	char *m4u_usage = disp_helper_get_option(DISP_OPT_USE_M4U) ?
@@ -223,13 +215,11 @@ int disp_ion_get_mva(struct ion_client *client, struct ion_handle *handle,
 {
 #if defined(MTK_FB_ION_SUPPORT)
 	struct ion_mm_data mm_data;
-	size_t mva_size;
-	ion_phys_addr_t phy_addr = 0;
 
 	memset((void *)&mm_data, 0, sizeof(struct ion_mm_data));
-	mm_data.config_buffer_param.module_id = port;
-	mm_data.config_buffer_param.kernel_handle = handle;
-	mm_data.mm_cmd = ION_MM_CONFIG_BUFFER;
+	mm_data.mm_cmd = ION_MM_GET_IOVA;
+	mm_data.get_phys_param.module_id = port;
+	mm_data.get_phys_param.kernel_handle = handle;
 	if (ion_kernel_ioctl(client, ION_CMD_MULTIMEDIA,
 		(unsigned long)&mm_data) < 0) {
 
@@ -239,8 +229,7 @@ int disp_ion_get_mva(struct ion_client *client, struct ion_handle *handle,
 		return -1;
 	}
 
-	ion_phys(client, handle, &phy_addr, &mva_size);
-	*mva = (unsigned int)phy_addr;
+	*mva = (unsigned int)mm_data.get_phys_param.phy_addr;
 	DDPDBG("alloc mmu addr hnd=0x%p,mva=0x%08x\n",
 		   handle, (unsigned int)*mva);
 #endif

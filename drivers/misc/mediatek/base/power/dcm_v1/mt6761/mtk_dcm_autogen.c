@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #include <mt-plat/mtk_io.h>
@@ -53,12 +45,7 @@
 			(0x1 << 22) | \
 			(0x0 << 23) | \
 			(0x0 << 30))
-#if 0
-static unsigned int infracfg_ao_infra_dcm_rg_sfsel_get(void)
-{
-	return (reg_read(INFRA_BUS_DCM_CTRL) >> 10) & 0x1f;
-}
-#endif
+
 static void infracfg_ao_infra_dcm_rg_sfsel_set(unsigned int val)
 {
 	reg_write(INFRA_BUS_DCM_CTRL,
@@ -233,12 +220,7 @@ void dcm_infracfg_ao_dcm_mem_group(int on)
 			(0x0 << 28) | \
 			(0x0 << 29))
 #define INFRACFG_AO_DCM_PERIBUS_GROUP_REG1_OFF ((0xf << 0))
-#if 0
-static unsigned int infracfg_ao_peri_dcm_rg_sfsel_get(void)
-{
-	return (reg_read(PERI_BUS_DCM_CTRL) >> 10) & 0x1f;
-}
-#endif
+
 static void infracfg_ao_peri_dcm_rg_sfsel_set(unsigned int val)
 {
 	reg_write(PERI_BUS_DCM_CTRL,
@@ -666,12 +648,7 @@ void dcm_mcu_misccfg_mcu_misc_dcm(int on)
 			(0x0 << 26))
 #define DRAMC_CH0_TOP0_DDRPHY_REG2_OFF ((0x1 << 26) | \
 			(0x1 << 27))
-#if 0
-static unsigned int dramc_ch0_top0_rg_mem_dcm_idle_fsel_get(void)
-{
-	return (reg_read(DRAMC_CH0_TOP0_MISC_CG_CTRL2) >> 21) & 0x1f;
-}
-#endif
+
 static void dramc_ch0_top0_rg_mem_dcm_idle_fsel_set(unsigned int val)
 {
 	reg_write(DRAMC_CH0_TOP0_MISC_CG_CTRL2,
@@ -873,12 +850,7 @@ void dcm_chn0_emi_dcm_emi_group(int on)
 			(0x0 << 26))
 #define DRAMC_CH1_TOP0_DDRPHY_REG2_OFF ((0x1 << 26) | \
 			(0x1 << 27))
-#if 0
-static unsigned int dramc_ch1_top0_rg_mem_dcm_idle_fsel_get(void)
-{
-	return (reg_read(DRAMC_CH1_TOP0_MISC_CG_CTRL2) >> 21) & 0x1f;
-}
-#endif
+
 static void dramc_ch1_top0_rg_mem_dcm_idle_fsel_set(unsigned int val)
 {
 	reg_write(DRAMC_CH1_TOP0_MISC_CG_CTRL2,

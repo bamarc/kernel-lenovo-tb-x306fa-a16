@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #ifndef __M4U_V2_EXT_H__
@@ -58,29 +50,6 @@ struct M4U_PORT_STRUCT {
 	unsigned int Direction;         /* 0:- 1:+ */
 };
 
-
-enum M4U_CACHE_SYNC_ENUM {
-	M4U_CACHE_CLEAN_BY_RANGE,
-	M4U_CACHE_INVALID_BY_RANGE,
-	M4U_CACHE_FLUSH_BY_RANGE,
-
-	M4U_CACHE_CLEAN_ALL,
-	M4U_CACHE_INVALID_ALL,
-	M4U_CACHE_FLUSH_ALL,
-};
-
-enum M4U_DMA_TYPE {
-	M4U_DMA_MAP_AREA,
-	M4U_DMA_UNMAP_AREA,
-	M4U_DMA_FLUSH_BY_RANGE,
-};
-
-enum M4U_DMA_DIR {
-	M4U_DMA_FROM_DEVICE,
-	M4U_DMA_TO_DEVICE,
-	M4U_DMA_BIDIRECTIONAL,
-};
-
 struct m4u_client_t {
     /* mutex to protect mvaList */
     /* should get this mutex whenever add/delete/interate mvaList */
@@ -91,9 +60,9 @@ struct m4u_client_t {
 };
 
 struct port_mva_info_t {
-	int module_id;
+	int emoduleid;
 	unsigned long va;
-	unsigned int BufSize;
+	unsigned int buf_size;
 	int security;
 	int cache_coherent;
 	unsigned int flags;

@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- *  drivers/misc/mediatek/pmic/mt6360/mt6360_pmu_fled.c
- *  Driver for MT6360 PMU Fled part
- *
- *  Copyright (C) 2018 Mediatek Technology Inc.
- *  cy_huang <cy_huang@richtek.com>
- *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License version 2 as
- *  published by the Free Software Foundation.
- *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *  See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/init.h>
@@ -28,7 +16,6 @@
 #include "../../../flashlight/richtek/rtfled.h"
 
 #define MT6360_PMU_FLED_DRV_VERSION	"1.0.1_MTK"
-
 
 static DEFINE_MUTEX(fled_lock);
 
@@ -379,6 +366,7 @@ static int mt6360_fled_set_mode(struct rt_fled_dev *fled,
 			dev_err(fi->dev, "%s set %s mode with HZ=1\n",
 					 __func__, flashlight_mode_str[mode]);
 		}
+
 		ret = mt6360_pmu_reg_test_bit(fi->mpi, MT6360_PMU_CHG_CTRL2,
 					      MT6360_SHFT_CFO_EN, &cfo_en);
 		if (ret >= 0 && !cfo_en) {
@@ -394,6 +382,8 @@ static int mt6360_fled_set_mode(struct rt_fled_dev *fled,
 	dev_info(fi->dev, "%s set %s mutex_lock +\n", __func__,
 		flashlight_mode_str[mode]);
 	mutex_lock(&fled_lock);
+	dev_info(fi->dev, "%s set %s mutex_lock -\n", __func__,
+		flashlight_mode_str[mode]);
 	switch (mode) {
 	case FLASHLIGHT_MODE_TORCH:
 		if (mt6360_global_mode == FLASHLIGHT_MODE_FLASH ||
@@ -757,7 +747,8 @@ static int mt6360_pmu_fled_probe(struct platform_device *pdev)
 	bool use_dt = pdev->dev.of_node;
 	int ret, i;
 
-	dev_err(&pdev->dev, "%s\n", __func__);
+	pr_info("%s (%s) id = %d\n", __func__, MT6360_PMU_FLED_DRV_VERSION,
+					       pdev->id);
 	if (!mt6360_fled_inited) {
 		if (use_dt) {
 			pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata),
@@ -834,7 +825,9 @@ static int mt6360_pmu_fled_remove(struct platform_device *pdev)
 	struct mt6360_pmu_fled_info *mpfi = platform_get_drvdata(pdev);
 	int i;
 
-	dev_dbg(mpfi->dev, "%s\n", __func__);
+	dev_dbg(&pdev->dev, "%s\n", __func__);
+	if (!mpfi)
+		return 0;
 	if (mpfi) {
 		for (i = 0; i < MT6360_FLED_NUM; i++)
 			platform_device_unregister(mpfi->fled_dev[i]);
@@ -884,4 +877,13 @@ module_platform_driver(mt6360_pmu_fled_driver);
 MODULE_AUTHOR("CY_Huang <cy_huang@richtek.com>");
 MODULE_DESCRIPTION("MT6360 PMU FLED Driver");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("1.0.0");
+MODULE_VERSION(MT6360_PMU_FLED_DRV_VERSION);
+
+/*
+ * Version Note
+ * 1.0.1_MTK
+ * (1) Print warnings when strobe mode with HZ=1 or CFO=0
+ *
+ * 1.0.0_MTK
+ * (1) Initial Release
+ */

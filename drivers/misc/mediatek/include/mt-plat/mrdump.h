@@ -1,23 +1,15 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #if !defined(__MRDUMP_H__)
 #define __MRDUMP_H__
 
-#include <stdarg.h>
+#include <asm/ptrace.h>
 #include <linux/elf.h>
 #include <linux/elfcore.h>
-#include <asm/ptrace.h>
+#include <stdarg.h>
 #include <mt-plat/aee.h>
 
 #ifdef __aarch64__
@@ -37,7 +29,7 @@
 
 #define MRDUMP_ENABLE_COOKIE 0x590d2ba3
 
-#define MRDUMP_GO_DUMP "MRDUMP08"
+#define MRDUMP_GO_DUMP "MRDUMP09"
 
 #define KSYM_32        1
 #define KSYM_64        2
@@ -128,6 +120,8 @@ struct mrdump_machdesc {
 	uint64_t master_page_table;
 
 	uint64_t memmap;
+	uint64_t pageflags;
+	uint32_t struct_page_size;
 
 	uint64_t dfdmem_pa;
 
@@ -199,13 +193,8 @@ struct mrdump_mini_elf_header {
 	struct elfhdr ehdr;
 	struct elf_phdr phdrs[MRDUMP_MINI_NR_SECTION];
 	struct mrdump_mini_elf_psinfo psinfo;
-	struct mrdump_mini_elf_prstatus prstatus[NR_CPUS + 1];
+	struct mrdump_mini_elf_prstatus prstatus[AEE_MTK_CPU_NUMS + 1];
 	struct mrdump_mini_elf_note misc[MRDUMP_MINI_NR_MISC];
-};
-
-struct mrdump_rsvmem_block {
-	phys_addr_t start_addr;
-	phys_addr_t size;
 };
 
 
@@ -223,23 +212,9 @@ void mrdump_save_per_cpu_reg(int cpu, struct pt_regs *regs);
 
 int mrdump_common_die(int fiq_step, int reboot_reason, const char *msg,
 		      struct pt_regs *regs);
-
-#if defined(CONFIG_MTK_AEE_IPANIC)
-void mrdump_rsvmem(void);
-#else
-static inline void mrdump_rsvmem(void)
-{
-}
-#endif
-
-__weak void dis_D_inner_flush_all(void)
-{
-	pr_notice("%s:weak function.\n", __func__);
-}
-
-__weak void __inner_flush_dcache_all(void)
-{
-	pr_notice("%s:weak function.\n", __func__);
-}
-
+void mrdump_mini_add_hang_raw(unsigned long vaddr, unsigned long size);
+void mrdump_mini_add_extra_misc(void);
+extern void mlog_get_buffer(char **ptr, int *size)__attribute__((weak));
+extern void get_msdc_aee_buffer(unsigned long *buff,
+	unsigned long *size)__attribute__((weak));
 #endif

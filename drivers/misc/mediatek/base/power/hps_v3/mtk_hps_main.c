@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -66,8 +58,7 @@ struct hps_ctxt_struct hps_ctxt = {
 	.state = STATE_LATE_RESUME,
 
 	.is_interrupt = 0,
-	.hps_regular_ktime = {0},
-	.hps_hrt_ktime = {0},
+	.hps_hrt_ktime = 0,
 	/* enabled */
 	.enabled = 1,
 	.eas_enabled = 1,
@@ -498,7 +489,7 @@ static int hps_probe(struct platform_device *pdev)
 	int ret;
 #endif
 
-	hps_warn("hps_probe\n");
+	hps_warn("%s\n", __func__);
 #ifdef CONFIG_MACH_MT6799
 	mtk_regulator_vproc2 = regulator_get(&pdev->dev, "ext_buck_proc2");
 	if (mtk_regulator_vproc2 == NULL) {
@@ -526,10 +517,6 @@ static int hps_suspend(struct device *dev)
 
 suspend_end:
 	hps_ctxt.state = STATE_SUSPEND;
-#if 0 /*removed : #ifndef CONFIG_MTK_ACAO_SUPPORT*/
-	if (hps_ctxt.periodical_by == HPS_PERIODICAL_BY_HR_TIMER)
-		ret = hps_del_timer();
-#endif
 	hps_warn
 ("state:%u,enabled:%u,suspend_enabled:%u,rush_boost_enabled:%u,ret:%d\n",
 		 hps_ctxt.state, hps_ctxt.enabled,
@@ -547,28 +534,8 @@ static int hps_resume(struct device *dev)
 	if (!hps_ctxt.suspend_enabled)
 		goto resume_end;
 /*Add to speedup home screen*/
-#if 0
-	mutex_lock(&hps_ctxt.lock);
-	hps_ctxt.enabled = hps_ctxt.enabled_backup;
-	mutex_unlock(&hps_ctxt.lock);
-#endif
-#if 0
-	/*In order to fast screen on, */
-	/*power on extra little CPU to serve system resume. */
-	for (cpu = hps_ctxt.little_cpu_id_min; cpu <=
-	hps_ctxt.little_cpu_id_max; cpu++) {
-		if (!cpu_online(cpu))
-			cpu_up(cpu);
-	}
-#endif
 resume_end:
 	hps_ctxt.state = STATE_EARLY_SUSPEND;
-#if 0 /*removed : #ifndef CONFIG_MTK_ACAO_SUPPORT*/
-	if (hps_ctxt.periodical_by == HPS_PERIODICAL_BY_HR_TIMER) {
-		hps_task_wakeup();
-		hps_restart_timer();
-	}
-#endif
 	hps_warn
 ("state: %u, enabled: %u, suspend_enabled: %u, rush_boost_enabled: %u\n",
 		 hps_ctxt.state, hps_ctxt.enabled,
@@ -646,7 +613,7 @@ static int __init hps_init(void)
 {
 	int r = 0;
 
-	hps_warn("hps_init\n");
+	hps_warn("%s\n", __func__);
 
 	/* temp for bringup */
 	/* return 0; */
@@ -690,7 +657,7 @@ static void __exit hps_exit(void)
 {
 	int r = 0;
 
-	hps_warn("hps_exit\n");
+	hps_warn("%s\n", __func__);
 
 	hps_ctxt.init_state = INIT_STATE_NOT_READY;
 

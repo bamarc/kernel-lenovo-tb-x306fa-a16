@@ -1,15 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
+
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
@@ -302,7 +295,9 @@ static ssize_t hps_pwrseq_proc_write(struct file *file,
 	rc = copy_from_user(desc, buffer, len);
 	if (rc)
 		return rc;
-	desc[len] = 0;
+
+	if (len > 0)
+		desc[len] = 0;
 
 	pwrseq = kcalloc(cluster_num, sizeof(*pwrseq), GFP_KERNEL);
 	if (!pwrseq)
@@ -382,7 +377,8 @@ static ssize_t hps_num_base_perf_serv_proc_write(struct file *file,
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 
-	desc[len] = '\0';
+	if (len > 0)
+		desc[len] = '\0';
 
 	if ((hps_ctxt.is_hmp || hps_ctxt.is_amp)
 	&& (sscanf(desc, "%u %u", &little_num_base_perf_serv,
@@ -390,14 +386,16 @@ static ssize_t hps_num_base_perf_serv_proc_write(struct file *file,
 		if (little_num_base_perf_serv > num_possible_little_cpus()
 		    || little_num_base_perf_serv < 1) {
 			hps_warn
-		("hps_num_base_perf_serv_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_base_perf_serv, big_num_base_perf_serv);
 			return -EINVAL;
 		}
 
 		if (big_num_base_perf_serv > num_possible_big_cpus()) {
 			hps_warn
-		("hps_num_base_perf_serv_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_base_perf_serv, big_num_base_perf_serv);
 			return -EINVAL;
 		}
@@ -439,7 +437,8 @@ static ssize_t hps_num_base_perf_serv_proc_write(struct file *file,
 		if (little_num_base_perf_serv > num_possible_little_cpus()
 		    || little_num_base_perf_serv < 1) {
 			hps_warn
-		("hps_num_base_perf_serv_proc_write, bad argument(%u)\n",
+		("%s, bad argument(%u)\n",
+		__func__,
 		little_num_base_perf_serv);
 			return -EINVAL;
 		}
@@ -464,7 +463,7 @@ static ssize_t hps_num_base_perf_serv_proc_write(struct file *file,
 		return count;
 	}
 
-	hps_warn("hps_num_base_perf_serv_proc_write, bad argument\n");
+	hps_warn("%s, bad argument\n", __func__);
 
 	return -EINVAL;
 }
@@ -497,7 +496,8 @@ static ssize_t hps_num_limit_thermal_proc_write(struct file *file,
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 
-	desc[len] = '\0';
+	if (len > 0)
+		desc[len] = '\0';
 
 	if ((hps_ctxt.is_hmp || hps_ctxt.is_amp)
 	&& (sscanf(desc, "%u %u", &little_num_limit_thermal,
@@ -505,14 +505,16 @@ static ssize_t hps_num_limit_thermal_proc_write(struct file *file,
 		if (little_num_limit_thermal > num_possible_little_cpus()
 		    || little_num_limit_thermal < 1) {
 			hps_warn
-		("hps_num_limit_thermal_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_limit_thermal, big_num_limit_thermal);
 			return -EINVAL;
 		}
 
 		if (big_num_limit_thermal > num_possible_big_cpus()) {
 			hps_warn
-		("hps_num_limit_thermal_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_limit_thermal, big_num_limit_thermal);
 			return -EINVAL;
 		}
@@ -534,7 +536,8 @@ static ssize_t hps_num_limit_thermal_proc_write(struct file *file,
 		if (little_num_limit_thermal > num_possible_little_cpus()
 		    || little_num_limit_thermal < 1) {
 			hps_warn
-		("hps_num_limit_thermal_proc_write, bad argument(%u)\n",
+		("%s, bad argument(%u)\n",
+		__func__,
 		little_num_limit_thermal);
 			return -EINVAL;
 		}
@@ -550,7 +553,7 @@ static ssize_t hps_num_limit_thermal_proc_write(struct file *file,
 		return count;
 	}
 
-	hps_warn("hps_num_limit_thermal_proc_write, bad argument\n");
+	hps_warn("%s, bad argument\n", __func__);
 
 	return -EINVAL;
 }
@@ -584,7 +587,8 @@ static ssize_t hps_num_limit_low_battery_proc_write(struct file *file,
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 
-	desc[len] = '\0';
+	if (len > 0)
+		desc[len] = '\0';
 
 	if ((hps_ctxt.is_hmp || hps_ctxt.is_amp)
 	    && (sscanf(desc, "%u %u", &little_num_limit_low_battery,
@@ -592,14 +596,16 @@ static ssize_t hps_num_limit_low_battery_proc_write(struct file *file,
 		if (little_num_limit_low_battery > num_possible_little_cpus()
 		    || little_num_limit_low_battery < 1) {
 			hps_warn
-	("hps_num_limit_low_battery_proc_write, bad argument(%u, %u)\n",
+	("%s, bad argument(%u, %u)\n",
+	__func__,
 	little_num_limit_low_battery, big_num_limit_low_battery);
 			return -EINVAL;
 		}
 
 		if (big_num_limit_low_battery > num_possible_big_cpus()) {
 			hps_warn
-	("hps_num_limit_low_battery_proc_write, bad argument(%u, %u)\n",
+	("%s, bad argument(%u, %u)\n",
+	__func__,
 	little_num_limit_low_battery, big_num_limit_low_battery);
 			return -EINVAL;
 		}
@@ -623,7 +629,8 @@ static ssize_t hps_num_limit_low_battery_proc_write(struct file *file,
 		if (little_num_limit_low_battery > num_possible_little_cpus()
 		    || little_num_limit_low_battery < 1) {
 			hps_warn
-		("hps_num_limit_low_battery_proc_write, bad argument(%u)\n",
+		("%s, bad argument(%u)\n",
+		__func__,
 		little_num_limit_low_battery);
 			return -EINVAL;
 		}
@@ -640,7 +647,7 @@ static ssize_t hps_num_limit_low_battery_proc_write(struct file *file,
 		return count;
 	}
 
-	hps_warn("hps_num_limit_low_battery_proc_write, bad argument\n");
+	hps_warn("%s, bad argument\n", __func__);
 
 	return -EINVAL;
 }
@@ -677,7 +684,8 @@ static ssize_t hps_num_limit_ultra_power_saving_proc_write(struct file *file,
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 
-	desc[len] = '\0';
+	if (len > 0)
+		desc[len] = '\0';
 
 	if ((hps_ctxt.is_hmp || hps_ctxt.is_amp)
 	    &&
@@ -688,7 +696,8 @@ static ssize_t hps_num_limit_ultra_power_saving_proc_write(struct file *file,
 		num_possible_little_cpus() ||
 		little_num_limit_ultra_power_saving < 1) {
 			hps_warn
-("hps_num_limit_ultra_power_saving_proc_write, bad argument(%u, %u)\n",
+("%s, bad argument(%u, %u)\n",
+__func__,
 little_num_limit_ultra_power_saving, big_num_limit_ultra_power_saving);
 			return -EINVAL;
 		}
@@ -696,7 +705,8 @@ little_num_limit_ultra_power_saving, big_num_limit_ultra_power_saving);
 		if (big_num_limit_ultra_power_saving >
 		num_possible_big_cpus()) {
 			hps_warn
-("hps_num_limit_ultra_power_saving_proc_write, bad argument(%u, %u)\n",
+("%s, bad argument(%u, %u)\n",
+__func__,
 little_num_limit_ultra_power_saving, big_num_limit_ultra_power_saving);
 			return -EINVAL;
 		}
@@ -723,7 +733,8 @@ little_num_limit_ultra_power_saving, big_num_limit_ultra_power_saving);
 		num_possible_little_cpus()
 		    || little_num_limit_ultra_power_saving < 1) {
 			hps_warn
-	("hps_num_limit_ultra_power_saving_proc_write, bad argument(%u)\n",
+	("%s, bad argument(%u)\n",
+	__func__,
 	little_num_limit_ultra_power_saving);
 			return -EINVAL;
 		}
@@ -741,8 +752,7 @@ little_num_limit_ultra_power_saving, big_num_limit_ultra_power_saving);
 		return count;
 	}
 
-	hps_warn
-	("hps_num_limit_ultra_power_saving_proc_write, bad argument\n");
+	hps_warn("%s, bad argument\n", __func__);
 
 	return -EINVAL;
 }
@@ -776,7 +786,8 @@ static ssize_t hps_num_limit_power_serv_proc_write(struct file *file,
 	if (copy_from_user(desc, buffer, len))
 		return 0;
 
-	desc[len] = '\0';
+	if (len > 0)
+		desc[len] = '\0';
 
 	if ((hps_ctxt.is_hmp || hps_ctxt.is_amp)
 	&&
@@ -785,14 +796,16 @@ static ssize_t hps_num_limit_power_serv_proc_write(struct file *file,
 		if (little_num_limit_power_serv > num_possible_little_cpus()
 		    || little_num_limit_power_serv < 1) {
 			hps_warn
-		("hps_num_limit_power_serv_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_limit_power_serv, big_num_limit_power_serv);
 			return -EINVAL;
 		}
 
 		if (big_num_limit_power_serv > num_possible_big_cpus()) {
 			hps_warn
-		("hps_num_limit_power_serv_proc_write, bad argument(%u, %u)\n",
+		("%s, bad argument(%u, %u)\n",
+		__func__,
 		little_num_limit_power_serv, big_num_limit_power_serv);
 			return -EINVAL;
 		}
@@ -816,7 +829,8 @@ static ssize_t hps_num_limit_power_serv_proc_write(struct file *file,
 		if (little_num_limit_power_serv > num_possible_little_cpus()
 		    || little_num_limit_power_serv < 1) {
 			hps_warn
-		("hps_num_limit_power_serv_proc_write, bad argument(%u)\n",
+		("%s, bad argument(%u)\n",
+		__func__,
 		little_num_limit_power_serv);
 			return -EINVAL;
 		}
@@ -833,7 +847,7 @@ static ssize_t hps_num_limit_power_serv_proc_write(struct file *file,
 		return count;
 	}
 
-	hps_warn("hps_num_limit_power_serv_proc_write, bad argument\n");
+	hps_warn("%s, bad argument\n", __func__);
 
 
 	return -EINVAL;
@@ -887,7 +901,7 @@ int hps_procfs_init(void)
 		PROC_ENTRY(pwrseq),
 	};
 
-	hps_warn("hps_procfs_init\n");
+	hps_warn("%s\n", __func__);
 
 	hps_dir = proc_mkdir("hps", NULL);
 	if (hps_dir == NULL) {

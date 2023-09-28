@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __SSPM_IPI_MBOX_H__
@@ -19,6 +11,31 @@
 #include <linux/semaphore.h>
 #include <linux/completion.h>
 #include <linux/mutex.h>
+
+#define IPI_MBOX_TOTAL  4
+
+#define IPI_MBOX0_64D   0
+#define IPI_MBOX1_64D   0
+#define IPI_MBOX2_64D   0
+#define IPI_MBOX3_64D   0
+#define IPI_MBOX4_64D   0
+#define IPI_MBOX_MODE   ((IPI_MBOX4_64D<<4)|(IPI_MBOX3_64D<<3)| \
+			(IPI_MBOX2_64D<<2)|(IPI_MBOX1_64D<<1)| \
+			IPI_MBOX0_64D)
+
+#define IPI_MBOX0_SLOTS ((IPI_MBOX0_64D+1)*32)
+#define IPI_MBOX1_SLOTS ((IPI_MBOX1_64D+1)*32)
+#define IPI_MBOX2_SLOTS ((IPI_MBOX2_64D+1)*32)
+#define IPI_MBOX3_SLOTS ((IPI_MBOX3_64D+1)*32)
+#define IPI_MBOX4_SLOTS ((IPI_MBOX4_64D+1)*32)
+
+#define TOTAL_SEND_PIN    12
+#define TOTAL_RECV_PIN     4
+
+extern struct _mbox_info *mbox_table;
+extern struct _pin_send  *send_pintable;
+extern struct _pin_recv  *recv_pintable;
+extern char *(*pin_name);
 
 extern struct completion sema_ipi_task[];
 
@@ -68,10 +85,15 @@ struct _mbox_info {
 #define IPI_DATA_RETURN 1
 #define IPI_DATA_NONE	0
 
-#define IPI_LOCK_ORIGNAL	0x1
+#define IPI_LOCK_ORIGINAL	0x1
 #define IPI_LOCK_NEW		0x2
 #define IPI_LOCK_CHANGE		0x4
 
 __weak void sspm_ipi_timeout_cb(int ipi_id) {}
+
+extern struct _mbox_info *mbox_table;
+extern struct _pin_send *send_pintable;
+extern struct _pin_recv *recv_pintable;
+extern char *(*pin_name);
 
 #endif /* __SSPM_IPI_MBOX_H__ */

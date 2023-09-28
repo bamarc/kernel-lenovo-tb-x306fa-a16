@@ -1,68 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
-#ifndef EARLY_PORTING_MIGRATION
-#define CMDQ_MDP_MET_STATUS
-#define CMDQ_MET_READY
-#endif
 
 #include "cmdq_core.h"
+#include "cmdq_virtual.h"
+#include "cmdq_reg.h"
+#include "cmdq_struct.h"
 #include "cmdq_device.h"
 #include "cmdq_record.h"
-#include "cmdq_reg.h"
 #include "cmdq_sec.h"
-#include "cmdq_struct.h"
-#include "cmdq_virtual.h"
 #ifdef CMDQ_PROFILE_MMP
 #include "cmdq_mmp.h"
 #endif
-#include <linux/atomic.h>
+#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/uaccess.h>
+#include <linux/sched.h>
 #include <linux/dma-mapping.h>
 #include <linux/errno.h>
-#include <linux/ftrace.h>
-#include <linux/kernel.h>
-#include <linux/memory.h>
-#include <linux/module.h>
-#include <linux/mutex.h>
-#include <linux/sched.h>
-#include <linux/memblock.h>
-#include <linux/slab.h>
 #include <linux/spinlock.h>
-#include <linux/uaccess.h>
+#include <linux/mutex.h>
 #include <linux/vmalloc.h>
+#include <linux/atomic.h>
+#include <linux/slab.h>
 #include <linux/workqueue.h>
+#include <linux/memblock.h>
+#include <linux/memory.h>
+#include <linux/ftrace.h>
+#include <sched/sched.h>
+
+
 #ifdef CMDQ_MET_READY
-#include <mt-plat/met_drv.h>
+#include <linux/met_drv.h>
 #endif
-#include <linux/kthread.h>
 #include <linux/seq_file.h>
+#include <linux/kthread.h>
 #ifdef CMDQ_OF_SUPPORT
 #define MMSYS_CONFIG_BASE cmdq_dev_get_module_base_VA_MMSYS_CONFIG()
 #else
-#include "ddp_reg.h"
-#include <mach/mt_irq.h>
 #include <mach/mt_reg_base.h>
+#include <mach/mt_irq.h>
+#include "ddp_reg.h"
 #endif
-#if !defined(EARLY_PORTING_MIGRATION) && defined(CONFIG_MTK_CMDQ_TAB)
-#include <mt-plat/mt_lpae.h>
-#endif
+/* #include <mt-plat/mtk_lpae.h> */
+
 
 /* #define CMDQ_PROFILE_COMMAND_TRIGGER_LOOP */
 /* #define CMDQ_APPEND_WITHOUT_SUSPEND */
 /* #define CMDQ_ENABLE_BUS_ULTRA */
 
-#define CMDQ_GET_COOKIE_CNT(thread)                                            \
+#define CMDQ_GET_COOKIE_CNT(thread) \
 	(CMDQ_REG_GET32(CMDQ_THR_EXEC_CNT(thread)) & CMDQ_MAX_COOKIE_VALUE)
-#define CMDQ_SYNC_TOKEN_APPEND_THR(id) (CMDQ_SYNC_TOKEN_APPEND_THR0 + id)
+#define CMDQ_SYNC_TOKEN_APPEND_THR(id)     (CMDQ_SYNC_TOKEN_APPEND_THR0 + id)
 
 /* use mutex because we don't access task list in IRQ */
 /* and we may allocate memory when create list items */
@@ -77,15 +67,12 @@ static DEFINE_MUTEX(gCmdqNotifyLoopMutex);
 #endif
 
 /* t-base(secure OS) doesn't allow entry secure world in ISR context, */
-/* but M4U has to restore lab0 register in secure world when enable lab 0 first
- * time.
- */
-/* HACK: use m4u_larb0_enable() to lab0 on/off to ensure larb0 restore and clock
- * on/off sequence
- */
-/* HACK: use gCmdqClockMutex to ensure acquire/release thread and enable/disable
- * clock sequence
- */
+/* but M4U has to restore lab0 register in */
+/* secure world when enable lab 0 first time. */
+/* HACK: use m4u_larb0_enable() to lab0 on/off to */
+/* ensure larb0 restore and clock on/off sequence */
+/* HACK: use gCmdqClockMutex to ensure acquire/release */
+/* thread and enable/disable clock sequence */
 static DEFINE_MUTEX(gCmdqClockMutex);
 
 /* These may access in IRQ so use spin lock. */
@@ -98,21 +85,15 @@ static DEFINE_SPINLOCK(gCmdqRecordLock);
 static DEFINE_MUTEX(gCmdqResourceMutex);
 
 /* The main context structure */
-static wait_queue_head_t
-	gCmdWaitQueue[CMDQ_MAX_THREAD_COUNT]; /* task done notification */
-static wait_queue_head_t
-	gCmdqThreadDispatchQueue; /* thread acquire notification */
+/* task done notification */
+static wait_queue_head_t gCmdWaitQueue[CMDQ_MAX_THREAD_COUNT];
+/* thread acquire notification */
+static wait_queue_head_t gCmdqThreadDispatchQueue;
 
 static struct ContextStruct gCmdqContext;
 static struct CmdqCBkStruct gCmdqGroupCallback[CMDQ_MAX_GROUP_COUNT];
 static struct CmdqDebugCBkStruct gCmdqDebugCallback;
 static struct cmdq_dts_setting g_dts_setting;
-
-#ifdef CONFIG_MTK_CMDQ_TAB
-static atomic_t gSuspendPlace;
-static CMDQ_TIME Thread8Suspend;
-static CMDQ_TIME Thread8Resume;
-#endif
 
 #ifdef CMDQ_DUMP_FIRSTERROR
 struct DumpFirstErrorStruct gCmdqFirstError;
@@ -123,26 +104,30 @@ static struct DumpCommandBufferStruct gCmdqBufferDump;
 static bool g_cmdq_consume_again;
 
 /* use to generate [CMDQ_ENGINE_ENUM_id and name] mapping for status print */
-#define CMDQ_FOREACH_MODULE_PRINT(ACTION)                                      \
-	{                                                                      \
-		ACTION(CMDQ_ENG_ISP_IMGI, ISP_IMGI)                            \
-		ACTION(CMDQ_ENG_MDP_RDMA0, MDP_RDMA0)                          \
-		ACTION(CMDQ_ENG_MDP_RDMA1, MDP_RDMA1)                          \
-		ACTION(CMDQ_ENG_MDP_RSZ0, MDP_RSZ0)                            \
-		ACTION(CMDQ_ENG_MDP_RSZ1, MDP_RSZ1)                            \
-		ACTION(CMDQ_ENG_MDP_RSZ2, MDP_RSZ2)                            \
-		ACTION(CMDQ_ENG_MDP_TDSHP0, MDP_TDSHP0)                        \
-		ACTION(CMDQ_ENG_MDP_TDSHP1, MDP_TDSHP1)                        \
-		ACTION(CMDQ_ENG_MDP_COLOR0, MDP_COLOR0)                        \
-		ACTION(CMDQ_ENG_MDP_WROT0, MDP_WROT0)                          \
-		ACTION(CMDQ_ENG_MDP_WROT1, MDP_WROT1)                          \
-		ACTION(CMDQ_ENG_MDP_WDMA, MDP_WDMA)                            \
-	}
+#define CMDQ_FOREACH_MODULE_PRINT(ACTION)\
+{		\
+ACTION(CMDQ_ENG_ISP_IMGI,   ISP_IMGI)	\
+ACTION(CMDQ_ENG_MDP_RDMA0,  MDP_RDMA0)	\
+ACTION(CMDQ_ENG_MDP_RDMA1,  MDP_RDMA1)	\
+ACTION(CMDQ_ENG_MDP_RSZ0,   MDP_RSZ0)	\
+ACTION(CMDQ_ENG_MDP_RSZ1,   MDP_RSZ1)	\
+ACTION(CMDQ_ENG_MDP_RSZ2,   MDP_RSZ2)	\
+ACTION(CMDQ_ENG_MDP_TDSHP0, MDP_TDSHP0)	\
+ACTION(CMDQ_ENG_MDP_TDSHP1, MDP_TDSHP1)	\
+ACTION(CMDQ_ENG_MDP_COLOR0, MDP_COLOR0) \
+ACTION(CMDQ_ENG_MDP_WROT0,  MDP_WROT0)	\
+ACTION(CMDQ_ENG_MDP_WROT1,  MDP_WROT1)	\
+ACTION(CMDQ_ENG_MDP_WDMA,   MDP_WDMA)	\
+}
 
 static const uint64_t gCmdqEngineGroupBits[CMDQ_MAX_GROUP_COUNT] = {
-	CMDQ_ENG_ISP_GROUP_BITS,  CMDQ_ENG_MDP_GROUP_BITS,
-	CMDQ_ENG_DISP_GROUP_BITS, CMDQ_ENG_JPEG_GROUP_BITS,
-	CMDQ_ENG_VENC_GROUP_BITS, CMDQ_ENG_DPE_GROUP_BITS};
+	CMDQ_ENG_ISP_GROUP_BITS,
+	CMDQ_ENG_MDP_GROUP_BITS,
+	CMDQ_ENG_DISP_GROUP_BITS,
+	CMDQ_ENG_JPEG_GROUP_BITS,
+	CMDQ_ENG_VENC_GROUP_BITS,
+	CMDQ_ENG_DPE_GROUP_BITS
+};
 
 static struct cmdqDTSDataStruct gCmdqDtsData;
 
@@ -151,12 +136,14 @@ static DEFINE_SPINLOCK(gCmdqMemMonitorLock);
 static struct MemRecordStruct g_cmdq_mem_records[9];
 static struct MemMonitorStruct g_cmdq_mem_monitor;
 
+static struct StressContextStruct gStressContext;
+
 uint32_t cmdq_core_max_task_in_thread(int32_t thread)
 {
 	int32_t maxTaskNUM = CMDQ_MAX_TASK_IN_THREAD;
 
 #ifdef CMDQ_SECURE_PATH_SUPPORT
-	if (true == cmdq_get_func()->isSecureThread(thread))
+	if (cmdq_get_func()->isSecureThread(thread) == true)
 		maxTaskNUM = CMDQ_MAX_TASK_IN_SECURE_THREAD;
 #endif
 	return maxTaskNUM;
@@ -172,34 +159,26 @@ int32_t cmdq_core_suspend_HW_thread(int32_t thread, uint32_t lineNum)
 		return -EFAULT;
 	}
 
-#ifdef CONFIG_MTK_CMDQ_TAB
-	if (thread == 8) {
-		atomic_set(&gSuspendPlace, lineNum);
-		Thread8Suspend = sched_clock();
-	}
-#endif
-
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_suspend, MMProfileFlagPulse,
-		      thread, lineNum);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_suspend,
+		MMPROFILE_FLAG_PULSE, thread, lineNum);
 	/* write suspend bit */
 	CMDQ_REG_SET32(CMDQ_THR_SUSPEND_TASK(thread), 0x01);
 
 	/* check if the thread is already disabled. */
-	/* if already disabled, treat as suspend successful but print error log
-	 */
+	/* if already disabled, treat as suspend */
+	/* successful but print error log */
 	enabled = CMDQ_REG_GET32(CMDQ_THR_ENABLE_TASK(thread));
-	if (0 == (0x01 & enabled)) {
-		CMDQ_LOG(
-			"[WARNING] thread %d suspend not effective, enable=%d\n",
+	if ((0x01 & enabled) == 0) {
+		CMDQ_LOG("thread %d suspend not effective, enable=%d\n",
 			thread, enabled);
 		return 0;
 	}
 
 	loop = 0;
-	while (0x0 == (CMDQ_REG_GET32(CMDQ_THR_CURR_STATUS(thread)) & 0x2)) {
+	while ((CMDQ_REG_GET32(CMDQ_THR_CURR_STATUS(thread)) & 0x2) == 0x0) {
 		if (loop > CMDQ_MAX_LOOP_COUNT) {
 			CMDQ_AEE("CMDQ", "Suspend HW thread %d failed\n",
-				 thread);
+				thread);
 			return -EFAULT;
 		}
 		loop++;
@@ -219,12 +198,8 @@ static inline void cmdq_core_resume_HW_thread(int32_t thread)
 #endif
 	/* make sure instructions are really in DRAM */
 	smp_mb();
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_resume, MMProfileFlagPulse,
-		      thread, __LINE__);
-#ifdef CONFIG_MTK_CMDQ_TAB
-	if (thread == 8)
-		Thread8Resume = sched_clock();
-#endif
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_resume,
+		MMPROFILE_FLAG_PULSE, thread, __LINE__);
 	CMDQ_REG_SET32(CMDQ_THR_SUSPEND_TASK(thread), 0x00);
 }
 
@@ -265,13 +240,13 @@ void cmdq_core_unlock_resource(struct work_struct *workItem)
 	int32_t status = 0;
 
 	delayedWorkItem = container_of(workItem, struct delayed_work, work);
-	pResource = container_of(delayedWorkItem, struct ResourceUnitStruct,
-				 delayCheckWork);
+	pResource = container_of(delayedWorkItem,
+		struct ResourceUnitStruct, delayCheckWork);
 
 	mutex_lock(&gCmdqResourceMutex);
 
 	CMDQ_MSG("[Res] unlock resource with engine: 0x%016llx\n",
-		 pResource->engine);
+		pResource->engine);
 	if (pResource->used && pResource->delaying) {
 		pResource->unlock = sched_clock();
 		pResource->used = false;
@@ -280,17 +255,19 @@ void cmdq_core_unlock_resource(struct work_struct *workItem)
 		if (pResource->availableCB == NULL) {
 			/* print error message */
 			CMDQ_LOG("[Res]: available CB func is NULL, event:%d\n",
-				 pResource->lockEvent);
+				pResource->lockEvent);
 		} else {
+			CmdqResourceAvailableCB cb_func =
+				pResource->availableCB;
+
 			/* before call callback, release lock at first */
 			mutex_unlock(&gCmdqResourceMutex);
-			status = pResource->availableCB(pResource->lockEvent);
+			status = cb_func(pResource->lockEvent);
 			mutex_lock(&gCmdqResourceMutex);
 
 			if (status < 0) {
 				/* Error status print */
-				CMDQ_ERR(
-					"[Res]: available CB (%d) return fail:%d\n",
+				CMDQ_ERR("[Res]: avail CB(%d)return fail:%d\n",
 					pResource->lockEvent, status);
 			}
 		}
@@ -308,17 +285,17 @@ void cmdq_core_init_resource(uint32_t engineFlag,
 		pResource->engine = (1LL << engineFlag);
 		pResource->lockEvent = resourceEvent;
 		INIT_DELAYED_WORK(&pResource->delayCheckWork,
-				  cmdq_core_unlock_resource);
+			cmdq_core_unlock_resource);
 		INIT_LIST_HEAD(&(pResource->listEntry));
 		list_add_tail(&(pResource->listEntry),
-			      &gCmdqContext.resourceList);
+			&gCmdqContext.resourceList);
 	}
 }
 
 /* engineFlag: task original engineFlag */
 /* enginesNotUsed: flag which indicate Not Used engine after release task */
 void cmdq_core_delay_check_unlock(uint64_t engineFlag,
-				  const uint64_t enginesNotUsed)
+	const uint64_t enginesNotUsed)
 {
 	/* Check engine in enginesNotUsed */
 	struct ResourceUnitStruct *pResource = NULL;
@@ -327,19 +304,16 @@ void cmdq_core_delay_check_unlock(uint64_t engineFlag,
 	if (cmdq_core_is_feature_off(CMDQ_FEATURE_SRAM_SHARE))
 		return;
 
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		if (enginesNotUsed & pResource->engine) {
 			mutex_lock(&gCmdqResourceMutex);
 			/* find matched engine become not used*/
 			if (!pResource->used) {
-				/* resource is not used but we got engine is
-				 * released!
-				 */
+				/* resource is not used but */
+				/* we got engine is released! */
 				/* log as error and still continue */
-				CMDQ_ERR(
-					"[Res]: resource will delay but not used, engine: 0x%016llx\n",
+				CMDQ_ERR("[Res]:eng delay not use:0x%016llx\n",
 					pResource->engine);
 			}
 
@@ -351,8 +325,8 @@ void cmdq_core_delay_check_unlock(uint64_t engineFlag,
 
 			/* Start a new delay task */
 			queue_delayed_work(gCmdqContext.resourceCheckWQ,
-					   &pResource->delayCheckWork,
-					   CMDQ_DELAY_RELEASE_RESOURCE_MS);
+				&pResource->delayCheckWork,
+				CMDQ_DELAY_RELEASE_RESOURCE_MS);
 			pResource->delay = sched_clock();
 			pResource->delaying = true;
 			mutex_unlock(&gCmdqResourceMutex);
@@ -431,9 +405,9 @@ static bool cmdq_core_is_valid_in_active_list(struct TaskStruct *pTask)
 		}
 
 		if (pTask->taskState == TASK_STATE_IDLE ||
-		    pTask->thread == CMDQ_INVALID_THREAD ||
-		    pTask->pCMDEnd == NULL ||
-		    list_empty(&pTask->cmd_buffer_list)) {
+			pTask->thread == CMDQ_INVALID_THREAD ||
+			pTask->pCMDEnd == NULL ||
+			list_empty(&pTask->cmd_buffer_list)) {
 			/* check CMDQ task's contain */
 			isValid = false;
 		}
@@ -472,16 +446,17 @@ void cmdq_core_dump_mem_monitor(void)
 
 	spin_lock(&gCmdqMemMonitorLock);
 
-	CMDQ_LOG(
-		"[INFO] Max total command size: %zu max physical size: %zu page size: %u(0x%08x)\n",
+	CMDQ_LOG("[INFO] Max total command size: %zu max physical size: %zu\n",
 		g_cmdq_mem_monitor.mem_max_use,
-		g_cmdq_mem_monitor.mem_max_phy_use, (uint32_t)PAGE_SIZE,
-		(uint32_t)PAGE_SIZE);
+		g_cmdq_mem_monitor.mem_max_phy_use);
+	CMDQ_LOG("page size: %u(0x%08x)\n",
+		(uint32_t)PAGE_SIZE, (uint32_t)PAGE_SIZE);
 
 	for (i = 0; i < ARRAY_SIZE(g_cmdq_mem_records); i++) {
 		CMDQ_LOG("[INFO] Size range: %zu to %zu task count: %u\n",
-			 last_range, g_cmdq_mem_records[i].alloc_range,
-			 g_cmdq_mem_records[i].task_count);
+		last_range,
+		g_cmdq_mem_records[i].alloc_range,
+		g_cmdq_mem_records[i].task_count);
 
 		/* store current max as next start range */
 		last_range = g_cmdq_mem_records[i].alloc_range;
@@ -507,9 +482,9 @@ void cmdq_core_monitor_record_alloc(size_t size)
 
 	if (recorded == false) {
 		CMDQ_LOG("[INFO]%s allocated size large than expect: %zu\n",
-			 __func__, size);
-		g_cmdq_mem_records[ARRAY_SIZE(g_cmdq_mem_records) - 1]
-			.task_count += 1;
+			__func__, size);
+		g_cmdq_mem_records[
+			ARRAY_SIZE(g_cmdq_mem_records)-1].task_count += 1;
 	}
 
 	g_cmdq_mem_monitor.mem_phy_current +=
@@ -518,7 +493,7 @@ void cmdq_core_monitor_record_alloc(size_t size)
 	if (g_cmdq_mem_monitor.mem_current > g_cmdq_mem_monitor.mem_max_use)
 		g_cmdq_mem_monitor.mem_max_use = g_cmdq_mem_monitor.mem_current;
 	if (g_cmdq_mem_monitor.mem_phy_current >
-	    g_cmdq_mem_monitor.mem_max_phy_use)
+			g_cmdq_mem_monitor.mem_max_phy_use)
 		g_cmdq_mem_monitor.mem_max_phy_use =
 			g_cmdq_mem_monitor.mem_phy_current;
 
@@ -533,7 +508,7 @@ void cmdq_core_monitor_record_free(size_t size)
 	spin_lock(&gCmdqMemMonitorLock);
 
 	if (g_cmdq_mem_monitor.mem_current > size &&
-	    g_cmdq_mem_monitor.mem_phy_current > used_page_size) {
+		g_cmdq_mem_monitor.mem_phy_current > used_page_size) {
 		g_cmdq_mem_monitor.mem_current -= size;
 		g_cmdq_mem_monitor.mem_phy_current -= used_page_size;
 	} else {
@@ -545,7 +520,8 @@ void cmdq_core_monitor_record_free(size_t size)
 }
 
 void *cmdq_core_alloc_hw_buffer(struct device *dev, size_t size,
-				dma_addr_t *dma_handle, const gfp_t flag)
+	dma_addr_t *dma_handle,
+	const gfp_t flag)
 {
 	void *pVA;
 	dma_addr_t PA;
@@ -559,7 +535,8 @@ void *cmdq_core_alloc_hw_buffer(struct device *dev, size_t size,
 		pVA = dma_alloc_coherent(dev, size, &PA, flag);
 
 		if (pVA != NULL &&
-		    atomic_read(&g_cmdq_mem_monitor.monitor_mem_enable) != 0)
+			atomic_read(&g_cmdq_mem_monitor.monitor_mem_enable)
+				!= 0)
 			cmdq_core_monitor_record_alloc(size);
 
 		CMDQ_PROF_END(current->pid, __func__);
@@ -568,7 +545,7 @@ void *cmdq_core_alloc_hw_buffer(struct device *dev, size_t size,
 	*dma_handle = PA;
 
 	CMDQ_VERBOSE("%s, pVA:0x%p, PA:0x%pa, PAout:0x%pa\n", __func__, pVA,
-		     &PA, &(*dma_handle));
+		&PA, &(*dma_handle));
 
 	return pVA;
 }
@@ -593,16 +570,14 @@ int32_t cmdq_core_set_secure_IRQ_status(uint32_t value)
 		return -EFAULT;
 	}
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase + offset);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase + offset);
 	(*pVA) = value;
 
 	CMDQ_VERBOSE("[shared_IRQ]set raisedIRQ:0x%08x\n", value);
 
 	return 0;
 #else
-	CMDQ_ERR(
-		"func:%s failed since CMDQ secure path not support in this proj\n",
-		__func__);
+	CMDQ_ERR("CMDQ secure path not support in this proj\n");
 	return -EFAULT;
 #endif
 }
@@ -620,26 +595,24 @@ int32_t cmdq_core_get_secure_IRQ_status(void)
 		return -EFAULT;
 	}
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase + offset);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase + offset);
 	value = *pVA;
 
 	CMDQ_VERBOSE("[shared_IRQ]IRQ raised:0x%08x\n", value);
 
 	return value;
 #else
-	CMDQ_ERR(
-		"func:%s failed since CMDQ secure path not support in this proj\n",
-		__func__);
+	CMDQ_ERR("CMDQ secure path not support in this proj\n");
 	return -EFAULT;
 #endif
 }
 
 int32_t cmdq_core_set_secure_thread_exec_counter(const int32_t thread,
-						 const uint32_t cookie)
+	const uint32_t cookie)
 {
 #ifdef CMDQ_SECURE_PATH_SUPPORT
-	const uint32_t offset =
-		CMDQ_SEC_SHARED_THR_CNT_OFFSET + thread * sizeof(uint32_t);
+	const uint32_t offset = CMDQ_SEC_SHARED_THR_CNT_OFFSET +
+		thread * sizeof(uint32_t);
 	uint32_t *pVA = NULL;
 
 	if (cmdq_get_func()->isSecureThread(thread) == false) {
@@ -652,16 +625,14 @@ int32_t cmdq_core_set_secure_thread_exec_counter(const int32_t thread,
 		return -EFAULT;
 	}
 
-	CMDQ_MSG("[shared_cookie] set thread %d CNT(%p) to %d\n", thread, pVA,
-		 cookie);
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase + offset);
+	CMDQ_MSG("[shared_cookie] set thread %d CNT(%p) to %d\n",
+		thread, pVA, cookie);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase + offset);
 	(*pVA) = cookie;
 
 	return 0;
 #else
-	CMDQ_ERR(
-		"func:%s failed since CMDQ secure path not support in this proj\n",
-		__func__);
+	CMDQ_ERR("CMDQ secure path not support in this proj\n");
 	return -EFAULT;
 #endif
 }
@@ -669,8 +640,8 @@ int32_t cmdq_core_set_secure_thread_exec_counter(const int32_t thread,
 int32_t cmdq_core_get_secure_thread_exec_counter(const int32_t thread)
 {
 #ifdef CMDQ_SECURE_PATH_SUPPORT
-	const uint32_t offset =
-		CMDQ_SEC_SHARED_THR_CNT_OFFSET + thread * sizeof(uint32_t);
+	const uint32_t offset = CMDQ_SEC_SHARED_THR_CNT_OFFSET +
+		thread * sizeof(uint32_t);
 	uint32_t *pVA;
 	uint32_t value;
 
@@ -684,21 +655,20 @@ int32_t cmdq_core_get_secure_thread_exec_counter(const int32_t thread)
 		return -EFAULT;
 	}
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase + offset);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase + offset);
 	value = *pVA;
 #if defined(CMDQ_SECURE_PATH_NORMAL_IRQ) || defined(CMDQ_SECURE_PATH_HW_LOCK)
 	value = value + 1;
 #endif
 	CMDQ_VERBOSE("[shared_cookie] get thread %d CNT(%p) value is %d\n",
-		     thread, pVA, value);
+		thread, pVA, value);
 
 	return value;
 #else
-	CMDQ_ERR(
-		"func:%s failed since CMDQ secure path not support in this proj\n",
-		__func__);
+	CMDQ_ERR("CMDQ secure path not support in this proj\n");
 	return -EFAULT;
 #endif
+
 }
 
 void cmdq_core_dump_secure_task_status(void)
@@ -715,35 +685,33 @@ void cmdq_core_dump_secure_task_status(void)
 		return;
 	}
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase +
-			   task_va_offset);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase +
+		task_va_offset);
 	va_value_lo = *pVA;
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase +
-			   task_va_offset + sizeof(uint32_t));
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase +
+		task_va_offset + sizeof(uint32_t));
 	va_value_hi = *pVA;
 
-	pVA = (uint32_t *)(gCmdqContext.hSecSharedMem->pVABase +
-			   task_op_offset);
+	pVA = (uint32_t *) (gCmdqContext.hSecSharedMem->pVABase +
+		task_op_offset);
 	op_value = *pVA;
 
-	CMDQ_ERR("[shared_op_status]task VA:0x%04x%04x, op:%d\n", va_value_hi,
-		 va_value_lo, op_value);
+	CMDQ_ERR("[shared_op_status]task VA:0x%04x%04x, op:%d\n",
+		va_value_hi, va_value_lo, op_value);
 #else
-	CMDQ_ERR(
-		"func:%s failed since CMDQ secure path not support in this proj\n",
-		__func__);
+	CMDQ_ERR("CMDQ secure path not support in this proj\n");
 #endif
 }
 
 int32_t cmdq_core_thread_exec_counter(const int32_t thread)
 {
-	return (false == cmdq_get_func()->isSecureThread(thread))
-		       ? (CMDQ_GET_COOKIE_CNT(thread))
-		       : (cmdq_core_get_secure_thread_exec_counter(thread));
+	return (cmdq_get_func()->isSecureThread(thread) == false) ?
+	    (CMDQ_GET_COOKIE_CNT(thread)) :
+	    (cmdq_core_get_secure_thread_exec_counter(thread));
 }
 
-cmdqSecSharedMemoryHandle cmdq_core_get_secure_shared_memory(void)
+struct cmdqSecSharedMemoryStruct *cmdq_core_get_secure_shared_memory(void)
 {
 	return gCmdqContext.hSecSharedMem;
 }
@@ -766,19 +734,19 @@ int32_t cmdq_core_stop_secure_path_notify_thread(void)
 		status = cmdq_task_stop_loop(gCmdqContext.hNotifyLoop);
 		if (status < 0) {
 			CMDQ_ERR("stop notify loop failed, status:%d\n",
-				 status);
+				status);
 			break;
 		}
 
 		/*
-		 * Clear loop handle to in protect to avoid other thread try to
-		 * start notify.
-		 * Destroy task later since vfree inside destroy cannot call
-		 * during spinlock.
+		 * Clear loop handle to in protect to avoid
+		 * other thread try to start notify.
+		 * Destroy task later since vfree inside
+		 * destroy cannot call during spinlock.
 		 */
 		spin_lock_irqsave(&gCmdqExecLock, flags);
-		notify_loop_handle =
-			(struct cmdqRecStruct *)gCmdqContext.hNotifyLoop;
+		notify_loop_handle = (struct cmdqRecStruct *)
+			gCmdqContext.hNotifyLoop;
 		gCmdqContext.hNotifyLoop = NULL;
 		spin_unlock_irqrestore(&gCmdqExecLock, flags);
 		cmdq_task_destroy(notify_loop_handle);
@@ -798,7 +766,7 @@ int32_t cmdq_core_start_secure_path_notify_thread(void)
 {
 #if defined(CMDQ_SECURE_PATH_SUPPORT) && !defined(CMDQ_SECURE_PATH_NORMAL_IRQ)
 	int status = 0;
-	cmdqRecHandle handle;
+	struct cmdqRecStruct *handle;
 	unsigned long flags;
 
 	mutex_lock(&gCmdqNotifyLoopMutex);
@@ -822,13 +790,13 @@ int32_t cmdq_core_start_secure_path_notify_thread(void)
 
 		if (status < 0) {
 			CMDQ_ERR("start notify loop failed, status:%d\n",
-				 status);
+				status);
 			break;
 		}
 
 		/* update notify handle */
 		spin_lock_irqsave(&gCmdqExecLock, flags);
-		gCmdqContext.hNotifyLoop = (CmdqRecLoopHandle *)handle;
+		gCmdqContext.hNotifyLoop = (void *) handle;
 		spin_unlock_irqrestore(&gCmdqExecLock, flags);
 	} while (0);
 	mutex_unlock(&gCmdqNotifyLoopMutex);
@@ -844,13 +812,8 @@ const char *cmdq_core_get_event_name_ENUM(enum CMDQ_EVENT_ENUM event)
 	const char *eventName = "CMDQ_EVENT_UNKNOWN";
 
 #undef DECLARE_CMDQ_EVENT
-#define DECLARE_CMDQ_EVENT(name, val, dts_name)                                \
-	{                                                                      \
-		if (val == event) {                                            \
-			eventName = #name;                                     \
-			break;                                                 \
-		}                                                              \
-	}
+#define DECLARE_CMDQ_EVENT(name, val, dts_name)	\
+	{ if (val == event) { eventName = #name; break; }  }
 	do {
 #include "cmdq_event_common.h"
 	} while (0);
@@ -900,8 +863,8 @@ bool cmdq_core_support_sync_non_suspendable(void)
 #endif
 }
 
-ssize_t cmdqCorePrintLogLevel(struct device *dev, struct device_attribute *attr,
-			      char *buf)
+ssize_t log_level_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
 
@@ -911,14 +874,15 @@ ssize_t cmdqCorePrintLogLevel(struct device *dev, struct device_attribute *attr,
 	return len;
 }
 
-ssize_t cmdqCoreWriteLogLevel(struct device *dev, struct device_attribute *attr,
+ssize_t log_level_store(struct device *dev,
+			      struct device_attribute *attr,
 			      const char *buf, size_t size)
 {
 	int len = 0;
 	int value = 0;
 	int status = 0;
 
-	char textBuf[10] = {0};
+	char textBuf[10] = { 0 };
 
 	do {
 		if (size >= 10) {
@@ -945,8 +909,8 @@ ssize_t cmdqCoreWriteLogLevel(struct device *dev, struct device_attribute *attr,
 	return status;
 }
 
-ssize_t cmdqCorePrintProfileEnable(struct device *dev,
-				   struct device_attribute *attr, char *buf)
+ssize_t profile_enable_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
 	int len = 0;
 
@@ -954,9 +918,10 @@ ssize_t cmdqCorePrintProfileEnable(struct device *dev,
 		len = sprintf(buf, "%d\n", gCmdqContext.enableProfile);
 
 	return len;
+
 }
 
-ssize_t cmdqCoreWriteProfileEnable(struct device *dev,
+ssize_t profile_enable_store(struct device *dev,
 				   struct device_attribute *attr,
 				   const char *buf, size_t size)
 {
@@ -964,7 +929,7 @@ ssize_t cmdqCoreWriteProfileEnable(struct device *dev,
 	int value = 0;
 	int status = 0;
 
-	char textBuf[10] = {0};
+	char textBuf[10] = { 0 };
 
 	do {
 		if (size >= 10) {
@@ -999,61 +964,64 @@ static void cmdq_core_dump_buffer(const struct TaskStruct *pTask)
 {
 	struct CmdBufferStruct *cmd_buffer = NULL;
 
-	list_for_each_entry(cmd_buffer,
-		&pTask->cmd_buffer_list, listEntry)	{
+	list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list, listEntry) {
 		uint32_t last_inst_index =
 			CMDQ_CMD_BUFFER_SIZE / sizeof(uint32_t);
 		uint32_t *va = cmd_buffer->pVABase + last_inst_index - 4;
 
 		if (list_is_last(&cmd_buffer->listEntry,
-				 &pTask->cmd_buffer_list) &&
-		    pTask->pCMDEnd > cmd_buffer->pVABase &&
-		    pTask->pCMDEnd < cmd_buffer->pVABase + last_inst_index &&
-		    va > pTask->pCMDEnd - 3) {
+			&pTask->cmd_buffer_list) &&
+			pTask->pCMDEnd > cmd_buffer->pVABase &&
+			pTask->pCMDEnd <
+				cmd_buffer->pVABase + last_inst_index &&
+			va > pTask->pCMDEnd - 3) {
 			va = pTask->pCMDEnd - 3;
 		}
 
-		CMDQ_ERR(
-			"VABase: 0x%p MVABase: 0x%pa last inst (0x%p): 0x%08x:%08x 0x%08x:%08x\n",
-			cmd_buffer->pVABase, &cmd_buffer->MVABase, va, va[1],
-			va[0], va[3], va[2]);
+		CMDQ_ERR("VABase: 0x%p MVABase: 0x%pa\n",
+			cmd_buffer->pVABase, &cmd_buffer->MVABase);
+		CMDQ_ERR("last inst (0x%p): 0x%08x:%08x 0x%08x:%08x\n",
+			va, va[1], va[0], va[3], va[2]);
 	}
 }
 
 static void cmdq_core_dump_task(const struct TaskStruct *pTask)
 {
-	CMDQ_ERR(
-		"Task: 0x%p, Scenario: %d, State: %d, Priority: %d, Flag: 0x%016llx\n",
-		pTask, pTask->scenario, pTask->taskState, pTask->priority,
-		pTask->engineFlag);
+	CMDQ_ERR("Task: 0x%p, Scenario: %d, State: %d\n",
+	     pTask, pTask->scenario, pTask->taskState);
+	CMDQ_ERR("Priority: %d, Flag: 0x%016llx\n",
+	     pTask->priority, pTask->engineFlag);
 
 	cmdq_core_dump_buffer(pTask);
 
 	/* dump last Inst only when VALID command buffer */
 	/* otherwise data abort is happened */
 	if (!list_empty(&pTask->cmd_buffer_list)) {
-		CMDQ_ERR(
-			"CMDEnd: 0x%p, Command Size: %d, Last Inst: 0x%08x:0x%08x, 0x%08x:0x%08x\n",
-			pTask->pCMDEnd, pTask->commandSize, pTask->pCMDEnd[-3],
-			pTask->pCMDEnd[-2], pTask->pCMDEnd[-1],
+		CMDQ_ERR("CMDEnd: 0x%p, Command Size: %d\n",
+			pTask->pCMDEnd, pTask->commandSize);
+		CMDQ_ERR("Last Inst: 0x%08x:0x%08x, 0x%08x:0x%08x\n",
+			pTask->pCMDEnd[-3],
+			pTask->pCMDEnd[-2],
+			pTask->pCMDEnd[-1],
 			pTask->pCMDEnd[0]);
 	} else {
-		CMDQ_ERR("CMDEnd: 0x%p, Size: %d\n", pTask->pCMDEnd,
-			 pTask->commandSize);
+		CMDQ_ERR("CMDEnd: 0x%p, Size: %d\n",
+			 pTask->pCMDEnd, pTask->commandSize);
 	}
 
-	CMDQ_ERR("Buffer size: %u available size: %u\n", pTask->bufferSize,
-		 pTask->buf_available_size);
+	CMDQ_ERR("Buffer size: %u available size: %u\n",
+		pTask->bufferSize, pTask->buf_available_size);
 
 	CMDQ_ERR("Result buffer va: 0x%p pa: 0x%pa count: %u\n",
-		 pTask->regResults, &pTask->regResultsMVA, pTask->regCount);
+		pTask->regResults, &pTask->regResultsMVA, pTask->regCount);
 
-	CMDQ_ERR(
-		"Reorder: %d, Trigger: %lld, Got IRQ: 0x%llx, Wait: %lld, Finish: %lld\n",
-		pTask->reorder, pTask->trigger, pTask->gotIRQ, pTask->beginWait,
-		pTask->wakedUp);
-	CMDQ_ERR("Caller pid: %d name: %s\n", pTask->callerPid,
-		 pTask->callerName);
+	CMDQ_ERR("Reorder: %d, Trigger: %lld, Got IRQ: 0x%llx\n",
+		pTask->reorder, pTask->trigger,
+		pTask->gotIRQ);
+	CMDQ_ERR("Wait: %lld, Finish: %lld\n",
+		pTask->beginWait, pTask->wakedUp);
+	CMDQ_ERR("Caller pid: %d name: %s\n",
+		pTask->callerPid, pTask->callerName);
 }
 
 void cmdq_core_dump_task_buffer_hex(struct TaskStruct *pTask)
@@ -1067,35 +1035,34 @@ void cmdq_core_dump_task_buffer_hex(struct TaskStruct *pTask)
 
 	list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list, listEntry) {
 		print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 4,
-			       cmd_buffer->pVABase,
-			       list_is_last(&cmd_buffer->listEntry,
-					    &pTask->cmd_buffer_list)
-				       ? CMDQ_CMD_BUFFER_SIZE -
-						 pTask->buf_available_size
-				       : CMDQ_CMD_BUFFER_SIZE,
-			       true);
+			cmd_buffer->pVABase,
+			list_is_last(&cmd_buffer->listEntry,
+			&pTask->cmd_buffer_list) ?
+			CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size :
+			CMDQ_CMD_BUFFER_SIZE,
+			true);
 	}
 }
 
-static bool cmdq_core_task_is_buffer_size_valid(const struct TaskStruct *pTask)
+static bool cmdq_core_task_is_buffer_size_valid(
+	const struct TaskStruct *pTask)
 {
 	return (pTask->bufferSize % CMDQ_CMD_BUFFER_SIZE ==
-		(pTask->buf_available_size > 0
-			 ? CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size
-			 : 0));
+		(pTask->buf_available_size > 0 ?
+		CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size : 0));
 }
 
 static uint32_t *cmdq_core_get_pc(const struct TaskStruct *pTask,
-				  uint32_t thread, uint32_t insts[4])
+	uint32_t thread, uint32_t insts[4])
 {
 	long currPC = 0L;
 	uint8_t *inst_ptr = NULL;
 	struct CmdBufferStruct *cmd_buffer = NULL;
 
-	if (unlikely(pTask == NULL || list_empty(&pTask->cmd_buffer_list) ||
-		     thread == CMDQ_INVALID_THREAD)) {
-		CMDQ_ERR(
-			"get pc failed since invalid param, pTask:0x%p, thread:%d\n",
+	if (unlikely(pTask == NULL ||
+		list_empty(&pTask->cmd_buffer_list) ||
+		thread == CMDQ_INVALID_THREAD)) {
+		CMDQ_ERR("get pc failed, pTask:0x%p, thread:%d\n",
 			pTask, thread);
 		return NULL;
 	}
@@ -1104,12 +1071,11 @@ static uint32_t *cmdq_core_get_pc(const struct TaskStruct *pTask,
 	insts[3] = 0;
 
 	currPC = CMDQ_AREG_TO_PHYS(CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
-	list_for_each_entry(cmd_buffer,
-		&pTask->cmd_buffer_list, listEntry)	{
+	list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list, listEntry) {
 		if (currPC >= cmd_buffer->MVABase &&
-		    currPC < cmd_buffer->MVABase + CMDQ_CMD_BUFFER_SIZE) {
-			inst_ptr = (uint8_t *)cmd_buffer->pVABase +
-				   (currPC - cmd_buffer->MVABase);
+			currPC < cmd_buffer->MVABase + CMDQ_CMD_BUFFER_SIZE) {
+			inst_ptr = (uint8_t *) cmd_buffer->pVABase +
+				(currPC - cmd_buffer->MVABase);
 		}
 	}
 
@@ -1118,23 +1084,27 @@ static uint32_t *cmdq_core_get_pc(const struct TaskStruct *pTask,
 		insts[3] = CMDQ_REG_GET32(inst_ptr + 4);
 	}
 
-	return (uint32_t *)inst_ptr;
+	return (uint32_t *) inst_ptr;
 }
 
 static bool cmdq_core_task_is_valid_pa(const struct TaskStruct *pTask,
-				       dma_addr_t pa)
+	dma_addr_t pa)
 {
 	struct CmdBufferStruct *entry = NULL;
 	long task_pa = 0;
 
+	/* check if pc stay at end */
+	if (CMDQ_IS_END_ADDR(pa) && pTask->pCMDEnd &&
+		CMDQ_IS_END_ADDR(pTask->pCMDEnd[-1]))
+		return true;
+
 	list_for_each_entry(entry, &pTask->cmd_buffer_list, listEntry) {
 		task_pa = (long)entry->MVABase;
-		if (pa >= task_pa &&
-		    pa <= task_pa + (list_is_last(&entry->listEntry,
-						  &pTask->cmd_buffer_list)
-					     ? CMDQ_CMD_BUFFER_SIZE -
-						       pTask->buf_available_size
-					     : CMDQ_CMD_BUFFER_SIZE)) {
+		if (pa >= task_pa && pa < task_pa +
+			(list_is_last(&entry->listEntry,
+				&pTask->cmd_buffer_list) ?
+			CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size :
+			CMDQ_CMD_BUFFER_SIZE)) {
 			return true;
 		}
 	}
@@ -1149,21 +1119,20 @@ static dma_addr_t cmdq_core_task_get_eoc_pa(struct TaskStruct *pTask)
 		return 0;
 
 	/* Last buffer contains at least 2 instruction, offset directly. */
-	entry = list_last_entry(&pTask->cmd_buffer_list, struct CmdBufferStruct,
-				listEntry);
+	entry = list_last_entry(&pTask->cmd_buffer_list,
+		struct CmdBufferStruct, listEntry);
 	return entry->MVABase + CMDQ_CMD_BUFFER_SIZE -
-	       pTask->buf_available_size - 2 * CMDQ_INST_SIZE;
+		pTask->buf_available_size - 2 * CMDQ_INST_SIZE;
 }
 
 void cmdq_core_get_task_first_buffer(struct TaskStruct *pTask,
-				     uint32_t **va_ptr, dma_addr_t *pa_handle)
+			uint32_t **va_ptr, dma_addr_t *pa_handle)
 {
 	struct CmdBufferStruct *cmd_buffer = NULL;
 
 	if (!list_empty(&pTask->cmd_buffer_list)) {
-		cmd_buffer =
-			list_first_entry(&pTask->cmd_buffer_list,
-					 struct CmdBufferStruct, listEntry);
+		cmd_buffer = list_first_entry(&pTask->cmd_buffer_list,
+				struct CmdBufferStruct, listEntry);
 		*va_ptr = cmd_buffer->pVABase;
 		*pa_handle = cmd_buffer->MVABase;
 	} else {
@@ -1179,7 +1148,7 @@ static dma_addr_t cmdq_core_task_get_first_pa(struct TaskStruct *pTask)
 	if (list_empty(&pTask->cmd_buffer_list))
 		return 0;
 	entry = list_first_entry(&pTask->cmd_buffer_list,
-				 struct CmdBufferStruct, listEntry);
+		struct CmdBufferStruct, listEntry);
 	return entry->MVABase;
 }
 
@@ -1190,7 +1159,7 @@ static uint32_t *cmdq_core_task_get_first_va(const struct TaskStruct *pTask)
 	if (list_empty(&pTask->cmd_buffer_list))
 		return NULL;
 	entry = list_first_entry(&pTask->cmd_buffer_list,
-				 struct CmdBufferStruct, listEntry);
+		struct CmdBufferStruct, listEntry);
 	return entry->pVABase;
 }
 
@@ -1200,8 +1169,8 @@ static dma_addr_t cmdq_core_task_get_last_pa(struct TaskStruct *pTask)
 
 	if (list_empty(&pTask->cmd_buffer_list))
 		return 0;
-	entry = list_last_entry(&pTask->cmd_buffer_list, struct CmdBufferStruct,
-				listEntry);
+	entry = list_last_entry(&pTask->cmd_buffer_list,
+		struct CmdBufferStruct, listEntry);
 	return entry->MVABase;
 }
 
@@ -1211,8 +1180,8 @@ static uint32_t *cmdq_core_task_get_last_va(struct TaskStruct *pTask)
 
 	if (list_empty(&pTask->cmd_buffer_list))
 		return NULL;
-	entry = list_last_entry(&pTask->cmd_buffer_list, struct CmdBufferStruct,
-				listEntry);
+	entry = list_last_entry(&pTask->cmd_buffer_list,
+		struct CmdBufferStruct, listEntry);
 	return entry->pVABase;
 }
 
@@ -1227,13 +1196,12 @@ void cmdq_core_dump_tasks_info(void)
 
 	CMDQ_ERR("========= Active List Task Dump =========\n");
 	index = 0;
-	list_for_each(p, &gCmdqContext.taskActiveList)
-	{
+	list_for_each(p, &gCmdqContext.taskActiveList) {
 		pTask = list_entry(p, struct TaskStruct, listEntry);
-		CMDQ_ERR(
-			"Task(%d) 0x%p, Pid: %d, Name: %s, Scenario: %d, engineFlag: 0x%llx\n",
-			index, pTask, pTask->callerPid, pTask->callerName,
-			pTask->scenario, pTask->engineFlag);
+		CMDQ_ERR("Task(%d) 0x%p, Pid: %d, Name: %s\n",
+			   index, pTask, pTask->callerPid, pTask->callerName);
+		CMDQ_ERR("Scenario: %d, engineFlag: 0x%llx\n",
+			   pTask->scenario, pTask->engineFlag);
 		++index;
 	}
 	CMDQ_ERR("====== Total %d in Active Task =======\n", index);
@@ -1241,10 +1209,8 @@ void cmdq_core_dump_tasks_info(void)
 	/* mutex_unlock(&gCmdqTaskMutex); */
 }
 
-int cmdq_core_print_profile_marker(
-	const struct RecordStruct *pRecord,
-	char *_buf,
-	int bufLen)
+int cmdq_core_print_profile_marker(const struct RecordStruct *pRecord,
+	char *_buf, int bufLen)
 {
 	int length = 0;
 
@@ -1260,8 +1226,8 @@ int cmdq_core_print_profile_marker(
 		profileMarkerCount = CMDQ_MAX_PROFILE_MARKER_IN_TASK;
 
 	for (i = 0; i < profileMarkerCount; i++) {
-		length = snprintf(buf, bufLen, ",P%d,%s,%lld", i,
-				  pRecord->profileMarkerTag[i],
+		length = snprintf(buf, bufLen, ",P%d,%s,%lld",
+				  i, pRecord->profileMarkerTag[i],
 				  pRecord->profileMarkerTimeNS[i]);
 		bufLen -= length;
 		buf += length;
@@ -1279,11 +1245,11 @@ int cmdq_core_print_profile_marker(
 	return length;
 }
 
-static int cmdq_core_print_record(const struct RecordStruct *pRecord, int index,
-				  char *_buf, int bufLen)
+static int cmdq_core_print_record(const struct RecordStruct *pRecord,
+	int index, char *_buf, int bufLen)
 {
 	int length = 0;
-	char *unit[5] = {"ms", "ms", "ms", "ms", "ms"};
+	char *unit[5] = { "ms", "ms", "ms", "ms", "ms" };
 	int32_t IRQTime;
 	int32_t execTime;
 	int32_t beginWaitTime;
@@ -1305,58 +1271,71 @@ static int cmdq_core_print_record(const struct RecordStruct *pRecord, int index,
 	unit[4] = "ms";
 	CMDQ_GET_TIME_IN_MS(pRecord->submit, pRecord->done, totalTime);
 	CMDQ_GET_TIME_IN_MS(pRecord->submit, pRecord->trigger,
-			    acquireThreadTime);
+		acquireThreadTime);
 	CMDQ_GET_TIME_IN_MS(pRecord->submit, pRecord->beginWait, beginWaitTime);
 	CMDQ_GET_TIME_IN_MS(pRecord->trigger, pRecord->gotIRQ, IRQTime);
 	CMDQ_GET_TIME_IN_MS(pRecord->trigger, pRecord->wakedUp, execTime);
 
 	/* detect us interval */
 	if (acquireThreadTime == 0) {
-		CMDQ_GET_TIME_IN_US_PART(pRecord->submit, pRecord->trigger,
-					 acquireThreadTime);
+		CMDQ_GET_TIME_IN_US_PART(pRecord->submit,
+			pRecord->trigger, acquireThreadTime);
 		unit[0] = "us";
 	}
 	if (IRQTime == 0) {
-		CMDQ_GET_TIME_IN_US_PART(pRecord->trigger, pRecord->gotIRQ,
-					 IRQTime);
+		CMDQ_GET_TIME_IN_US_PART(pRecord->trigger,
+			pRecord->gotIRQ, IRQTime);
 		unit[1] = "us";
 	}
 	if (beginWaitTime == 0) {
-		CMDQ_GET_TIME_IN_US_PART(pRecord->submit, pRecord->beginWait,
-					 beginWaitTime);
+		CMDQ_GET_TIME_IN_US_PART(pRecord->submit,
+			pRecord->beginWait, beginWaitTime);
 		unit[2] = "us";
 	}
 	if (execTime == 0) {
-		CMDQ_GET_TIME_IN_US_PART(pRecord->trigger, pRecord->wakedUp,
-					 execTime);
+		CMDQ_GET_TIME_IN_US_PART(pRecord->trigger,
+			pRecord->wakedUp, execTime);
 		unit[3] = "us";
 	}
 	if (totalTime == 0) {
-		CMDQ_GET_TIME_IN_US_PART(pRecord->submit, pRecord->done,
-					 totalTime);
+		CMDQ_GET_TIME_IN_US_PART(pRecord->submit,
+			pRecord->done, totalTime);
 		unit[4] = "us";
 	}
 
 	/* pRecord->priority for task priority */
 	/* when pRecord->is_secure is 0 for secure task */
-	length = snprintf(
-		buf, bufLen,
-		"%4d,(%5d, %2d, 0x%012llx, %2d, %d, %d),(%02d, %02d),(%5dns , %lld, %lld),",
-		index, pRecord->user, pRecord->scenario, pRecord->engineFlag,
-		pRecord->priority, pRecord->is_secure, pRecord->size,
-		pRecord->thread, cmdq_get_func()->priority(pRecord->scenario),
-		pRecord->writeTimeNS, pRecord->writeTimeNSBegin,
-		pRecord->writeTimeNSEnd);
+	length = snprintf(buf, bufLen,
+			"%4d,(%5d, %2d, 0x%012llx, %2d, %d, %d),",
+			index, pRecord->user, pRecord->scenario,
+			pRecord->engineFlag,
+			pRecord->priority, pRecord->is_secure, pRecord->size);
 	bufLen -= length;
 	buf += length;
 
-	length = snprintf(
-		buf, bufLen,
-		"(%5llu.%06lu, %4d%s, %4d%s, %4d%s, %4d%s, (%dus, %dus, %dus)),%4d%s",
-		submitTimeSec, rem_nsec / 1000, acquireThreadTime, unit[0],
-		IRQTime, unit[1], beginWaitTime, unit[2], execTime, unit[3],
-		pRecord->durAlloc, pRecord->durReclaim, pRecord->durRelease,
-		totalTime, unit[4]);
+	length = snprintf(buf, bufLen,
+			"(%02d, %02d),(%5dns , %lld, %lld),",
+			pRecord->thread,
+			cmdq_get_func()->priority(pRecord->scenario),
+			pRecord->writeTimeNS, pRecord->writeTimeNSBegin,
+			pRecord->writeTimeNSEnd);
+	bufLen -= length;
+	buf += length;
+
+	length = snprintf(buf, bufLen,
+			"(%5llu.%06lu, %4d%s, %4d%s, %4d%s, %4d%s,",
+			submitTimeSec, rem_nsec / 1000,
+			acquireThreadTime, unit[0],
+			IRQTime, unit[1], beginWaitTime, unit[2],
+			execTime, unit[3]);
+	bufLen -= length;
+	buf += length;
+
+	length = snprintf(buf, bufLen,
+			" (%dus, %dus, %dus)),%4d%s",
+			pRecord->durAlloc, pRecord->durReclaim,
+			pRecord->durRelease,
+			totalTime, unit[4]);
 	bufLen -= length;
 	buf += length;
 
@@ -1374,7 +1353,7 @@ int cmdqCorePrintRecordSeq(struct seq_file *m, void *v)
 	int32_t index;
 	int32_t numRec;
 	struct RecordStruct record;
-	char msg[160] = {0};
+	char msg[160] = { 0 };
 
 	/* we try to minimize time spent in spin lock */
 	/* since record is an array so it is okay to */
@@ -1424,14 +1403,16 @@ int cmdqCorePrintStatusSeq(struct seq_file *m, void *v)
 	int32_t index = 0;
 	int32_t inner = 0;
 	int listIdx = 0;
-	const struct list_head *lists[] = {&gCmdqContext.taskFreeList,
-					   &gCmdqContext.taskActiveList,
-					   &gCmdqContext.taskWaitList};
+	const struct list_head *lists[] = {
+		&gCmdqContext.taskFreeList,
+		&gCmdqContext.taskActiveList,
+		&gCmdqContext.taskWaitList
+	};
 	uint32_t *pcVA = NULL;
-	uint32_t insts[4] = {0};
-	char parsedInstruction[128] = {0};
+	uint32_t insts[4] = { 0 };
+	char parsedInstruction[128] = { 0 };
 
-	static const char *const listNames[] = {"Free", "Active", "Wait"};
+	static const char *const listNames[] = { "Free", "Active", "Wait" };
 
 	const enum CMDQ_ENG_ENUM engines[] =
 		CMDQ_FOREACH_MODULE_PRINT(GENERATE_ENUM);
@@ -1450,23 +1431,22 @@ int cmdqCorePrintStatusSeq(struct seq_file *m, void *v)
 		struct tm nowTM;
 
 		time_to_tm(gCmdqFirstError.savetv.tv_sec,
-			   sys_tz.tz_minuteswest * 60, &nowTM);
-		seq_puts(
-			m,
-			"================= [CMDQ] Dump first error ================\n");
-		seq_printf(m, "kernel time:[%5llu.%06lu],", saveTimeSec,
-			   rem_nsec / 1000);
+			sys_tz.tz_minuteswest * 60, &nowTM);
+		seq_puts(m, "========= [CMDQ] Dump first error ===\n");
+		seq_printf(m, "kernel time:[%5llu.%06lu],",
+			saveTimeSec, rem_nsec / 1000);
 		seq_printf(m,
-			   " UTC time:[%04ld-%02d-%02d %02d:%02d:%02d.%06ld],",
-			   (nowTM.tm_year + 1900), (nowTM.tm_mon + 1),
-			   nowTM.tm_mday, nowTM.tm_hour, nowTM.tm_min,
-			   nowTM.tm_sec, gCmdqFirstError.savetv.tv_usec);
+			" UTC time:[%04ld-%02d-%02d %02d:%02d:%02d.%06ld],",
+			(nowTM.tm_year + 1900), (nowTM.tm_mon + 1),
+			nowTM.tm_mday,
+			nowTM.tm_hour, nowTM.tm_min, nowTM.tm_sec,
+			gCmdqFirstError.savetv.tv_usec);
 		seq_printf(m, " Pid: %d, Name: %s\n", gCmdqFirstError.callerPid,
 			   gCmdqFirstError.callerName);
 		seq_printf(m, "%s", gCmdqFirstError.cmdqString);
 		if (gCmdqFirstError.cmdqMaxSize <= 0)
 			seq_printf(m, "\nWARNING: MAX size: %d is full\n",
-				   CMDQ_MAX_FIRSTERROR);
+				CMDQ_MAX_FIRSTERROR);
 		seq_puts(m, "\n\n");
 	}
 #endif
@@ -1475,84 +1455,78 @@ int cmdqCorePrintStatusSeq(struct seq_file *m, void *v)
 	if (gCmdqBufferDump.count > 0) {
 		int32_t buffer_id;
 
-		seq_puts(
-			m,
-			"================= [CMDQ] Dump Command Buffer =================\n");
+		seq_puts(m, "===== [CMDQ] Dump Command Buffer ============\n");
 		mutex_lock(&gCmdqTaskMutex);
-		for (buffer_id = 0; buffer_id < gCmdqBufferDump.bufferSize;
-		     buffer_id++)
+		for (buffer_id = 0;
+			buffer_id < gCmdqBufferDump.bufferSize; buffer_id++)
 			seq_printf(m, "%c",
-				   gCmdqBufferDump.cmdqString[buffer_id]);
+				gCmdqBufferDump.cmdqString[buffer_id]);
 		mutex_unlock(&gCmdqTaskMutex);
-		seq_puts(
-			m,
-			"\n=============== [CMDQ] Dump Command Buffer END ===============\n\n\n");
+		seq_puts(m, "\n===== [CMDQ] Dump Command Buffer END ===\n\n\n");
 	}
 
 #ifdef CMDQ_PWR_AWARE
-	/* note for constatnt format (without a % substitution), use seq_puts to
-	 * speed up outputs
-	 */
+	/* note for constatnt format (without a % substitution), */
+	/* use seq_puts to speed up outputs */
 	seq_puts(m, "====== Clock Status =======\n");
 	cmdq_get_func()->printStatusSeqClock(m);
 #endif
 
 	seq_puts(m, "====== DMA Mask Status =======\n");
 	seq_printf(m, "dma_set_mask result: %d\n",
-		   cmdq_dev_get_dma_mask_result());
+		cmdq_dev_get_dma_mask_result());
 
 	seq_puts(m, "====== Engine Usage =======\n");
 
-	for (listIdx = 0; listIdx < (ARRAY_SIZE(engines));
-	     ++listIdx) {
+	for (listIdx = 0; listIdx < ARRAY_SIZE(engines); ++listIdx) {
 		pEngine = &gCmdqContext.engine[engines[listIdx]];
 		seq_printf(m, "%s: count %d, owner %d, fail: %d, reset: %d\n",
-			   engineNames[listIdx], pEngine->userCount,
+			   engineNames[listIdx],
+			   pEngine->userCount,
 			   pEngine->currOwner, pEngine->failCount,
 			   pEngine->resetCount);
 	}
 
+
 	mutex_lock(&gCmdqTaskMutex);
 
 	/* print all tasks in both list */
-	for (listIdx = 0; listIdx < (ARRAY_SIZE(lists));
-	     listIdx++) {
+	for (listIdx = 0; listIdx < ARRAY_SIZE(lists); listIdx++) {
 		/* skip FreeTasks by default */
-		if (!cmdq_core_should_print_msg() && 0 == listIdx)
+		if (!cmdq_core_should_print_msg() && listIdx == 0)
 			continue;
 
 		index = 0;
-		list_for_each(p, lists[listIdx])
-		{
+		list_for_each(p, lists[listIdx]) {
 			pTask = list_entry(p, struct TaskStruct, listEntry);
 			seq_printf(m, "====== %s Task(%d) 0x%p Usage =======\n",
-				   listNames[listIdx], index, pTask);
-			seq_printf(m, "State %d, Size: %d\n", pTask->taskState,
-				   pTask->commandSize);
+				listNames[listIdx],
+				index, pTask);
+			seq_printf(m, "State %d, Size: %d\n",
+				   pTask->taskState, pTask->commandSize);
 
-			list_for_each(p_buf, &pTask->cmd_buffer_list)
-			{
+			list_for_each(p_buf, &pTask->cmd_buffer_list) {
 				cmd_buffer = list_entry(p_buf,
-							struct CmdBufferStruct,
-							listEntry);
+					struct CmdBufferStruct, listEntry);
 				seq_printf(m, "VABase: 0x%p, MVABase: %pa\n",
-					   cmd_buffer->pVABase,
-					   &cmd_buffer->MVABase);
+				   cmd_buffer->pVABase, &cmd_buffer->MVABase);
 			}
-			seq_printf(
-				m,
-				"Scenario %d, Priority: %d, Flag: 0x%08llx, VAEnd: 0x%p\n",
-				pTask->scenario, pTask->priority,
-				pTask->engineFlag, pTask->pCMDEnd);
-			seq_printf(
-				m,
-				"Reorder:%d, Trigger %lld, IRQ: 0x%llx, Wait: %lld, Wake Up: %lld\n",
-				pTask->reorder, pTask->trigger, pTask->gotIRQ,
+			seq_printf(m, "Scenario %d, Priority: %d,\n",
+				pTask->scenario, pTask->priority);
+			seq_printf(m, "Flag: 0x%08llx, VAEnd: 0x%p\n",
+				pTask->engineFlag,
+				pTask->pCMDEnd);
+			seq_printf(m,
+				"Reorder:%d, Trigger %lld, IRQ: 0x%llx\n",
+				pTask->reorder,
+				pTask->trigger, pTask->gotIRQ);
+			seq_printf(m,
+				"Wait: %lld, Wake Up: %lld\n",
 				pTask->beginWait, pTask->wakedUp);
 			++index;
 		}
-		seq_printf(m, "====== Total %d %s Task =======\n", index,
-			   listNames[listIdx]);
+		seq_printf(m, "====== Total %d %s Task =======\n",
+			index, listNames[listIdx]);
 	}
 
 	for (index = 0; index < CMDQ_MAX_THREAD_COUNT; index++) {
@@ -1560,65 +1534,57 @@ int cmdqCorePrintStatusSeq(struct seq_file *m, void *v)
 
 		if (pThread->taskCount > 0) {
 			seq_printf(m, "====== Thread %d Usage =======\n",
-				   index);
+				index);
 			seq_printf(m, "Wait Cookie %d, Next Cookie %d\n",
-				   pThread->waitCookie, pThread->nextCookie);
+				pThread->waitCookie,
+				   pThread->nextCookie);
 
 			spin_lock_irqsave(&gCmdqThreadLock, flags);
 
 			for (inner = 0;
-			     inner < cmdq_core_max_task_in_thread(index);
-			     inner++) {
+				inner < cmdq_core_max_task_in_thread(index);
+				inner++) {
 				pTask = pThread->pCurTask[inner];
-				if (pTask != NULL) {
-					/* dump task basic info */
-					seq_printf(
-						m,
-						"Slot: %d, Task: 0x%p, Pid: %d, Name: %s, Scn: %d,",
-						index, pTask, pTask->callerPid,
-						pTask->callerName,
-						pTask->scenario);
+				if (pTask == NULL)
+					continue;
+				/* pTask != NULL */
+				/* dump task basic info */
+				seq_printf(m,
+					"Slot: %d, Task: 0x%p, Pid: %d,",
+					index, pTask, pTask->callerPid);
+				seq_printf(m,
+					" Name: %s, Scn: %d,",
+					pTask->callerName, pTask->scenario);
 
-					/* here only print first buffer to
-					 * reduce log
-					 */
-					cmdq_core_get_task_first_buffer(
-						pTask, &pVABase, &MVABase);
-					seq_printf(
-						m,
-						" VABase: 0x%p, MVABase: 0x%pa, Size: %d",
-						pVABase, &MVABase,
-						pTask->commandSize);
+				/* here only print first buffer to reduce log */
+				cmdq_core_get_task_first_buffer(pTask,
+					&pVABase, &MVABase);
+				seq_printf(m,
+					" VABase: 0x%p, MVABase: %pa,Size:%d",
+					pVABase, &MVABase,
+					pTask->commandSize);
 
-					if (pTask->pCMDEnd) {
-						seq_printf(
-							m,
-							", Last Command: 0x%08x:0x%08x",
-							pTask->pCMDEnd[-1],
-							pTask->pCMDEnd[0]);
-					}
+				if (pTask->pCMDEnd) {
+					seq_printf(m,
+						", Last Command:0x%08x:0x%08x",
+						pTask->pCMDEnd[-1],
+						pTask->pCMDEnd[0]);
+				}
 
-					seq_puts(m, "\n");
+				seq_puts(m, "\n");
 
-					/* dump PC info */
-					pcVA = cmdq_core_get_pc(pTask, index,
-								insts);
-					if (pcVA) {
-						cmdq_core_parse_instruction(
-							pcVA, parsedInstruction,
-							sizeof
-							(parsedInstruction));
-						seq_printf(
-							m,
-							"PC(VA): 0x%p, 0x%08x:0x%08x => %s",
-							pcVA, insts[2],
-							insts[3],
-							parsedInstruction);
-					} else {
-						seq_puts(
-							m,
-							"PC(VA): Not available\n");
-					}
+				/* dump PC info */
+				pcVA = cmdq_core_get_pc(pTask, index, insts);
+				if (pcVA) {
+					cmdq_core_parse_instruction(pcVA,
+						parsedInstruction,
+						sizeof(parsedInstruction));
+					seq_printf(m,
+						"PC(VA):0x%p,0x%08x:0x%08x=>%s",
+						pcVA, insts[2], insts[3],
+						parsedInstruction);
+				} else {
+					seq_puts(m, "PC(VA): Not available\n");
 				}
 			}
 
@@ -1631,8 +1597,8 @@ int cmdqCorePrintStatusSeq(struct seq_file *m, void *v)
 	return 0;
 }
 
-ssize_t cmdqCorePrintRecord(struct device *dev, struct device_attribute *attr,
-			    char *buf)
+ssize_t record_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
 {
 	unsigned long flags;
 	int32_t begin;
@@ -1672,8 +1638,8 @@ ssize_t cmdqCorePrintRecord(struct device *dev, struct device_attribute *attr,
 		record = (gCmdqContext.record[index]);
 		spin_unlock_irqrestore(&gCmdqRecordLock, flags);
 
-		length = cmdq_core_print_record(&record, index, &buf[curPos],
-						bufLen);
+		length = cmdq_core_print_record(&record,
+			index, &buf[curPos], bufLen);
 
 		bufLen -= length;
 		curPos += length;
@@ -1688,8 +1654,8 @@ ssize_t cmdqCorePrintRecord(struct device *dev, struct device_attribute *attr,
 	return curPos;
 }
 
-ssize_t cmdqCorePrintError(struct device *dev, struct device_attribute *attr,
-			   char *buf)
+ssize_t error_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
 	int i;
 	int length = 0;
@@ -1699,11 +1665,12 @@ ssize_t cmdqCorePrintError(struct device *dev, struct device_attribute *attr,
 		u64 ts = pError->ts_nsec;
 		unsigned long rem_nsec = do_div(ts, 1000000000);
 
-		length += snprintf(buf + length, PAGE_SIZE - length,
-				   "[%5lu.%06lu] ", (unsigned long)ts,
-				   rem_nsec / 1000);
-		length += cmdq_core_print_record(
-			&pError->errorRec, i, buf + length, PAGE_SIZE - length);
+		length += snprintf(buf + length,
+				   PAGE_SIZE - length,
+				   "[%5lu.%06lu] ",
+				   (unsigned long)ts, rem_nsec / 1000);
+		length += cmdq_core_print_record(&pError->errorRec,
+				i, buf + length, PAGE_SIZE - length);
 		if (length >= PAGE_SIZE)
 			break;
 	}
@@ -1711,8 +1678,8 @@ ssize_t cmdqCorePrintError(struct device *dev, struct device_attribute *attr,
 	return length;
 }
 
-ssize_t cmdqCorePrintStatus(struct device *dev, struct device_attribute *attr,
-			    char *buf)
+ssize_t status_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
 	unsigned long flags = 0L;
 	struct EngineStruct *pEngine = NULL;
@@ -1724,14 +1691,16 @@ ssize_t cmdqCorePrintStatus(struct device *dev, struct device_attribute *attr,
 	int32_t length = 0;
 	int listIdx = 0;
 	char *pBuffer = buf;
-	const struct list_head *lists[] = {&gCmdqContext.taskFreeList,
-					   &gCmdqContext.taskActiveList,
-					   &gCmdqContext.taskWaitList};
+	const struct list_head *lists[] = {
+		&gCmdqContext.taskFreeList,
+		&gCmdqContext.taskActiveList,
+		&gCmdqContext.taskWaitList
+	};
 	uint32_t *pcVA = NULL;
-	uint32_t insts[4] = {0};
-	char parsedInstruction[128] = {0};
+	uint32_t insts[4] = { 0 };
+	char parsedInstruction[128] = { 0 };
 
-	static const char *const listNames[] = {"Free", "Active", "Wait"};
+	static const char *const listNames[] = { "Free", "Active", "Wait" };
 
 	const enum CMDQ_ENG_ENUM engines[] =
 		CMDQ_FOREACH_MODULE_PRINT(GENERATE_ENUM);
@@ -1743,167 +1712,172 @@ ssize_t cmdqCorePrintStatus(struct device *dev, struct device_attribute *attr,
 
 #ifdef CMDQ_PWR_AWARE
 	length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-			   "====== Clock Status =======\n");
+		"====== Clock Status =======\n");
 	length += cmdq_get_func()->printStatusClock(&pBuffer[length]);
 #endif
 
 	length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-			   "====== DMA Mask Status =======\n");
+		"====== DMA Mask Status =======\n");
 	length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-			   "dma_set_mask result: %d\n",
-			   cmdq_dev_get_dma_mask_result());
+		"dma_set_mask result: %d\n",
+		cmdq_dev_get_dma_mask_result());
 
 	length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-			   "====== Engine Usage =======\n");
+		"====== Engine Usage =======\n");
 
-	for (listIdx = 0; listIdx < (ARRAY_SIZE(engines));
-	     ++listIdx) {
+	for (listIdx = 0; listIdx < ARRAY_SIZE(engines); ++listIdx) {
 		pEngine = &gCmdqContext.engine[engines[listIdx]];
-		length += snprintf(
-			&pBuffer[length], PAGE_SIZE - length,
-			"%s: count %d, owner %d, fail: %d, reset: %d\n",
-			engineNames[listIdx], pEngine->userCount,
-			pEngine->currOwner, pEngine->failCount,
-			pEngine->resetCount);
+		length += snprintf(&pBuffer[length], PAGE_SIZE - length,
+				"%s: count %d, owner %d, fail:%d, reset: %d\n",
+				engineNames[listIdx],
+				pEngine->userCount,
+				pEngine->currOwner, pEngine->failCount,
+				pEngine->resetCount);
 	}
+
 
 	mutex_lock(&gCmdqTaskMutex);
 
 	/* print all tasks in both list */
-	for (listIdx = 0; listIdx < (ARRAY_SIZE(lists));
-	     listIdx++) {
+	for (listIdx = 0; listIdx < ARRAY_SIZE(lists); listIdx++) {
 		/* skip FreeTasks by default */
-		if (!cmdq_core_should_print_msg() && 0 == listIdx)
+		if (!cmdq_core_should_print_msg() && listIdx == 0)
 			continue;
 
 		index = 0;
-		list_for_each(p, lists[listIdx])
-		{
+		list_for_each(p, lists[listIdx]) {
 			pTask = list_entry(p, struct TaskStruct, listEntry);
-			length += snprintf(
-				&pBuffer[length], PAGE_SIZE - length,
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
 				"====== %s Task(%d) 0x%p Usage =======\n",
 				listNames[listIdx], index, pTask);
 
-			cmdq_core_get_task_first_buffer(pTask, &pVABase,
-							&MVABase);
-			length += snprintf(
-				&pBuffer[length], PAGE_SIZE - length,
-				"State %d, VABase: 0x%p, MVABase: 0x%pa, Size: %d\n",
+			cmdq_core_get_task_first_buffer(pTask,
+				&pVABase, &MVABase);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"State%d,VABase:0x%p,MVABase:%pa,Size:%d\n",
 				pTask->taskState, pVABase, &MVABase,
 				pTask->commandSize);
 
-			length += snprintf(
-				&pBuffer[length], PAGE_SIZE - length,
-				"Scenario %d, Priority: %d, Flag: 0x%08llx, VAEnd: 0x%p\n",
-				pTask->scenario, pTask->priority,
-				pTask->engineFlag, pTask->pCMDEnd);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"Scenario %d, Priority: %d\n",
+				pTask->scenario, pTask->priority);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"Flag: 0x%08llx, VAEnd: 0x%p\n",
+				pTask->engineFlag,
+				pTask->pCMDEnd);
 
-			length += snprintf(
-				&pBuffer[length], PAGE_SIZE - length,
-				"Reoder:%d, Trigger %lld, IRQ: 0x%llx, Wait: %lld, Wake Up: %lld\n",
-				pTask->reorder, pTask->trigger, pTask->gotIRQ,
-				pTask->beginWait, pTask->wakedUp);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"Reoder:%d, Trigger %lld, IRQ: 0x%llx\n",
+				pTask->reorder,
+				pTask->trigger,
+				pTask->gotIRQ);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"Wait: %lld, Wake Up: %lld\n",
+				pTask->beginWait,
+				pTask->wakedUp);
 			++index;
 		}
-		length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-				   "====== Total %d %s Task =======\n", index,
-				   listNames[listIdx]);
+		length += snprintf(&pBuffer[length],
+			PAGE_SIZE - length,
+			"====== Total %d %s Task =======\n", index,
+			listNames[listIdx]);
 	}
 
 	for (index = 0; index < CMDQ_MAX_THREAD_COUNT; index++) {
 		pThread = &(gCmdqContext.thread[index]);
 
-		if (pThread->taskCount > 0) {
-			length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-					   "====== Thread %d Usage =======\n",
-					   index);
-			length += snprintf(&pBuffer[length], PAGE_SIZE - length,
-					   "Wait Cookie %d, Next Cookie %d\n",
-					   pThread->waitCookie,
-					   pThread->nextCookie);
+		if (!(pThread->taskCount > 0))
+			continue;
 
-			spin_lock_irqsave(&gCmdqThreadLock, flags);
+		/* pThread->taskCount > 0 */
+		length += snprintf(&pBuffer[length], PAGE_SIZE - length,
+				"====== Thread %d Usage =======\n", index);
+		length += snprintf(&pBuffer[length], PAGE_SIZE - length,
+				"Wait Cookie %d, Next Cookie %d\n",
+				pThread->waitCookie, pThread->nextCookie);
 
-			for (inner = 0;
-			     inner < cmdq_core_max_task_in_thread(index);
-			     inner++) {
-				pTask = pThread->pCurTask[inner];
-				if (pTask != NULL) {
-					/* dump task basic info */
-					length += snprintf(
-						&pBuffer[length],
-						PAGE_SIZE - length,
-						"Slot: %d, Task: 0x%p, Pid: %d, Name: %s, Scn: %d,",
-						index, pTask, pTask->callerPid,
-						pTask->callerName,
-						pTask->scenario);
+		spin_lock_irqsave(&gCmdqThreadLock, flags);
 
-					cmdq_core_get_task_first_buffer(
-						pTask, &pVABase, &MVABase);
-					length += snprintf(
-						&pBuffer[length],
-						PAGE_SIZE - length,
-						" VABase: 0x%p, MVABase: 0x%pa, Size: %d",
-						pVABase, &MVABase,
-						pTask->commandSize);
+		for (inner = 0; inner < cmdq_core_max_task_in_thread(index);
+			inner++) {
+			pTask = pThread->pCurTask[inner];
+			if (pTask == NULL)
+				continue;
 
-					if (pTask->pCMDEnd) {
-						length += snprintf(
-							&pBuffer[length],
-							PAGE_SIZE - length,
-							", Last Command: 0x%08x:0x%08x",
-							pTask->pCMDEnd[-1],
-							pTask->pCMDEnd[0]);
-					}
+			/* pTask != NULL */
+			/* dump task basic info */
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				"Slot:%d,Task:0x%p,Pid:%d,Name:%s,Scn: %d,",
+				index, pTask, pTask->callerPid,
+				pTask->callerName, pTask->scenario);
 
-					length += snprintf(&pBuffer[length],
-							   PAGE_SIZE - length,
-							   "\n");
+			cmdq_core_get_task_first_buffer(pTask,
+				&pVABase, &MVABase);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length,
+				" VABase: 0x%p, MVABase: %pa, Size: %d",
+				pVABase, &MVABase, pTask->commandSize);
 
-					/* dump PC info */
-					pcVA = cmdq_core_get_pc(pTask, index,
-								insts);
-					if (pcVA) {
-						cmdq_core_parse_instruction(
-							pcVA, parsedInstruction,
-							sizeof
-							(parsedInstruction));
-						length += snprintf(
-							&pBuffer[length],
-							PAGE_SIZE - length,
-							"PC(VA): 0x%p, 0x%08x:0x%08x => %s",
-							pcVA, insts[2],
-							insts[3],
-							parsedInstruction);
-					} else {
-						long pcPA = CMDQ_AREG_TO_PHYS(
-							CMDQ_REG_GET32(
-							CMDQ_THR_CURR_ADDR
-							(index)));
-						length += snprintf(
-							&pBuffer[length],
-							PAGE_SIZE - length,
-							"PC(VA): Not available, PC(PA): 0x%08lx\n",
-							pcPA);
-					}
-				}
+			if (pTask->pCMDEnd) {
+				length += snprintf(&pBuffer[length],
+					PAGE_SIZE - length,
+					", Last Command: 0x%08x:0x%08x",
+					pTask->pCMDEnd[-1],
+					pTask->pCMDEnd[0]);
 			}
 
-			spin_unlock_irqrestore(&gCmdqThreadLock, flags);
+			length += snprintf(&pBuffer[length],
+				PAGE_SIZE - length, "\n");
+
+			/* dump PC info */
+			pcVA = cmdq_core_get_pc(pTask, index, insts);
+			if (pcVA) {
+				cmdq_core_parse_instruction(pcVA,
+					parsedInstruction,
+					sizeof(parsedInstruction));
+				length += snprintf(&pBuffer[length],
+					PAGE_SIZE - length,
+					"PC(VA): 0x%p, 0x%08x:0x%08x => %s",
+					pcVA,
+					insts[2],
+					insts[3],
+					parsedInstruction);
+			} else {
+				long pcPA = CMDQ_AREG_TO_PHYS(CMDQ_REG_GET32(
+					CMDQ_THR_CURR_ADDR(index)));
+				length += snprintf(
+					&pBuffer[length],
+					PAGE_SIZE - length,
+					"PC(VA):Not available,PC(PA):0x%08lx\n",
+					pcPA);
+			}
 		}
+
+		spin_unlock_irqrestore(&gCmdqThreadLock, flags);
+
 	}
 
 	mutex_unlock(&gCmdqTaskMutex);
 
-	WARN_ON(length > PAGE_SIZE);
+	length = pBuffer - buf;
+	if (length > PAGE_SIZE)
+		CMDQ_AEE("CMDQ",
+		"Lehgth large than page size, length:%d page size:%lu\n",
+			length, PAGE_SIZE);
 
 	return length;
+
 }
 
 static void cmdq_task_init_profile_marker_data(
-	struct cmdqCommandStruct *pCommandDesc,
-	struct TaskStruct *pTask)
+	struct cmdqCommandStruct *pCommandDesc, struct TaskStruct *pTask)
 {
 #ifdef CMDQ_PROFILE_MARKER_SUPPORT
 	uint32_t i;
@@ -1916,17 +1890,18 @@ static void cmdq_task_init_profile_marker_data(
 #endif
 }
 
-static void cmdq_task_deinit_profile_marker_data(struct TaskStruct *pTask)
+static void cmdq_task_deinit_profile_marker_data(
+	struct TaskStruct *pTask)
 {
 #ifdef CMDQ_PROFILE_MARKER_SUPPORT
 	if (pTask == NULL)
 		return;
 
 	if ((pTask->profileMarker.count <= 0) ||
-	    (pTask->profileMarker.hSlot == 0))
+		(pTask->profileMarker.hSlot == 0))
 		return;
 
-	cmdq_free_mem((cmdqBackupSlotHandle)(pTask->profileMarker.hSlot));
+	cmdq_free_mem((cmdqBackupSlotHandle) (pTask->profileMarker.hSlot));
 	pTask->profileMarker.hSlot = 0LL;
 	pTask->profileMarker.count = 0;
 #endif
@@ -1936,9 +1911,9 @@ static void cmdq_task_deinit_profile_marker_data(struct TaskStruct *pTask)
 /* For kmemcache, initialize variables of TaskStruct (but not buffers) */
 static void cmdq_core_task_ctor(void *param)
 {
-	struct TaskStruct *pTask = (struct TaskStruct *)param;
+	struct TaskStruct *pTask = (struct TaskStruct *) param;
 
-	CMDQ_VERBOSE("cmdq_core_task_ctor: 0x%p\n", param);
+	CMDQ_VERBOSE("%s: 0x%p\n", __func__, param);
 	memset(pTask, 0, sizeof(struct TaskStruct));
 	INIT_LIST_HEAD(&(pTask->listEntry));
 	pTask->taskState = TASK_STATE_IDLE;
@@ -1954,8 +1929,7 @@ void cmdq_task_free_buffer_impl(struct list_head *cmd_buffer_list)
 		cmd_buffer = list_entry(p, struct CmdBufferStruct, listEntry);
 		list_del(&cmd_buffer->listEntry);
 		cmdq_core_free_hw_buffer(cmdq_dev_get(), CMDQ_CMD_BUFFER_SIZE,
-					 cmd_buffer->pVABase,
-					 cmd_buffer->MVABase);
+			cmd_buffer->pVABase, cmd_buffer->MVABase);
 		kfree(cmd_buffer);
 	}
 }
@@ -1965,7 +1939,7 @@ void cmdq_task_free_buffer_work(struct work_struct *work_item)
 	struct CmdFreeWorkStruct *free_work;
 
 	free_work = container_of(work_item, struct CmdFreeWorkStruct,
-				 free_buffer_work);
+		free_buffer_work);
 	cmdq_task_free_buffer_impl(&free_work->cmd_buffer_list);
 	kfree(free_work);
 }
@@ -1980,14 +1954,13 @@ void cmdq_task_free_task_command_buffer(struct TaskStruct *pTask)
 	free_work_item = kzalloc(sizeof(struct CmdFreeWorkStruct), GFP_KERNEL);
 	if (likely(free_work_item)) {
 		list_replace_init(&pTask->cmd_buffer_list,
-				  &free_work_item->cmd_buffer_list);
+			&free_work_item->cmd_buffer_list);
 		INIT_WORK(&free_work_item->free_buffer_work,
-			  cmdq_task_free_buffer_work);
+			cmdq_task_free_buffer_work);
 		queue_work(gCmdqContext.taskAutoReleaseWQ,
-			   &free_work_item->free_buffer_work);
+			&free_work_item->free_buffer_work);
 	} else {
-		CMDQ_ERR(
-			"Unable to start free buffer work, free directly, task: 0x%p\n",
+		CMDQ_ERR("Unable to start work, free directly, task: 0x%p\n",
 			pTask);
 		cmdq_task_free_buffer_impl(&pTask->cmd_buffer_list);
 		INIT_LIST_HEAD(&pTask->cmd_buffer_list);
@@ -2014,18 +1987,12 @@ static int32_t cmdq_core_task_alloc_single_buffer_list(
 		return -ENOMEM;
 	}
 
-#if !defined(EARLY_PORTING_MIGRATION) && defined(CONFIG_MTK_CMDQ_TAB)
-	buffer_entry->pVABase = cmdq_core_alloc_hw_buffer(
-		cmdq_dev_get(), CMDQ_CMD_BUFFER_SIZE, &buffer_entry->MVABase,
-		GFP_KERNEL | __GFP_NO_KSWAPD);
-#else
-	buffer_entry->pVABase =
-		cmdq_core_alloc_hw_buffer(cmdq_dev_get(), CMDQ_CMD_BUFFER_SIZE,
-					  &buffer_entry->MVABase, GFP_KERNEL);
-#endif
+	buffer_entry->pVABase = cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
+		CMDQ_CMD_BUFFER_SIZE,
+		&buffer_entry->MVABase, GFP_KERNEL);
 	if (buffer_entry->pVABase == NULL) {
 		CMDQ_ERR("allocate cmd buffer of size %u failed\n",
-			 (uint32_t)CMDQ_CMD_BUFFER_SIZE);
+			(uint32_t)CMDQ_CMD_BUFFER_SIZE);
 		kfree(buffer_entry);
 		return -ENOMEM;
 	}
@@ -2046,17 +2013,15 @@ static struct TaskStruct *cmdq_core_task_create(void)
 {
 	struct TaskStruct *pTask = NULL;
 
-	pTask = (struct TaskStruct *)kmem_cache_alloc(gCmdqContext.taskCache,
-					       GFP_KERNEL);
+	pTask = (struct TaskStruct *) kmem_cache_alloc(gCmdqContext.taskCache,
+		GFP_KERNEL);
 	if (pTask == NULL) {
-		CMDQ_AEE(
-			"CMDQ",
+		CMDQ_AEE("CMDQ",
 			"Allocate command buffer by kmem_cache_alloc failed\n");
 		return NULL;
 	}
 
 	INIT_LIST_HEAD(&pTask->cmd_buffer_list);
-
 	return pTask;
 }
 
@@ -2067,7 +2032,7 @@ void cmdq_core_reset_hw_events_impl(enum CMDQ_EVENT_ENUM event)
 	if (value > 0) {
 		/* Reset GCE event */
 		CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_UPD,
-			       (CMDQ_SYNC_TOKEN_MAX & value));
+			(CMDQ_SYNC_TOKEN_MAX & value));
 	}
 }
 
@@ -2078,13 +2043,13 @@ void cmdq_core_reset_hw_events(void)
 	struct list_head *p = NULL;
 
 	/* set all defined events to 0 */
-	CMDQ_MSG("cmdq_core_reset_hw_events\n");
+	CMDQ_MSG("%s\n", __func__);
 
 #undef DECLARE_CMDQ_EVENT
-#define DECLARE_CMDQ_EVENT(name, val, dts_name)                                \
-	{                                                                      \
-		cmdq_core_reset_hw_events_impl(name);                          \
-	}
+#define DECLARE_CMDQ_EVENT(name, val, dts_name) \
+{	\
+	cmdq_core_reset_hw_events_impl(name);	\
+}
 #include "cmdq_event_common.h"
 #undef DECLARE_CMDQ_EVENT
 
@@ -2098,17 +2063,16 @@ void cmdq_core_reset_hw_events(void)
 
 	/* CMDQ_SYNC_RESOURCE are resource flags, */
 	/* by default they should be 1. */
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		mutex_lock(&gCmdqResourceMutex);
 		if (pResource->lend) {
 			CMDQ_LOG("[Res] Client is already lend, event: %d\n",
-				 pResource->lockEvent);
+				pResource->lockEvent);
 			cmdqCoreClearEvent(pResource->lockEvent);
 		} else {
 			CMDQ_MSG("[Res] init resource event to 1: %d\n",
-				 pResource->lockEvent);
+				pResource->lockEvent);
 			cmdqCoreSetEvent(pResource->lockEvent);
 		}
 		mutex_unlock(&gCmdqResourceMutex);
@@ -2124,48 +2088,15 @@ void cmdq_core_reset_hw_events(void)
 		cmdqCoreSetEvent(CMDQ_SYNC_TOKEN_APPEND_THR(index));
 }
 
-#if 0
-uint32_t *addressToDump[3] = { IO_VIRT_TO_PHYS(MMSYS_CONFIG_BASE + 0x0890),
-	IO_VIRT_TO_PHYS(MMSYS_CONFIG_BASE + 0x0890),
-	IO_VIRT_TO_PHYS(MMSYS_CONFIG_BASE + 0x0890)
-};
-
-static int32_t testcase_regdump_begin(uint32_t taskID,
-	uint32_t *regCount, uint32_t **regAddress)
-{
-	CMDQ_MSG("@@@@@@@@@@@@@@@@@@ testcase_regdump_begin, tid = %d\n",
-		taskID);
-	*regCount = 3;
-	*regAddress = addressToDump;
-	return 0;
-}
-
-static int32_t testcase_regdump_end(uint32_t taskID,
-	uint32_t regCount, uint32_t *regValues)
-{
-	int i;
-
-	CMDQ_MSG("@@@@@@@@@@@@@@@@@@ testcase_regdump_end, tid = %d\n",
-		taskID);
-	CMDQ_MSG("@@@@@@@@@@@@@@@@@@ regCount = %d\n",
-		regCount);
-
-	for (i = 0; i < regCount; ++i)
-		CMDQ_MSG("@@@@@@@@@@@@@@@@@@ regValue[%d] = 0x%08x\n",
-		i, regValues[i]);
-
-	return 0;
-}
-#endif
 
 void cmdq_core_config_prefetch_gsize(void)
 {
 	if (g_dts_setting.prefetch_thread_count == 4) {
 		uint32_t prefetch_gsize =
-			(g_dts_setting.prefetch_size[0] / 32 - 1) |
-			(g_dts_setting.prefetch_size[1] / 32 - 1) << 4 |
-			(g_dts_setting.prefetch_size[2] / 32 - 1) << 8 |
-			(g_dts_setting.prefetch_size[3] / 32 - 1) << 12;
+				(g_dts_setting.prefetch_size[0]/32-1) |
+				(g_dts_setting.prefetch_size[1]/32-1) << 4 |
+				(g_dts_setting.prefetch_size[2]/32-1) << 8 |
+				(g_dts_setting.prefetch_size[3]/32-1) << 12;
 		CMDQ_REG_SET32(CMDQ_PREFETCH_GSIZE, prefetch_gsize);
 		CMDQ_MSG("prefetch gsize configure: 0x%08x\n", prefetch_gsize);
 	}
@@ -2202,8 +2133,7 @@ void cmdq_core_init_thread_work_queue(void)
 	pThread = &(gCmdqContext.thread[0]);
 	for (index = 0; index < CMDQ_MAX_THREAD_COUNT; index++) {
 		gCmdqContext.taskThreadAutoReleaseWQ[index] =
-			create_singlethread_workqueue(
-				"cmdq_auto_release_thread");
+		    create_singlethread_workqueue("cmdq_auto_release_thread");
 	}
 }
 
@@ -2241,8 +2171,8 @@ int32_t cmdq_core_is_group_flag(enum CMDQ_GROUP_ENUM engGroup,
 	return false;
 }
 
-static inline uint32_t
-cmdq_core_get_task_timeout_cycle(struct ThreadStruct *pThread)
+static inline uint32_t cmdq_core_get_task_timeout_cycle(
+	struct ThreadStruct *pThread)
 {
 	/* if there is loop callback, this thread is in loop mode, */
 	/* and should not have a timeout. */
@@ -2266,9 +2196,10 @@ void cmdqCoreDeinitGroupCB(void)
 	memset(&(gCmdqDebugCallback), 0x0, sizeof(gCmdqDebugCallback));
 }
 
-int32_t cmdqCoreRegisterCB(enum CMDQ_GROUP_ENUM engGroup, CmdqClockOnCB clockOn,
-			   CmdqDumpInfoCB dumpInfo, CmdqResetEngCB resetEng,
-			   CmdqClockOffCB clockOff)
+int32_t cmdqCoreRegisterCB(enum CMDQ_GROUP_ENUM engGroup,
+			   CmdqClockOnCB clockOn,
+			   CmdqDumpInfoCB dumpInfo,
+			   CmdqResetEngCB resetEng, CmdqClockOffCB clockOff)
 {
 	struct CmdqCBkStruct *pCallback;
 
@@ -2276,8 +2207,8 @@ int32_t cmdqCoreRegisterCB(enum CMDQ_GROUP_ENUM engGroup, CmdqClockOnCB clockOn,
 		return -EFAULT;
 
 	CMDQ_MSG("Register %d group engines' callback\n", engGroup);
-	CMDQ_MSG("clockOn:  0x%pf, dumpInfo: 0x%pf\n", clockOn, dumpInfo);
-	CMDQ_MSG("resetEng: 0x%pf, clockOff: 0x%pf\n", resetEng, clockOff);
+	CMDQ_MSG("clockOn:  0x%p, dumpInfo: 0x%p\n", clockOn, dumpInfo);
+	CMDQ_MSG("resetEng: 0x%p, clockOff: 0x%p\n", resetEng, clockOff);
 
 	pCallback = &(gCmdqGroupCallback[engGroup]);
 
@@ -2290,7 +2221,7 @@ int32_t cmdqCoreRegisterCB(enum CMDQ_GROUP_ENUM engGroup, CmdqClockOnCB clockOn,
 }
 
 int32_t cmdqCoreRegisterDispatchModCB(enum CMDQ_GROUP_ENUM engGroup,
-				      CmdqDispatchModuleCB dispatchMod)
+	CmdqDispatchModuleCB dispatchMod)
 {
 	struct CmdqCBkStruct *pCallback;
 
@@ -2304,8 +2235,8 @@ int32_t cmdqCoreRegisterDispatchModCB(enum CMDQ_GROUP_ENUM engGroup,
 	return 0;
 }
 
-int32_t cmdqCoreRegisterDebugRegDumpCB(CmdqDebugRegDumpBeginCB beginCB,
-				       CmdqDebugRegDumpEndCB endCB)
+int32_t cmdqCoreRegisterDebugRegDumpCB(
+	CmdqDebugRegDumpBeginCB beginCB, CmdqDebugRegDumpEndCB endCB)
 {
 	CMDQ_VERBOSE("Register reg dump: begin=%p, end=%p\n", beginCB, endCB);
 	gCmdqDebugCallback.beginDebugRegDump = beginCB;
@@ -2314,7 +2245,7 @@ int32_t cmdqCoreRegisterDebugRegDumpCB(CmdqDebugRegDumpBeginCB beginCB,
 }
 
 int32_t cmdqCoreRegisterTrackTaskCB(enum CMDQ_GROUP_ENUM engGroup,
-				    CmdqTrackTaskCB trackTask)
+			   CmdqTrackTaskCB trackTask)
 {
 	struct CmdqCBkStruct *pCallback;
 
@@ -2322,7 +2253,7 @@ int32_t cmdqCoreRegisterTrackTaskCB(enum CMDQ_GROUP_ENUM engGroup,
 		return -EFAULT;
 
 	CMDQ_MSG("Register %d group engines' callback\n", engGroup);
-	CMDQ_MSG("trackTask:  %pf\n", trackTask);
+	CMDQ_MSG("trackTask:  %p\n", trackTask);
 
 	pCallback = &(gCmdqGroupCallback[engGroup]);
 
@@ -2331,60 +2262,61 @@ int32_t cmdqCoreRegisterTrackTaskCB(enum CMDQ_GROUP_ENUM engGroup,
 	return 0;
 }
 
-bool cmdqIsValidTaskPtr(void *pTask)
+struct TaskStruct *cmdq_core_get_task_ptr(void *task_handle)
 {
 	struct TaskStruct *ptr = NULL;
-	struct list_head *p = NULL;
-	bool ret = false;
+	struct TaskStruct *task = NULL;
 
 	mutex_lock(&gCmdqTaskMutex);
 
-	list_for_each(p, &gCmdqContext.taskActiveList)
-	{
-		ptr = list_entry(p, struct TaskStruct, listEntry);
-		if (ptr == pTask && TASK_STATE_IDLE != ptr->taskState) {
-			ret = true;
+	list_for_each_entry(task, &gCmdqContext.taskActiveList, listEntry) {
+		if (task == task_handle && TASK_STATE_IDLE != task->taskState) {
+			ptr = task;
 			break;
 		}
 	}
 
-	list_for_each(p, &gCmdqContext.taskWaitList)
-	{
-		ptr = list_entry(p, struct TaskStruct, listEntry);
-		if (ptr == pTask && TASK_STATE_WAITING == ptr->taskState) {
-			ret = true;
-			break;
+	if (!ptr) {
+		list_for_each_entry(task, &gCmdqContext.taskWaitList,
+			listEntry) {
+			if (task == task_handle &&
+				task->taskState == TASK_STATE_WAITING) {
+				ptr = task;
+				break;
+			}
 		}
 	}
 
 	mutex_unlock(&gCmdqTaskMutex);
-	return ret;
+
+	return ptr;
 }
 
 static void cmdq_core_release_buffer(struct TaskStruct *pTask)
 {
-	CMDQ_MSG("cmdq_core_release_buffer start\n");
+	CMDQ_MSG("%s start\n", __func__);
 	if (pTask->profileData) {
-		cmdq_core_free_hw_buffer(cmdq_dev_get(), 2 * sizeof(uint32_t),
-					 pTask->profileData,
-					 pTask->profileDataPA);
+		cmdq_core_free_hw_buffer(cmdq_dev_get(),
+			 2 * sizeof(uint32_t), pTask->profileData,
+			 pTask->profileDataPA);
 		pTask->profileData = NULL;
 		pTask->profileDataPA = 0;
 	}
 
 	if (pTask->regResults) {
 		CMDQ_MSG("COMMAND: Free result buf VA:0x%p, PA:%pa\n",
-			 pTask->regResults, &pTask->regResultsMVA);
-		cmdq_core_free_hw_buffer(
-			cmdq_dev_get(),
-			pTask->regCount * sizeof(pTask->regResults[0]),
-			pTask->regResults, pTask->regResultsMVA);
+			pTask->regResults,
+			&pTask->regResultsMVA);
+		cmdq_core_free_hw_buffer(cmdq_dev_get(),
+				 pTask->regCount * sizeof(pTask->regResults[0]),
+				 pTask->regResults, pTask->regResultsMVA);
 	}
 
-	if (pTask->secData.addrMetadatas != (cmdqU32Ptr_t)(unsigned long)NULL) {
+	if (pTask->secData.addrMetadatas !=
+		(cmdqU32Ptr_t) (unsigned long)NULL) {
 		kfree(CMDQ_U32_PTR(pTask->secData.addrMetadatas));
 		pTask->secData.addrMetadatas =
-			(cmdqU32Ptr_t)(unsigned long)NULL;
+			(cmdqU32Ptr_t) (unsigned long)NULL;
 	}
 
 	if (pTask->userDebugStr != NULL) {
@@ -2399,12 +2331,12 @@ static void cmdq_core_release_buffer(struct TaskStruct *pTask)
 	cmdq_task_free_task_command_buffer(pTask);
 
 	cmdq_task_deinit_profile_marker_data(pTask);
-	CMDQ_MSG("cmdq_core_release_buffer end\n");
+	CMDQ_MSG("%s end\n", __func__);
 }
 
 static void cmdq_core_release_task_unlocked(struct TaskStruct *pTask)
 {
-	CMDQ_MSG("cmdq_core_release_task_unlocked start\n");
+	CMDQ_MSG("%s start\n", __func__);
 	pTask->taskState = TASK_STATE_IDLE;
 	pTask->thread = CMDQ_INVALID_THREAD;
 
@@ -2414,12 +2346,14 @@ static void cmdq_core_release_task_unlocked(struct TaskStruct *pTask)
 #endif
 
 	cmdq_core_release_buffer(pTask);
+	kfree(pTask->privateData);
+	pTask->privateData = NULL;
 
 	/* remove from active/waiting list */
 	list_del_init(&(pTask->listEntry));
 	/* insert into free list. Currently we don't shrink free list. */
 	list_add_tail(&(pTask->listEntry), &gCmdqContext.taskFreeList);
-	CMDQ_MSG("cmdq_core_release_task_unlocked end\n");
+	CMDQ_MSG("%s end\n", __func__);
 }
 
 static void cmdq_core_release_task(struct TaskStruct *pTask)
@@ -2437,6 +2371,8 @@ static void cmdq_core_release_task(struct TaskStruct *pTask)
 	mutex_lock(&gCmdqTaskMutex);
 
 	cmdq_core_release_buffer(pTask);
+	kfree(pTask->privateData);
+	pTask->privateData = NULL;
 
 	/* remove from active/waiting list */
 	list_del_init(&(pTask->listEntry));
@@ -2448,19 +2384,27 @@ static void cmdq_core_release_task(struct TaskStruct *pTask)
 	CMDQ_MSG("<--TASK: Release task structure end\n");
 }
 
-static void cmdq_core_release_task_in_queue(struct work_struct *workItem)
+static void cmdq_core_release_task_in_queue(
+	struct work_struct *workItem)
 {
 	struct TaskStruct *pTask = NULL;
 
 	pTask = container_of(workItem, struct TaskStruct, autoReleaseWork);
 
 	CMDQ_MSG("-->Work QUEUE: TASK: Release task structure 0x%p begin\n",
-		 pTask);
+		pTask);
 
 	pTask->taskState = TASK_STATE_IDLE;
 	pTask->thread = CMDQ_INVALID_THREAD;
 
+#if defined(CMDQ_SECURE_PATH_SUPPORT)
+	kfree(pTask->secStatus);
+	pTask->secStatus = NULL;
+#endif
+
 	cmdq_core_release_buffer(pTask);
+	kfree(pTask->privateData);
+	pTask->privateData = NULL;
 
 	mutex_lock(&gCmdqTaskMutex);
 
@@ -2479,18 +2423,17 @@ static void cmdq_core_auto_release_task(struct TaskStruct *pTask)
 	CMDQ_MSG("-->TASK: Auto release task structure 0x%p begin\n", pTask);
 
 	if (atomic_inc_return(&pTask->useWorkQueue) != 1) {
-		/* this is called via auto release work, no need to put in work
-		 * queue again
-		 */
+		/* this is called via auto release work, */
+		/* no need to put in work queue again */
 		cmdq_core_release_task(pTask);
 	} else {
 		/* Not auto release work, use for auto release task ! */
-		/* the work item is embeded in pTask already */
+		/* the work item is embedded in pTask already */
 		/* but we need to initialized it */
 		INIT_WORK(&pTask->autoReleaseWork,
-			  cmdq_core_release_task_in_queue);
+			cmdq_core_release_task_in_queue);
 		queue_work(gCmdqContext.taskAutoReleaseWQ,
-			   &pTask->autoReleaseWork);
+			&pTask->autoReleaseWork);
 	}
 
 	CMDQ_MSG("<--TASK: Auto release task structure end\n");
@@ -2500,16 +2443,15 @@ static void cmdq_core_auto_release_task(struct TaskStruct *pTask)
  * Re-fetch thread's command buffer
  * Usage:
  *     If SW motifies command buffer content after SW configed command to GCE,
- *     SW should notify GCE to re-fetch command in order to ensure inconsistent
- * command buffer content
+ *     SW should notify GCE to re-fetch command in
+ *	order to ensure inconsistent command buffer content
  *     between DRAM and GCE's SRAM.
  */
 void cmdq_core_invalidate_hw_fetched_buffer(int32_t thread)
 {
 	/* Setting HW thread PC will invoke that */
-	/* GCE (CMDQ HW) gives up fetched command buffer, and fetch command from
-	 * DRAM to GCE's SRAM again.
-	 */
+	/* GCE (CMDQ HW) gives up fetched command buffer, */
+	/* and fetch command from DRAM to GCE's SRAM again. */
 	const int32_t pc = CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread));
 
 	CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread), pc);
@@ -2518,24 +2460,23 @@ void cmdq_core_invalidate_hw_fetched_buffer(int32_t thread)
 void cmdq_core_fix_command_scenario_for_user_space(
 	struct cmdqCommandStruct *pCommand)
 {
-	if ((pCommand->scenario == CMDQ_SCENARIO_USER_DISP_COLOR) ||
-	    (pCommand->scenario == CMDQ_SCENARIO_USER_MDP)) {
+	if ((pCommand->scenario == CMDQ_SCENARIO_USER_DISP_COLOR)
+	    || (pCommand->scenario == CMDQ_SCENARIO_USER_MDP)) {
 		CMDQ_VERBOSE("user space request, scenario:%d\n",
-			     pCommand->scenario);
+			pCommand->scenario);
 	} else {
-		CMDQ_VERBOSE(
-			"[WARNING]fix user space request to CMDQ_SCENARIO_USER_SPACE\n");
+		CMDQ_VERBOSE("fix request to CMDQ_SCENARIO_USER_SPACE\n");
 		pCommand->scenario = CMDQ_SCENARIO_USER_SPACE;
 	}
 }
 
 bool cmdq_core_is_request_from_user_space(
-	const enum CMDQ_SCENARIO_ENUM scenario)
+		const enum CMDQ_SCENARIO_ENUM scenario)
 {
 	switch (scenario) {
 	case CMDQ_SCENARIO_USER_DISP_COLOR:
 	case CMDQ_SCENARIO_USER_MDP:
-	case CMDQ_SCENARIO_USER_SPACE: /* phased out */
+	case CMDQ_SCENARIO_USER_SPACE:	/* phased out */
 		return true;
 	default:
 		return false;
@@ -2545,15 +2486,15 @@ bool cmdq_core_is_request_from_user_space(
 
 static int32_t cmdq_core_extend_cmd_buffer(struct TaskStruct *pTask)
 {
-	uint32_t status = 0;
+	s32 status = 0;
 	struct CmdBufferStruct *buffer_entry = NULL;
 	uint32_t *va = NULL;
 
 	va = cmdq_core_task_get_last_va(pTask);
-	CMDQ_MSG(
-		"Extend from buffer size: %u available size: %u end: 0x%p last va: 0x%p\n",
-		pTask->bufferSize, pTask->buf_available_size, pTask->pCMDEnd,
-		va);
+	CMDQ_MSG("Extend from buffer size: %u available size: %u\n",
+		pTask->bufferSize, pTask->buf_available_size);
+	CMDQ_MSG("end: 0x%p last va: 0x%p\n",
+		pTask->pCMDEnd, va);
 
 	if (pTask->pCMDEnd != NULL) {
 		/*
@@ -2561,72 +2502,94 @@ static int32_t cmdq_core_extend_cmd_buffer(struct TaskStruct *pTask)
 		 * Check if buffer full and allocate new one.
 		 */
 		if (pTask->buf_available_size == 0) {
-			bool is_eoc_end =
-				(pTask->bufferSize >= 2 * CMDQ_INST_SIZE &&
-				 ((pTask->pCMDEnd[0] >> 24) & 0xff) ==
-					 CMDQ_CODE_JUMP &&
-				 ((pTask->pCMDEnd[-2] >> 24) & 0xff) ==
-					 CMDQ_CODE_EOC);
+			bool is_eoc_end = (pTask->bufferSize >=
+						2 * CMDQ_INST_SIZE &&
+				((pTask->pCMDEnd[0] >> 24) & 0xff) ==
+						CMDQ_CODE_JUMP &&
+				((pTask->pCMDEnd[-2] >> 24) & 0xff) ==
+						CMDQ_CODE_EOC);
 
 			/*
 			 * If last 2 instruction is EOC+JUMP,
 			 * DO NOT copy last instruction to new buffer.
-			 * So that we keep pCMDEnd[-2]:pCMDEnd[-3] can offset to
-			 * EOC directly.
+			 * So that we keep pCMDEnd[-2]:pCMDEnd[-3]
+			 * can offset to EOC directly.
 			 */
 			if (is_eoc_end) {
-				CMDQ_AEE(
-					"CMDQ",
-					"Extend after EOC+END not support, task: 0x%p inst: 0x%08x:%08x size: %u\n",
+				char buffer[200] = {0};
+				char num = 0;
+
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					"Extend after EOC+END not support, ");
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					"task:0x%p inst:0x%08x:%08x size:%u\n",
 					pTask, pTask->pCMDEnd[-1],
-					pTask->pCMDEnd[0], pTask->bufferSize);
+					pTask->pCMDEnd[0],
+					pTask->bufferSize);
+
+				CMDQ_AEE("CMDQ", "%s", buffer);
+
+
 				return -EFAULT;
 			}
 
-			status = cmdq_core_task_alloc_single_buffer_list(
-				pTask, &buffer_entry);
+			status = cmdq_core_task_alloc_single_buffer_list(pTask,
+				&buffer_entry);
 			if (status < 0)
 				return status;
 
-			/* copy last instruction to head of new buffer and use
-			 * jump to replace
-			 */
+			/* copy last instruction to head of new */
+			/* buffer and use jump to replace */
 			buffer_entry->pVABase[0] = pTask->pCMDEnd[-1];
 			buffer_entry->pVABase[1] = pTask->pCMDEnd[0];
 
-			/* In normal case, insert jump to jump start of new
-			 * buffer.
-			 */
-			pTask->pCMDEnd[-1] =
-				CMDQ_PHYS_TO_AREG(buffer_entry->MVABase);
-			pTask->pCMDEnd[0] = (CMDQ_CODE_JUMP << 24 |
-					     1); /* jump to absolute addr */
+			/* In normal case, insert */
+			/* jump to jump start of new buffer. */
+			pTask->pCMDEnd[-1] = CMDQ_PHYS_TO_AREG(
+				buffer_entry->MVABase);
+			/* jump to absolute addr */
+			pTask->pCMDEnd[0] = (CMDQ_CODE_JUMP << 24 | 1);
 
 			/* update pCMDEnd to new buffer when not eoc end case */
 			pTask->pCMDEnd = buffer_entry->pVABase + 1;
 			/* update buffer size since we insert 1 jump */
-			pTask->buf_available_size -=
-				CMDQ_INST_SIZE; /* update available size */
-			pTask->bufferSize +=
-				CMDQ_INST_SIZE; /* +1 for jump instruction */
+			/* update available size */
+			pTask->buf_available_size -= CMDQ_INST_SIZE;
+			/* +1 for jump instruction */
+			pTask->bufferSize += CMDQ_INST_SIZE;
 
-			if (unlikely(cmdq_core_task_is_buffer_size_valid(
-					     pTask) == false)) {
-				CMDQ_AEE(
-					"CMDQ",
-					"Buffer size: %u, available size: %u of %u and end cmd: 0x%p first va: 0x%p out of sync!\n",
+			if (unlikely(cmdq_core_task_is_buffer_size_valid(pTask)
+					== false)) {
+				char buffer[200] = {0};
+				int num = 0;
+
+				num += snprintf(buffer + num,
+				sizeof(buffer) - num,
+					"Buffer size: %u, available size: %u ",
 					pTask->bufferSize,
-					pTask->buf_available_size,
+					pTask->buf_available_size);
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					"of %u and end cmd:0x%p first va:0x%p",
 					(uint32_t)CMDQ_CMD_BUFFER_SIZE,
 					pTask->pCMDEnd,
 					cmdq_core_task_get_first_va(pTask));
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					"out of sync!\n");
+
+
+
+				CMDQ_AEE("CMDQ", "%s", buffer);
 				cmdq_core_dump_task(pTask);
 			}
 		}
 	} else {
 		/* allocate first buffer */
 		status = cmdq_core_task_alloc_single_buffer_list(pTask,
-								 &buffer_entry);
+			&buffer_entry);
 		if (status < 0)
 			return status;
 
@@ -2635,21 +2598,21 @@ static int32_t cmdq_core_extend_cmd_buffer(struct TaskStruct *pTask)
 		if (pTask->bufferSize != 0) {
 			/* no instruction, buffer size should be 0 */
 			CMDQ_ERR("Task buffer size not sync, size: %u\n",
-				 pTask->bufferSize);
+				pTask->bufferSize);
 		}
 	}
 
 	va = cmdq_core_task_get_last_va(pTask);
-	CMDQ_MSG(
-		"Extend to buffer size: %u available size: %u end: 0x%p last va: 0x%p\n",
-		pTask->bufferSize, pTask->buf_available_size, pTask->pCMDEnd,
-		va);
+	CMDQ_MSG("Extend to buffer size: %u available size: %u\n",
+		pTask->bufferSize, pTask->buf_available_size);
+	CMDQ_MSG("end: 0x%p last va: 0x%p\n",
+		pTask->pCMDEnd, va);
 
 	return status;
 }
 
-static void cmdq_core_append_command(struct TaskStruct *pTask, uint32_t arg_a,
-				     uint32_t arg_b)
+static void cmdq_core_append_command(struct TaskStruct *pTask,
+	uint32_t arg_a, uint32_t arg_b)
 {
 	if (pTask->buf_available_size < CMDQ_INST_SIZE) {
 		if (cmdq_core_extend_cmd_buffer(pTask) < 0)
@@ -2660,6 +2623,7 @@ static void cmdq_core_append_command(struct TaskStruct *pTask, uint32_t arg_a,
 	pTask->pCMDEnd[2] = arg_a;
 	pTask->commandSize += 1 * CMDQ_INST_SIZE;
 	pTask->pCMDEnd += 2;
+
 	pTask->bufferSize += CMDQ_INST_SIZE;
 	pTask->buf_available_size -= CMDQ_INST_SIZE;
 }
@@ -2672,16 +2636,14 @@ static void cmdq_core_dump_all_task(void)
 	mutex_lock(&gCmdqTaskMutex);
 
 	CMDQ_ERR("=============== [CMDQ] All active tasks ===============\n");
-	list_for_each(p, &gCmdqContext.taskActiveList)
-	{
+	list_for_each(p, &gCmdqContext.taskActiveList) {
 		ptr = list_entry(p, struct TaskStruct, listEntry);
-		if (true == cmdq_core_is_valid_in_active_list(ptr))
+		if (cmdq_core_is_valid_in_active_list(ptr) == true)
 			cmdq_core_dump_task(ptr);
 	}
 
 	CMDQ_ERR("=============== [CMDQ] All wait tasks ===============\n");
-	list_for_each(p, &gCmdqContext.taskWaitList)
-	{
+	list_for_each(p, &gCmdqContext.taskWaitList) {
 		ptr = list_entry(p, struct TaskStruct, listEntry);
 		if (ptr->taskState == TASK_STATE_WAITING)
 			cmdq_core_dump_task(ptr);
@@ -2690,11 +2652,11 @@ static void cmdq_core_dump_all_task(void)
 	mutex_unlock(&gCmdqTaskMutex);
 }
 
-static void
-cmdq_core_insert_backup_instr(struct TaskStruct *pTask, const uint32_t regAddr,
-			      const dma_addr_t writeAddress,
-			      const enum CMDQ_DATA_REGISTER_ENUM valueRegId,
-			      const enum CMDQ_DATA_REGISTER_ENUM destRegId)
+static void cmdq_core_insert_backup_instr(struct TaskStruct *pTask,
+		  const uint32_t regAddr,
+		  const dma_addr_t writeAddress,
+		  const enum CMDQ_DATA_REGISTER_ENUM valueRegId,
+		  const enum CMDQ_DATA_REGISTER_ENUM destRegId)
 {
 	uint32_t arg_a;
 	int32_t subsysCode;
@@ -2702,9 +2664,8 @@ cmdq_core_insert_backup_instr(struct TaskStruct *pTask, const uint32_t regAddr,
 
 	/* register to read from */
 	/* note that we force convert to physical reg address. */
-	/* if it is already physical address, it won't be affected (at least on
-	 * this platform)
-	 */
+	/* if it is already physical address, */
+	/* it won't be affected (at least on this platform) */
 	arg_a = regAddr;
 	subsysCode = cmdq_core_subsys_from_phys_addr(arg_a);
 
@@ -2713,27 +2674,27 @@ cmdq_core_insert_backup_instr(struct TaskStruct *pTask, const uint32_t regAddr,
 
 	if (subsysCode == CMDQ_SPECIAL_SUBSYS_ADDR) {
 		CMDQ_LOG("Backup: Special handle memory base address 0x%08x\n",
-			 arg_a);
-		/* Move extra handle APB address to destRegId */
-		cmdq_core_append_command(
-			pTask, (CMDQ_CODE_MOVE << 24) |
-				       ((destRegId & 0x1f) << 16) | (4 << 21),
 			arg_a);
-		/* Use arg-A GPR enable instruction to read destRegId value to
-		 * valueRegId
-		 */
-		cmdq_core_append_command(
-			pTask, (CMDQ_CODE_READ << 24) |
-				       ((destRegId & 0x1f) << 16) | (6 << 21),
-			valueRegId);
+		/* Move extra handle APB address to destRegId */
+		cmdq_core_append_command(pTask,
+			 (CMDQ_CODE_MOVE << 24) | ((destRegId & 0x1f) << 16) |
+			 (4 << 21),
+			 arg_a);
+		/* Use arg-A GPR enable instruction to */
+		/* read destRegId value to valueRegId */
+		cmdq_core_append_command(pTask,
+					 (CMDQ_CODE_READ << 24) |
+					 ((destRegId & 0x1f) << 16) |
+					 (6 << 21),
+					 valueRegId);
 	} else if (-1 == subsysCode) {
 		CMDQ_ERR("Backup: Unsupported memory base address 0x%08x\n",
-			 arg_a);
+			arg_a);
 	} else {
 		/* Load into 32-bit GPR (R0-R15) */
-		cmdq_core_append_command(
-			pTask, (CMDQ_CODE_READ << 24) | (arg_a & 0xffff) |
-				       ((subsysCode & 0x1f) << 16) | (2 << 21),
+		cmdq_core_append_command(pTask,
+			(CMDQ_CODE_READ << 24) | (arg_a & 0xffff) |
+			((subsysCode & 0x1f) << 16) | (2 << 21),
 			valueRegId);
 	}
 
@@ -2743,21 +2704,22 @@ cmdq_core_insert_backup_instr(struct TaskStruct *pTask, const uint32_t regAddr,
 	/* so writeAddress is split into 2 parts */
 	/* and we store address in 64-bit GPR (P0-P7) */
 	CMDQ_GET_HIGH_ADDR(writeAddress, highAddr);
-	cmdq_core_append_command(pTask,
-				 (CMDQ_CODE_MOVE << 24) | highAddr |
-					 ((destRegId & 0x1f) << 16) | (4 << 21),
-				 (uint32_t)writeAddress);
+	cmdq_core_append_command(pTask, (CMDQ_CODE_MOVE << 24) |
+				 highAddr |
+				 ((destRegId & 0x1f) << 16) | (4 << 21),
+				 (uint32_t) writeAddress);
 
 	/* CMDQ_ERR("test %d\n", __LINE__); */
 
 	/* write to memory */
 	cmdq_core_append_command(pTask,
 				 (CMDQ_CODE_WRITE << 24) | (0 & 0xffff) |
-					 ((destRegId & 0x1f) << 16) | (6 << 21),
+				 ((destRegId & 0x1f) << 16) | (6 << 21),
 				 valueRegId);
 
 	CMDQ_VERBOSE("COMMAND: copy reg:0x%08x to phys:%pa, GPR(%d, %d)\n",
-		     arg_a, &writeAddress, valueRegId, destRegId);
+		arg_a, &writeAddress,
+		valueRegId, destRegId);
 
 	/* CMDQ_ERR("test %d\n", __LINE__); */
 }
@@ -2769,18 +2731,19 @@ cmdq_core_insert_backup_instr(struct TaskStruct *pTask, const uint32_t regAddr,
  *     >=0, okay case, return number of bytes for inserting instruction
  */
 #ifdef CMDQ_SECURE_PATH_NORMAL_IRQ
-static int32_t cmdq_core_insert_backup_cookie_instr(struct TaskStruct *pTask,
-						    int32_t thread)
+static int32_t cmdq_core_insert_backup_cookie_instr(
+	struct TaskStruct *pTask, int32_t thread)
 {
 	const enum CMDQ_DATA_REGISTER_ENUM valueRegId = CMDQ_DATA_REG_DEBUG;
 	const enum CMDQ_DATA_REGISTER_ENUM destRegId = CMDQ_DATA_REG_DEBUG_DST;
 	const uint32_t regAddr = CMDQ_THR_EXEC_CNT_PA(thread);
-	uint64_t addrCookieOffset =
-		CMDQ_SEC_SHARED_THR_CNT_OFFSET + thread * sizeof(uint32_t);
-	uint64_t WSMCookieAddr =
-		gCmdqContext.hSecSharedMem->MVABase + addrCookieOffset;
+	uint64_t addrCookieOffset = CMDQ_SEC_SHARED_THR_CNT_OFFSET +
+		thread * sizeof(uint32_t);
+	uint64_t WSMCookieAddr = gCmdqContext.hSecSharedMem->MVABase +
+		addrCookieOffset;
 	const uint32_t subsysBit = cmdq_get_func()->getSubsysLSBArgA();
 	int32_t subsysCode = cmdq_core_subsys_from_phys_addr(regAddr);
+	uint32_t highAddr = 0;
 
 	const enum CMDQ_EVENT_ENUM regAccessToken = CMDQ_SYNC_TOKEN_GPR_SET_4;
 
@@ -2796,36 +2759,34 @@ static int32_t cmdq_core_insert_backup_cookie_instr(struct TaskStruct *pTask,
 	/* bit 16-27: update_value */
 	/* wait and clear */
 	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) | regAccessToken,
-				 ((1 << 31) | (1 << 15) | 1));
+		((1 << 31) | (1 << 15) | 1));
 
 	/* Load into 32-bit GPR (R0-R15) */
-	cmdq_core_append_command(
-		pTask, (CMDQ_CODE_READ << 24) | (regAddr & 0xffff) |
-			       ((subsysCode & 0x1f) << subsysBit) | (2 << 21),
-		valueRegId);
+	cmdq_core_append_command(pTask,
+		(CMDQ_CODE_READ << 24) | (regAddr & 0xffff) |
+		((subsysCode & 0x1f) << subsysBit) | (2 << 21), valueRegId);
 
 	/* Note that <MOVE> arg_b is 48-bit */
 	/* so writeAddress is split into 2 parts */
 	/* and we store address in 64-bit GPR (P0-P7) */
+	CMDQ_GET_HIGH_ADDR(WSMCookieAddr, highAddr);
 	cmdq_core_append_command(pTask,
-				 (CMDQ_CODE_MOVE << 24) |
-					 ((WSMCookieAddr >> 32) & 0xffff) |
-					 ((destRegId & 0x1f) << 16) | (4 << 21),
-				 (uint32_t)WSMCookieAddr);
+		(CMDQ_CODE_MOVE << 24) | highAddr |
+		((destRegId & 0x1f) << 16) | (4 << 21),
+		(uint32_t) WSMCookieAddr);
 
 	/* write to memory */
 	cmdq_core_append_command(pTask,
-				 (CMDQ_CODE_WRITE << 24) |
-					 ((destRegId & 0x1f) << 16) | (6 << 21),
-				 valueRegId);
+		(CMDQ_CODE_WRITE << 24) |
+		((destRegId & 0x1f) << 16) | (6 << 21), valueRegId);
 
 	/* set directly */
 	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) | regAccessToken,
-				 ((1 << 31) | (1 << 16)));
+		((1 << 31) | (1 << 16)));
 
 	return 0;
 }
-#endif /* CMDQ_SECURE_PATH_NORMAL_IRQ */
+#endif	/* CMDQ_SECURE_PATH_NORMAL_IRQ */
 
 /**
  * Insert instruction to backup secure threads' cookie and IRQ to normal world
@@ -2834,20 +2795,20 @@ static int32_t cmdq_core_insert_backup_cookie_instr(struct TaskStruct *pTask,
  *     >=0, okay case, return number of bytes for inserting instruction
  */
 #ifdef CMDQ_SECURE_PATH_HW_LOCK
-static int32_t cmdq_core_insert_secure_IRQ_instr(struct TaskStruct *pTask,
-						 int32_t thread)
+static int32_t cmdq_core_insert_secure_IRQ_instr(
+	struct TaskStruct *pTask, int32_t thread)
 {
 	const uint32_t originalSize = pTask->commandSize;
 	const enum CMDQ_EVENT_ENUM regAccessToken = CMDQ_SYNC_TOKEN_GPR_SET_4;
 	const enum CMDQ_DATA_REGISTER_ENUM valueRegId = CMDQ_DATA_REG_DEBUG;
 	const enum CMDQ_DATA_REGISTER_ENUM destRegId = CMDQ_DATA_REG_DEBUG_DST;
 	const uint32_t regAddr = CMDQ_THR_EXEC_CNT_PA(thread);
-	uint64_t addrCookieOffset =
-		CMDQ_SEC_SHARED_THR_CNT_OFFSET + thread * sizeof(uint32_t);
-	uint64_t WSMCookieAddr =
-		gCmdqContext.hSecSharedMem->MVABase + addrCookieOffset;
+	uint64_t addrCookieOffset = CMDQ_SEC_SHARED_THR_CNT_OFFSET +
+			thread * sizeof(uint32_t);
+	uint64_t WSMCookieAddr = gCmdqContext.hSecSharedMem->MVABase +
+			addrCookieOffset;
 	uint64_t WSMIRQAddr = gCmdqContext.hSecSharedMem->MVABase +
-			      CMDQ_SEC_SHARED_IRQ_RAISED_OFFSET;
+			CMDQ_SEC_SHARED_IRQ_RAISED_OFFSET;
 	const uint32_t subsysBit = cmdq_get_func()->getSubsysLSBArgA();
 	int32_t subsysCode = cmdq_core_subsys_from_phys_addr(regAddr);
 	int32_t offset;
@@ -2877,45 +2838,46 @@ static int32_t cmdq_core_insert_secure_IRQ_instr(struct TaskStruct *pTask,
 	/* bit 16-27: update_value */
 	/* wait and clear */
 	/* set unlock WSM resource directly */
-	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) |
-						CMDQ_SYNC_SECURE_WSM_LOCK,
-				 ((1 << 31) | (1 << 15) | 1));
+	cmdq_core_append_command(pTask,
+		(CMDQ_CODE_WFE << 24) | CMDQ_SYNC_SECURE_WSM_LOCK,
+		((1 << 31) | (1 << 15) | 1));
 
 	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) | regAccessToken,
 				 ((1 << 31) | (1 << 15) | 1));
 
 	/* Load into 32-bit GPR (R0-R15) */
-	cmdq_core_append_command(
-		pTask, (CMDQ_CODE_READ << 24) | (regAddr & 0xffff) |
-			       ((subsysCode & 0x1f) << subsysBit) | (2 << 21),
-		valueRegId);
+	cmdq_core_append_command(pTask,
+				 (CMDQ_CODE_READ << 24) | (regAddr & 0xffff) |
+				 ((subsysCode & 0x1f) << subsysBit) | (2 << 21),
+				 valueRegId);
 
 	/* Note that <MOVE> arg_b is 48-bit */
 	/* so writeAddress is split into 2 parts */
 	/* and we store address in 64-bit GPR (P0-P7) */
 	cmdq_core_append_command(pTask,
 				 (CMDQ_CODE_MOVE << 24) |
-					 ((WSMCookieAddr >> 32) & 0xffff) |
-					 ((destRegId & 0x1f) << 16) | (4 << 21),
-				 (uint32_t)WSMCookieAddr);
+				 ((WSMCookieAddr >> 32) & 0xffff) |
+				 ((destRegId & 0x1f) << 16) | (4 << 21),
+				 (uint32_t) WSMCookieAddr);
 
 	/* write to memory */
 	cmdq_core_append_command(pTask,
 				 (CMDQ_CODE_WRITE << 24) |
-					 ((destRegId & 0x1f) << 16) | (6 << 21),
+				 ((destRegId & 0x1f) << 16) | (6 << 21),
 				 valueRegId);
 
 	/* Write GCE secure thread's IRQ to WSM */
-	cmdq_core_append_command(pTask, (CMDQ_CODE_MOVE << 24), ~(1 << thread));
+	cmdq_core_append_command(pTask,
+				 (CMDQ_CODE_MOVE << 24), ~(1 << thread));
 
 	cmdq_core_append_command(pTask,
 				 (CMDQ_CODE_MOVE << 24) |
-					 ((destRegId & 0x1f) << 16) | (4 << 21),
+				 ((destRegId & 0x1f) << 16) | (4 << 21),
 				 WSMIRQAddr);
 
-	cmdq_core_append_command(pTask, (CMDQ_CODE_WRITE << 24) |
-						((destRegId & 0x1f) << 16) |
-						(4 << 21) | 1,
+	cmdq_core_append_command(pTask,
+				 (CMDQ_CODE_WRITE << 24) |
+				 ((destRegId & 0x1f) << 16) | (4 << 21) | 1,
 				 (1 << thread));
 
 	/* set directly */
@@ -2924,13 +2886,13 @@ static int32_t cmdq_core_insert_secure_IRQ_instr(struct TaskStruct *pTask,
 
 	/* set unlock WSM resource directly */
 	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) |
-						CMDQ_SYNC_SECURE_WSM_LOCK,
-				 ((1 << 31) | (1 << 16)));
+		CMDQ_SYNC_SECURE_WSM_LOCK,
+		((1 << 31) | (1 << 16)));
 
 	/* set notify thread token directly */
 	cmdq_core_append_command(pTask, (CMDQ_CODE_WFE << 24) |
-						CMDQ_SYNC_SECURE_THR_EOF,
-				 ((1 << 31) | (1 << 16)));
+		CMDQ_SYNC_SECURE_THR_EOF,
+		((1 << 31) | (1 << 16)));
 
 	pTask->pCMDEnd += 4;
 
@@ -2946,8 +2908,8 @@ static int32_t cmdq_core_insert_secure_IRQ_instr(struct TaskStruct *pTask,
 }
 #endif
 
-static int32_t cmdq_core_insert_secure_handle_instr(struct TaskStruct *pTask,
-						    int32_t thread)
+static int32_t cmdq_core_insert_secure_handle_instr(
+	struct TaskStruct *pTask, int32_t thread)
 {
 #ifdef CMDQ_SECURE_PATH_HW_LOCK
 	return cmdq_core_insert_secure_IRQ_instr(pTask, thread);
@@ -2960,17 +2922,15 @@ static int32_t cmdq_core_insert_secure_handle_instr(struct TaskStruct *pTask,
 #endif
 }
 
-static void cmdq_core_reorder_task_array(
-	struct ThreadStruct *pThread,
-	int32_t thread,
-	int32_t prevID)
+static void cmdq_core_reorder_task_array(struct ThreadStruct *pThread,
+	int32_t thread, int32_t prevID)
 {
 	int loop, nextID, searchLoop, searchID;
 	int reorderCount = 0;
 
 	nextID = prevID + 1;
 	for (loop = 1; loop < (cmdq_core_max_task_in_thread(thread) - 1);
-	     loop++, nextID++) {
+		loop++, nextID++) {
 		if (nextID >= cmdq_core_max_task_in_thread(thread))
 			nextID = 0;
 
@@ -2978,8 +2938,8 @@ static void cmdq_core_reorder_task_array(
 			break;
 
 		searchID = nextID + 1;
-		for (searchLoop = (loop + 1);
-		     searchLoop < cmdq_core_max_task_in_thread(thread);
+		for (searchLoop = (loop + 1); searchLoop <
+				cmdq_core_max_task_in_thread(thread);
 		     searchLoop++, searchID++) {
 			if (searchID >= cmdq_core_max_task_in_thread(thread))
 				searchID = 0;
@@ -2988,9 +2948,8 @@ static void cmdq_core_reorder_task_array(
 				pThread->pCurTask[nextID] =
 					pThread->pCurTask[searchID];
 				pThread->pCurTask[searchID] = NULL;
-				CMDQ_VERBOSE(
-					"WAIT: reorder slot %d to slot 0%d.\n",
-					searchID, nextID);
+				CMDQ_VERBOSE("reorder slot %d to slot 0%d.\n",
+					     searchID, nextID);
 				if ((searchLoop - loop) > reorderCount)
 					reorderCount = searchLoop - loop;
 
@@ -2998,13 +2957,16 @@ static void cmdq_core_reorder_task_array(
 			}
 		}
 
-		if (((pThread->pCurTask[nextID]->pCMDEnd[0] >> 24) & 0xff) ==
-			    CMDQ_CODE_JUMP &&
-		    CMDQ_IS_END_ADDR(pThread->pCurTask[nextID]->pCMDEnd[-1])) {
+		if (pThread->pCurTask[nextID] &&
+			((pThread->pCurTask[nextID]->pCMDEnd[0] >> 24) & 0xff)
+				== CMDQ_CODE_JUMP &&
+			CMDQ_IS_END_ADDR(
+				pThread->pCurTask[nextID]->pCMDEnd[-1])) {
 			/* We reached the last task */
-			CMDQ_LOG(
-				"Break in last task loop: %d nextID: %d searchLoop: %d searchID: %d\n",
-				loop, nextID, searchLoop, searchID);
+			CMDQ_LOG("Break in last task loop: %d nextID: %d\n",
+				loop, nextID);
+			CMDQ_LOG("searchLoop: %d searchID: %d\n",
+				searchLoop, searchID);
 			break;
 		}
 	}
@@ -3014,21 +2976,28 @@ static void cmdq_core_reorder_task_array(
 }
 
 static int32_t cmdq_core_copy_buffer_impl(void *dst, void *src,
-					  const uint32_t size,
-					  const bool copyFromUser)
+	const uint32_t size,
+	const bool copyFromUser)
 {
 	int32_t status = 0;
 
-	if (false == copyFromUser) {
+	if (copyFromUser == false) {
 		CMDQ_VERBOSE("COMMAND: Copy kernel to 0x%p\n", dst);
 		memcpy(dst, src, size);
 	} else {
 		CMDQ_VERBOSE("COMMAND: Copy user to 0x%p\n", dst);
 		if (copy_from_user(dst, src, size)) {
-			CMDQ_AEE(
-				"CMDQ",
-				"CRDISPATCH_KEY:CMDQ Fail to copy from user 0x%p, size:%d\n",
+			char buffer[200] = {0};
+			int num = 0;
+
+			num += snprintf(buffer + num,
+				sizeof(buffer) - num,
+				"CRDISPATCH_KEY:CMDQ Fail to copy from user");
+			num += snprintf(buffer + num,
+				sizeof(buffer) - num,
+				" 0x%p, size:%d\n",
 				src, size);
+			CMDQ_AEE("CMDQ", "%s", buffer);
 			status = -ENOMEM;
 		}
 	}
@@ -3036,11 +3005,11 @@ static int32_t cmdq_core_copy_buffer_impl(void *dst, void *src,
 	return status;
 }
 
-int32_t cmdq_core_copy_cmd_to_task_impl(struct TaskStruct *pTask, void *src,
-					const uint32_t size,
-					const bool is_copy_from_user)
+int32_t cmdq_core_copy_cmd_to_task_impl(struct TaskStruct *pTask,
+	void *src, const uint32_t size,
+	const bool is_copy_from_user)
 {
-	uint32_t status = 0;
+	s32 status = 0;
 	uint32_t remaind_cmd_size = size;
 	uint32_t copy_size = 0;
 
@@ -3048,11 +3017,10 @@ int32_t cmdq_core_copy_cmd_to_task_impl(struct TaskStruct *pTask, void *src,
 		/* extend buffer to copy more instruction */
 		status = cmdq_core_extend_cmd_buffer(pTask);
 
-		copy_size = pTask->buf_available_size > remaind_cmd_size
-				    ? remaind_cmd_size
-				    : pTask->buf_available_size;
-		status = cmdq_core_copy_buffer_impl(
-			pTask->pCMDEnd + 1, src + size - remaind_cmd_size,
+		copy_size = pTask->buf_available_size > remaind_cmd_size ?
+			remaind_cmd_size : pTask->buf_available_size;
+		status = cmdq_core_copy_buffer_impl(pTask->pCMDEnd + 1,
+			src + size - remaind_cmd_size,
 			copy_size, is_copy_from_user);
 		if (status < 0)
 			return status;
@@ -3064,16 +3032,24 @@ int32_t cmdq_core_copy_cmd_to_task_impl(struct TaskStruct *pTask, void *src,
 		remaind_cmd_size -= copy_size;
 
 		if (unlikely(cmdq_core_task_is_buffer_size_valid(pTask) ==
-			     false)) {
-			/* buffer size is total size and should sync with
-			 * available space
-			 */
-			CMDQ_AEE(
-				"CMDQ",
-				"Buffer size: %u, available size: %u of %u and end cmd: 0x%p first va: 0x%p out of sync!\n",
+			false)) {
+			/* buffer size is total size and */
+			/* should sync with available space */
+			char buffer[200] = {0};
+			int num = 0;
+
+			num += snprintf(buffer + num,
+				sizeof(buffer) - num,
+				"Buffer size: %u,available size: %u of %u and",
 				pTask->bufferSize, pTask->buf_available_size,
-				(uint32_t)CMDQ_CMD_BUFFER_SIZE, pTask->pCMDEnd,
+				(uint32_t)CMDQ_CMD_BUFFER_SIZE);
+			num += snprintf(buffer + num,
+				sizeof(buffer) - num,
+				" end cmd: 0x%p first va: 0x%p out of sync!\n",
+				pTask->pCMDEnd,
 				cmdq_core_task_get_first_va(pTask));
+
+			CMDQ_AEE("CMDQ", "%s", buffer);
 			cmdq_core_dump_task(pTask);
 		}
 	}
@@ -3081,37 +3057,46 @@ int32_t cmdq_core_copy_cmd_to_task_impl(struct TaskStruct *pTask, void *src,
 	return status;
 }
 
-static dma_addr_t cmdq_core_get_current_pa_addr(struct TaskStruct *pTask)
+static dma_addr_t cmdq_core_get_current_pa_addr(
+	struct TaskStruct *pTask)
 {
-	return (cmdq_core_task_get_last_pa(pTask) + CMDQ_CMD_BUFFER_SIZE -
-		pTask->buf_available_size);
+	return (cmdq_core_task_get_last_pa(pTask) +
+		CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size);
 }
 
-bool cmdq_core_verfiy_command_desc_end(struct cmdqCommandStruct *pCommandDesc)
+bool cmdq_core_verfiy_command_desc_end(
+	struct cmdqCommandStruct *pCommandDesc)
 {
 	uint32_t *pCMDEnd = NULL;
 	bool valid = true;
+	bool internal_desc = pCommandDesc->privateData &&
+		((struct TaskPrivateStruct *)
+		(CMDQ_U32_PTR(pCommandDesc->privateData)))->internal;
+
 	/* make sure we have sufficient command to parse */
 	if (!CMDQ_U32_PTR(pCommandDesc->pVABase) ||
-	    pCommandDesc->blockSize < (2 * CMDQ_INST_SIZE))
+		pCommandDesc->blockSize < (2 * CMDQ_INST_SIZE))
 		return false;
 
-	if (true ==
-	    cmdq_core_is_request_from_user_space(pCommandDesc->scenario)) {
-		/* command buffer has not copied from user space yet, skip
-		 * verify.
-		 */
+	if (cmdq_core_is_request_from_user_space(
+			pCommandDesc->scenario) == true) {
+		/* command buffer has not copied */
+		/* from user space yet, skip verify. */
 		return true;
 	}
 
-	pCMDEnd = CMDQ_U32_PTR(pCommandDesc->pVABase) +
-		  (pCommandDesc->blockSize / sizeof(uint32_t)) - 1;
+	pCMDEnd =
+	    CMDQ_U32_PTR(pCommandDesc->pVABase) +
+		(pCommandDesc->blockSize / sizeof(uint32_t)) - 1;
 
 	/* make sure the command is ended by EOC + JUMP */
-	if ((pCMDEnd[-3] & 0x1) != 1) {
-		CMDQ_ERR(
-			"[CMD] command desc 0x%p does not throw IRQ (%08x:%08x), pEnd:%p(%p, %d)\n",
-			pCommandDesc, pCMDEnd[-3], pCMDEnd[-2], pCMDEnd,
+	if ((pCMDEnd[-3] & 0x1) != 1 && !internal_desc) {
+		CMDQ_ERR
+		    ("[CMD] command desc 0x%p does not throw\n",
+			pCommandDesc);
+		CMDQ_ERR
+		    ("IRQ (%08x:%08x), pEnd:%p(%p, %d)\n",
+			pCMDEnd[-3], pCMDEnd[-2], pCMDEnd,
 			CMDQ_U32_PTR(pCommandDesc->pVABase),
 			pCommandDesc->blockSize);
 		valid = false;
@@ -3119,22 +3104,21 @@ bool cmdq_core_verfiy_command_desc_end(struct cmdqCommandStruct *pCommandDesc)
 
 	if (((pCMDEnd[-2] & 0xFF000000) >> 24) != CMDQ_CODE_EOC ||
 	    ((pCMDEnd[0] & 0xFF000000) >> 24) != CMDQ_CODE_JUMP) {
-		CMDQ_ERR(
-			"[CMD] command desc 0x%p does not end in EOC+JUMP (%08x:%08x, %08x:%08x), pEnd:%p(%p, %d)\n",
-			pCommandDesc, pCMDEnd[-3], pCMDEnd[-2], pCMDEnd[-1],
-			pCMDEnd[0], pCMDEnd,
+		CMDQ_ERR("[CMD] command desc 0x%p does not end in EOC+JUMP\n",
+			pCommandDesc);
+		CMDQ_ERR("[CMD] (%08x:%08x, %08x:%08x), pEnd:%p(%p, %d)\n",
+			pCMDEnd[-3], pCMDEnd[-2],
+			pCMDEnd[-1], pCMDEnd[0], pCMDEnd,
 			CMDQ_U32_PTR(pCommandDesc->pVABase),
 			pCommandDesc->blockSize);
 		valid = false;
 	}
-#if 0
-	WARN_ON(!valid);
-#else
-	if (false == valid) {
+
+	if (valid == false) {
 		/* invalid command, raise AEE */
-		CMDQ_AEE("CMDQ", "INVALID command desc 0x%p\n", pCommandDesc);
+		CMDQ_AEE("CMDQ", "INVALID command desc 0x%p\n",
+			pCommandDesc);
 	}
-#endif
 
 	return valid;
 }
@@ -3148,11 +3132,12 @@ bool cmdq_core_verfiy_command_end(const struct TaskStruct *pTask)
 
 	/* make sure we have sufficient command to parse */
 	if (list_empty(&pTask->cmd_buffer_list) ||
-	    pTask->commandSize < (2 * CMDQ_INST_SIZE))
+		pTask->commandSize < (2 * CMDQ_INST_SIZE))
 		return false;
 
 #ifdef CMDQ_SECURE_PATH_HW_LOCK
-	if ((pTask->pCMDEnd[-3] & 0x1) != 1 && false == pTask->secData.isSecure)
+	if ((pTask->pCMDEnd[-3] & 0x1) != 1 &&
+		pTask->secData.is_secure == false)
 		noIRQ = true;
 #else
 	if ((pTask->pCMDEnd[-3] & 0x1) != 1)
@@ -3160,46 +3145,43 @@ bool cmdq_core_verfiy_command_end(const struct TaskStruct *pTask)
 #endif
 
 	/* make sure the command is ended by EOC + JUMP */
-	if (true == noIRQ) {
+	if (noIRQ) {
 		if (cmdq_get_func()->is_disp_loop(pTask->scenario)) {
 			/* Allow display only loop not throw IRQ */
-			CMDQ_MSG(
-				"[CMD] DISP Loop pTask 0x%p does not throw IRQ (%08x:%08x)\n",
-				pTask, pTask->pCMDEnd[-3], pTask->pCMDEnd[-2]);
+			CMDQ_MSG("[CMD] DISP Loop pTask 0x%p does not\n",
+				 pTask);
+			CMDQ_MSG("[CMD] throw IRQ (%08x:%08x)\n",
+				pTask->pCMDEnd[-3], pTask->pCMDEnd[-2]);
 		} else {
-			CMDQ_ERR(
-				"[CMD] pTask 0x%p does not throw IRQ (%08x:%08x)\n",
-				pTask, pTask->pCMDEnd[-3], pTask->pCMDEnd[-2]);
+			CMDQ_ERR("pTask 0x%p does not throw IRQ(%08x:%08x)\n",
+				 pTask, pTask->pCMDEnd[-3],
+				 pTask->pCMDEnd[-2]);
 			valid = false;
 		}
 	}
 	if (((pTask->pCMDEnd[-2] & 0xFF000000) >> 24) != CMDQ_CODE_EOC ||
 	    ((pTask->pCMDEnd[0] & 0xFF000000) >> 24) != CMDQ_CODE_JUMP) {
-
-		CMDQ_ERR(
-			"[CMD] pTask 0x%p does not end in EOC+JUMP (%08x:%08x, %08x:%08x)\n",
-			pTask, pTask->pCMDEnd[-3], pTask->pCMDEnd[-2],
-			pTask->pCMDEnd[-1], pTask->pCMDEnd[0]);
-		cmdq_core_dump_task(pTask);
-		cmdqCoreDebugDumpCommand(pTask);
+		CMDQ_ERR("Task:0x%p not end in EOC+JUMP(%08x:%08x,%08x:%08x)\n",
+			pTask,
+			pTask->pCMDEnd[-3], pTask->pCMDEnd[-2],
+			pTask->pCMDEnd[-1],
+			pTask->pCMDEnd[0]);
 		valid = false;
 	}
 
 	/* verify end of each buffer will jump to next buffer */
-	list_for_each_entry(cmd_buffer,
-		&pTask->cmd_buffer_list, listEntry)	{
+	list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list, listEntry) {
 		bool last_entry = list_is_last(&cmd_buffer->listEntry,
-					       &pTask->cmd_buffer_list);
+			&pTask->cmd_buffer_list);
 
 		if (last_inst) {
 			if (last_entry && pTask->pCMDEnd - 1 == last_inst) {
-				/* EOC+JUMP command locate at last 2nd buffer,
-				 * skip test
-				 */
+				/* EOC+JUMP command locate */
+				/* at last 2nd buffer, skip test */
 				break;
 			}
-			if ((last_inst[1] & 0x1) != 1 ||
-			    last_inst[0] != cmd_buffer->MVABase) {
+			if ((last_inst[1] & 0x1) != 1 || last_inst[0] !=
+				cmd_buffer->MVABase) {
 				CMDQ_ERR(
 					"Invalid task: 0x%p buffer jump instruction: 0x%08x:%08x next PA: 0x%pa cmd end:0x%p\n",
 					pTask, last_inst[1], last_inst[0],
@@ -3211,14 +3193,13 @@ bool cmdq_core_verfiy_command_end(const struct TaskStruct *pTask)
 		}
 
 		if (!last_entry) {
-			last_inst =
-				&cmd_buffer->pVABase[CMDQ_CMD_BUFFER_SIZE /
-							     sizeof(uint32_t) -
-						     2];
+			last_inst = &cmd_buffer->pVABase[
+				CMDQ_CMD_BUFFER_SIZE / sizeof(uint32_t) - 2];
 			if (last_inst[1] >> 24 != CMDQ_CODE_JUMP) {
-				CMDQ_ERR(
-					"Invalid task: 0x%p instruction: 0x%08x:%08x is not jump\n",
-					pTask, last_inst[1], last_inst[0]);
+				CMDQ_ERR("Invalid task: 0x%p\n",
+					pTask);
+				CMDQ_ERR("instr: 0x%08x:%08x is not jump\n",
+					last_inst[1], last_inst[0]);
 				cmdq_core_dump_buffer(pTask);
 				valid = false;
 				break;
@@ -3228,12 +3209,7 @@ bool cmdq_core_verfiy_command_end(const struct TaskStruct *pTask)
 
 	if (valid == false) {
 		/* Raise AEE */
-		CMDQ_AEE(
-			"CMDQ",
-			"Invalid task: 0x%p secure: %s last inst: 0x%08x:%08x 0x%08x:%08x\n",
-			pTask, pTask->secData.is_secure ? "True" : "False",
-			pTask->pCMDEnd[-2], pTask->pCMDEnd[-3],
-			pTask->pCMDEnd[0], pTask->pCMDEnd[-1]);
+		CMDQ_AEE("CMDQ", "INVALID pTask 0x%p\n", pTask);
 	}
 
 	return valid;
@@ -3261,38 +3237,38 @@ bool cmdq_core_task_finalize_end(struct TaskStruct *pTask)
 			pTask->pCMDEnd[0], pTask->pCMDEnd[-1], &pa,
 			pTask->bufferSize, pTask->commandSize, __LINE__);
 	} else if ((pTask->pCMDEnd[0] & 0x1) == 0 &&
-		   *((int32_t *)(pTask->pCMDEnd - 1)) ==
-			   (-pTask->commandSize + CMDQ_INST_SIZE)) {
+		*((int32_t *)(pTask->pCMDEnd - 1)) ==
+		(-pTask->commandSize + CMDQ_INST_SIZE)) {
 		/* JUMP to head of command, loop case. */
 		pa = cmdq_core_task_get_first_pa(pTask);
 		pTask->pCMDEnd[-1] = CMDQ_PHYS_TO_AREG(pa);
 		pTask->pCMDEnd[0] = (CMDQ_CODE_JUMP << 24 | 0x1);
 
 		CMDQ_MSG(
-			"Finalize JUMP: 0x%08x:%08x first pa: 0x%pa buffer size: %d cmd size: %d line: %d\n",
-			pTask->pCMDEnd[0], pTask->pCMDEnd[-1], &pa,
+			"Finalize JUMP: 0x%08x:%08x first pa: 0x%pa\n",
+			pTask->pCMDEnd[0], pTask->pCMDEnd[-1], &pa);
+		CMDQ_MSG(
+			"buffer size: %d cmd size: %d line: %d\n",
 			pTask->bufferSize, pTask->commandSize, __LINE__);
 	} else {
-		CMDQ_AEE(
-			"CMDQ",
-			"Final JUMP un-expect, task: 0x%p inst: (0x%p) 0x%08x:%08x size: %u(%u)\n",
-			pTask, pTask->pCMDEnd, pTask->pCMDEnd[0],
-			pTask->pCMDEnd[-1], pTask->commandSize,
-			pTask->bufferSize);
+		char buffer[200] = {0};
+		int num = 0;
+
+		num += snprintf(buffer + num, sizeof(buffer) - num,
+			"Final JUMP un-expect, task: 0x%p",
+			pTask);
+
+		num += snprintf(buffer + num, sizeof(buffer) - num,
+			"inst: (0x%p) 0x%08x:%08x size: %u(%u)\n",
+			pTask->pCMDEnd,
+			pTask->pCMDEnd[0], pTask->pCMDEnd[-1],
+			pTask->commandSize, pTask->bufferSize);
+
+		CMDQ_AEE("CMDQ", "%s", buffer);
 		return false;
 	}
 
 	return true;
-}
-
-bool cmdq_core_task_is_jump_inside(struct TaskStruct *pTask)
-{
-	dma_addr_t jump_to_pa = (dma_addr_t)pTask->pCMDEnd[-1];
-	dma_addr_t last_pa = cmdq_core_task_get_last_pa(pTask);
-
-	return ((pTask->pCMDEnd[0] & 0x1) == 1 && last_pa &&
-		jump_to_pa >= last_pa &&
-		jump_to_pa < last_pa + CMDQ_CMD_BUFFER_SIZE);
 }
 
 static struct TaskStruct *cmdq_core_find_free_task(void)
@@ -3307,7 +3283,7 @@ static struct TaskStruct *cmdq_core_find_free_task(void)
 		pTask = cmdq_core_task_create();
 	} else {
 		pTask = list_first_entry(&(gCmdqContext.taskFreeList),
-					 struct TaskStruct, listEntry);
+			struct TaskStruct, listEntry);
 		/* remove from free list */
 		list_del_init(&(pTask->listEntry));
 	}
@@ -3398,8 +3374,9 @@ static bool cmdq_core_check_instr_valid(const uint64_t instr)
 	return false;
 }
 
-static int32_t cmdq_core_check_task_valid(struct TaskStruct *pTask)
+static bool cmdq_core_check_task_valid(struct TaskStruct *pTask)
 {
+
 	struct CmdBufferStruct *cmd_buffer = NULL;
 	int32_t cmd_size = CMDQ_CMD_BUFFER_SIZE;
 	uint64_t *va;
@@ -3409,10 +3386,12 @@ static int32_t cmdq_core_check_task_valid(struct TaskStruct *pTask)
 		if (list_is_last(&cmd_buffer->listEntry,
 			&pTask->cmd_buffer_list))
 			cmd_size -= pTask->buf_available_size;
+
 		for (va = (uint64_t *)cmd_buffer->pVABase; ret &&
 			(unsigned long)(va + 1) <
 			(unsigned long)cmd_buffer->pVABase + cmd_size; va++)
 			ret &= cmdq_core_check_instr_valid(*va);
+
 		if (ret && (*va >> 56) != CMDQ_CODE_JUMP)
 			ret &= cmdq_core_check_instr_valid(*va);
 		if (!ret)
@@ -3421,9 +3400,9 @@ static int32_t cmdq_core_check_task_valid(struct TaskStruct *pTask)
 	return ret;
 }
 
-static int32_t
-cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
-				  struct cmdqCommandStruct *pCommandDesc)
+static int32_t cmdq_core_insert_read_reg_command(
+	struct TaskStruct *pTask,
+	struct cmdqCommandStruct *pCommandDesc)
 {
 	/* #define CMDQ_PROFILE_COMMAND */
 
@@ -3433,8 +3412,7 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 	enum CMDQ_DATA_REGISTER_ENUM valueRegId;
 	enum CMDQ_DATA_REGISTER_ENUM destRegId;
 	enum CMDQ_EVENT_ENUM regAccessToken;
-	const bool userSpaceRequest =
-		cmdq_core_is_request_from_user_space(pTask->scenario);
+	const bool userSpaceRequest = false;
 	bool postInstruction = false;
 
 	int32_t subsysCode;
@@ -3447,12 +3425,11 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 	/* calculate required buffer size */
 	/* we need to consider {READ, MOVE, WRITE} for each register */
 	/* and the SYNC in the begin and end */
-	if (pTask->regCount) {
+	if (pTask->regCount && pTask->regCount <= CMDQ_MAX_DUMP_REG_COUNT) {
 		extraBufferSize = (3 * CMDQ_INST_SIZE * pTask->regCount) +
-				  (2 * CMDQ_INST_SIZE);
-		/* Add move instruction count for handle Extra APB address (add
-		 * move instructions)
-		 */
+			(2 * CMDQ_INST_SIZE);
+		/* Add move instruction count for handle */
+		/* Extra APB address (add move instructions) */
 		for (i = 0; i < pTask->regCount; ++i) {
 			physAddr = CMDQ_U32_PTR(
 				pCommandDesc->regRequest.regAddresses)[i];
@@ -3464,8 +3441,8 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 		extraBufferSize = 0;
 	}
 
-	CMDQ_VERBOSE("test %d, original command size = %d\n", __LINE__,
-		     pTask->commandSize);
+	CMDQ_VERBOSE("test %d, original command size = %d\n",
+		__LINE__, pTask->commandSize);
 
 	/* init pCMDEnd */
 	/* mark command end to NULL as initial state */
@@ -3476,29 +3453,27 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 
 	/* for post instruction process we copy last 2 inst later */
 	postInstruction = (pTask->regCount != 0 && extraBufferSize != 0) ||
-			  pTask->secData.is_secure;
+		pTask->secData.is_secure;
 
-	/* Copy the commands to our DMA buffer, except last 2 instruction
-	 * EOC+JUMP.
-	 */
+	/* Copy the commands to our DMA buffer, */
+	/* except last 2 instruction EOC+JUMP. */
 	copyCmdSrc = CMDQ_U32_PTR(pCommandDesc->pVABase);
 	/* end cmd will copy after post read */
 	if (postInstruction)
 		copyCmdSize = pCommandDesc->blockSize - 2 * CMDQ_INST_SIZE;
 	else
 		copyCmdSize = pCommandDesc->blockSize;
-	status = cmdq_core_copy_cmd_to_task_impl(pTask, copyCmdSrc, copyCmdSize,
-						 userSpaceRequest);
+	status = cmdq_core_copy_cmd_to_task_impl(pTask, copyCmdSrc,
+		copyCmdSize, userSpaceRequest);
 	if (status < 0)
 		return status;
 
 	/* make sure instructions are really in DRAM */
 	smp_mb();
 
-	CMDQ_VERBOSE(
-		"[CMD] line: %d CMDEnd: %p cmdSize: %d bufferSize: %u block size: %u\n",
-		__LINE__, pTask->pCMDEnd, pTask->commandSize, pTask->bufferSize,
-		pCommandDesc->blockSize);
+	CMDQ_VERBOSE("CMDEnd: %p cmdSize: %d bufferSize: %u block size: %u\n",
+		pTask->pCMDEnd, pTask->commandSize,
+		pTask->bufferSize, pCommandDesc->blockSize);
 
 	if (userSpaceRequest && !cmdq_core_check_task_valid(pTask))
 		return -EFAULT;
@@ -3506,8 +3481,7 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 	/* If no read request, no post-process needed. Do verify and stop */
 	if (postInstruction == false) {
 		if (cmdq_core_task_finalize_end(pTask) == false) {
-			CMDQ_ERR(
-				"[CMD] with smp_mb() cmdSize: %d bufferSize: %u blockSize: %d\n",
+			CMDQ_ERR("[CMD]cmdSize:%d bufferSize:%u blockSize:%d\n",
 				pTask->commandSize, pTask->bufferSize,
 				pCommandDesc->blockSize);
 			cmdq_core_dump_task(pTask);
@@ -3521,20 +3495,25 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 	 * Backup end and append cmd
 	 */
 
-	if (pTask->regCount) {
+	if (pTask->regCount && pTask->regCount <= CMDQ_MAX_DUMP_REG_COUNT) {
 		CMDQ_VERBOSE("COMMAND: allocate register output section\n");
 		/* allocate register output section */
-		WARN_ON(pTask->regResults);
-		pTask->regResults = cmdq_core_alloc_hw_buffer(
-			cmdq_dev_get(),
+		if (pTask->regResults)
+			CMDQ_AEE("CMDQ",
+				"Result is not empty, addr:0x%p task:0x%p\n",
+				pTask->regResults, pTask);
+		pTask->regResults = cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
 			pTask->regCount * sizeof(pTask->regResults[0]),
-			&pTask->regResultsMVA, GFP_KERNEL);
+			&pTask->regResultsMVA,
+			GFP_KERNEL);
 		CMDQ_MSG("COMMAND: result buf VA: 0x%p, PA: %pa\n",
-			 pTask->regResults, &pTask->regResultsMVA);
+			pTask->regResults,
+			&pTask->regResultsMVA);
 
 		/* allocate GPR resource */
-		cmdq_get_func()->getRegID(pTask->engineFlag, &valueRegId,
-					  &destRegId, &regAccessToken);
+		cmdq_get_func()->getRegID(pTask->engineFlag,
+					&valueRegId, &destRegId,
+					  &regAccessToken);
 
 		/* use SYNC TOKEN to make sure only 1 thread access at a time */
 		/* bit 0-11: wait_value */
@@ -3544,15 +3523,16 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 
 		/* wait and clear */
 		cmdq_core_append_command(pTask,
-					 (CMDQ_CODE_WFE << 24) | regAccessToken,
+					 (CMDQ_CODE_WFE << 24) |
+					 regAccessToken,
 					 ((1 << 31) | (1 << 15) | 1));
 
 		for (i = 0; i < pTask->regCount; ++i) {
-			cmdq_core_insert_backup_instr(
-				pTask, CMDQ_U32_PTR(pCommandDesc->regRequest
-							    .regAddresses)[i],
+			cmdq_core_insert_backup_instr(pTask,
+				CMDQ_U32_PTR(
+				pCommandDesc->regRequest.regAddresses)[i],
 				pTask->regResultsMVA +
-					(i * sizeof(pTask->regResults[0])),
+				(i * sizeof(pTask->regResults[0])),
 				valueRegId, destRegId);
 		}
 
@@ -3568,8 +3548,8 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 		 * use ID to insert secure instruction.
 		 * The acquire thread process may still fail later.
 		 */
-		int32_t thread =
-			cmdq_get_func()->getThreadID(pTask->scenario, true);
+		int32_t thread = cmdq_get_func()->getThreadID(pTask->scenario,
+			true);
 
 		status = cmdq_core_insert_secure_handle_instr(pTask, thread);
 		if (status < 0)
@@ -3577,24 +3557,24 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 	}
 
 	/* copy END instructsions EOC+JUMP */
-	status = cmdq_core_copy_cmd_to_task_impl(
-		pTask, copyCmdSrc + (copyCmdSize / sizeof(copyCmdSrc[0])),
-		2 * CMDQ_INST_SIZE, userSpaceRequest);
+	status = cmdq_core_copy_cmd_to_task_impl(pTask,
+			copyCmdSrc + (copyCmdSize / sizeof(copyCmdSrc[0])),
+			2 * CMDQ_INST_SIZE, userSpaceRequest);
 	if (status < 0)
 		return status;
 
 	/* make sure instructions are really in DRAM */
 	smp_mb();
 
-	CMDQ_VERBOSE(
-		"[CMD] line: %d CMDEnd: %p cmdSize: %d bufferSize: %u block size: %u\n",
-		__LINE__, pTask->pCMDEnd, pTask->commandSize, pTask->bufferSize,
-		pCommandDesc->blockSize);
+	CMDQ_VERBOSE("[CMD]CMDEnd:%p cmdSize:%d bufferSize:%u block size:%u\n",
+		pTask->pCMDEnd,
+		pTask->commandSize,
+		pTask->bufferSize, pCommandDesc->blockSize);
 
 	if (cmdq_core_task_finalize_end(pTask) == false) {
-		CMDQ_ERR(
-			"[CMD] with smp_mb() cmdSize: %d bufferSize: %u blockSize: %d\n",
-			pTask->commandSize, pTask->bufferSize,
+		CMDQ_ERR("[CMD] cmdSize: %d bufferSize: %u blockSize: %d\n",
+			pTask->commandSize,
+			pTask->bufferSize,
 			pCommandDesc->blockSize);
 		cmdq_core_dump_task(pTask);
 		cmdq_core_dump_all_task();
@@ -3605,22 +3585,22 @@ cmdq_core_insert_read_reg_command(struct TaskStruct *pTask,
 
 static struct TaskStruct *cmdq_core_acquire_task(
 	struct cmdqCommandStruct *pCommandDesc,
-	CmdqInterruptCB loopCB,
-	unsigned long loopData)
+	CmdqInterruptCB loopCB, unsigned long loopData)
 {
 	struct TaskStruct *pTask = NULL;
-	void *p_metadatas = NULL;
-	uint32_t metadata_length;
 	int32_t status;
 
-	CMDQ_MSG(
-		"-->TASK: acquire task begin CMD: 0x%p, size: %d, Eng: 0x%016llx\n",
-		CMDQ_U32_PTR(pCommandDesc->pVABase), pCommandDesc->blockSize,
+	CMDQ_MSG("-->TASK: acquire task begin CMD: 0x%p\n",
+		CMDQ_U32_PTR(pCommandDesc->pVABase));
+	CMDQ_MSG("-->TASK: size: %d, Eng: 0x%016llx\n",
+		pCommandDesc->blockSize,
 		pCommandDesc->engineFlag);
 	CMDQ_PROF_START(current->pid, __func__);
 
 	pTask = cmdq_core_find_free_task();
 	do {
+		struct TaskPrivateStruct *private = NULL, *desc_private = NULL;
+
 		if (pTask == NULL) {
 			CMDQ_AEE("CMDQ", "Can't acquire task info\n");
 			break;
@@ -3632,8 +3612,6 @@ static struct TaskStruct *cmdq_core_acquire_task(
 		pTask->scenario = pCommandDesc->scenario;
 		pTask->priority = pCommandDesc->priority;
 		pTask->engineFlag = pCommandDesc->engineFlag;
-		pTask->privateData = (void *)(unsigned long long *)&pCommandDesc
-					     ->privateData;
 		pTask->loopCallback = loopCB;
 		pTask->loopData = loopData;
 		pTask->taskState = TASK_STATE_WAITING;
@@ -3653,27 +3631,51 @@ static struct TaskStruct *cmdq_core_acquire_task(
 #endif
 #endif
 
+		/* reset private data from desc */
+		desc_private = (struct TaskPrivateStruct *)CMDQ_U32_PTR(
+			pCommandDesc->privateData);
+		if (desc_private) {
+			private = kzalloc(sizeof(*private), GFP_KERNEL);
+			pTask->privateData = private;
+			if (private)
+				*private = *desc_private;
+		}
+
 		/* secure exec data */
 		pTask->secData.is_secure = pCommandDesc->secData.is_secure;
+#ifdef CMDQ_SECURE_PATH_SUPPORT
 		pTask->secData.enginesNeedDAPC =
 			pCommandDesc->secData.enginesNeedDAPC;
 		pTask->secData.enginesNeedPortSecurity =
-			pCommandDesc->secData.enginesNeedPortSecurity;
-		pTask->secData.addrMetadataCount =
-			pCommandDesc->secData.addrMetadataCount;
+		    pCommandDesc->secData.enginesNeedPortSecurity;
+
 		if (pTask->secData.is_secure == true &&
-		    pTask->secData.addrMetadataCount > 0) {
+			pCommandDesc->secData.addrMetadataCount > 0 &&
+			pCommandDesc->secData.addrMetadataCount <
+				CMDQ_IWC_MAX_ADDR_LIST_LENGTH) {
+			u32 metadata_length = 0;
+			void *p_metadatas = NULL;
+
+			pTask->secData.addrMetadataCount =
+				pCommandDesc->secData.addrMetadataCount;
 			metadata_length = (pTask->secData.addrMetadataCount) *
 				sizeof(struct cmdqSecAddrMetadataStruct);
 			/* create sec data task buffer for working */
 			p_metadatas = kzalloc(metadata_length, GFP_KERNEL);
 			if (p_metadatas == NULL) {
 				/* raise AEE first */
-				CMDQ_AEE(
-					"CMDQ",
-					"Can't alloc secData buffer, count:%d, alloacted_size:%d\n",
-					pTask->secData.addrMetadataCount,
+				char buffer[200] = {0};
+				int num = 0;
+
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					"Can't alloc secData buffer,count:%d,",
+					pTask->secData.addrMetadataCount);
+				num += snprintf(buffer + num,
+					sizeof(buffer) - num,
+					" alloacted_size:%d\n",
 					metadata_length);
+				CMDQ_AEE("CMDQ", "%s", buffer);
 
 				/* then release task */
 				cmdq_core_release_task(pTask);
@@ -3681,18 +3683,25 @@ static struct TaskStruct *cmdq_core_acquire_task(
 				break;
 			}
 			memcpy(p_metadatas,
-			       CMDQ_U32_PTR(
-				       pCommandDesc->secData.addrMetadatas),
+				CMDQ_U32_PTR(
+					pCommandDesc->secData.addrMetadatas),
 			       metadata_length);
+			pTask->secData.addrMetadatas =
+				(cmdqU32Ptr_t)(unsigned long)p_metadatas;
+		} else {
+			pTask->secData.addrMetadatas =
+				(cmdqU32Ptr_t)(unsigned long)NULL;
+			pTask->secData.addrMetadataCount = 0;
 		}
-		pTask->secData.addrMetadatas =
-			(cmdqU32Ptr_t)(unsigned long)p_metadatas;
+#endif
 
 		/* profile data for command profiling */
 		if (cmdq_get_func()->shouldProfile(pTask->scenario)) {
-			pTask->profileData = cmdq_core_alloc_hw_buffer(
-				cmdq_dev_get(), 2 * sizeof(uint32_t),
-				&pTask->profileDataPA, GFP_KERNEL);
+			pTask->profileData =
+			    cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
+						      2 * sizeof(uint32_t),
+						      &pTask->profileDataPA,
+						      GFP_KERNEL);
 		} else {
 			pTask->profileData = NULL;
 		}
@@ -3712,40 +3721,36 @@ static struct TaskStruct *cmdq_core_acquire_task(
 		/* store caller info for debug */
 		if (current) {
 			pTask->callerPid = current->pid;
-			memcpy(pTask->callerName, current->comm,
-			       sizeof(current->comm));
+			memcpy(pTask->callerName,
+				current->comm, sizeof(current->comm));
 		}
 
 		/* store user debug string for debug */
 		if (pCommandDesc->userDebugStr != 0 &&
-		    pCommandDesc->userDebugStrLen > 0) {
+			pCommandDesc->userDebugStrLen > 0) {
 			pTask->userDebugStr = kzalloc(
 				pCommandDesc->userDebugStrLen, GFP_KERNEL);
 			if (pTask->userDebugStr != NULL) {
 				int len = 0;
 
-				len = strncpy_from_user(
-					pTask->userDebugStr,
-					(const char *)(unsigned long)
-					(pCommandDesc->userDebugStr),
-					pCommandDesc->userDebugStrLen);
+				len = strncpy_from_user(pTask->userDebugStr,
+						(const char *)(unsigned long)
+						(pCommandDesc->userDebugStr),
+						pCommandDesc->userDebugStrLen);
 				if (len < 0) {
-					CMDQ_ERR(
-						"copy user debug memory failed, size: %d\n",
+					CMDQ_ERR("copy memory fail,size:%d\n",
 						pCommandDesc->userDebugStrLen);
 				} else if (len ==
-					   pCommandDesc->userDebugStrLen) {
-					pTask->userDebugStr
-						[pCommandDesc->userDebugStrLen -
-						 1] = '\0';
+					pCommandDesc->userDebugStrLen) {
+					pTask->userDebugStr[
+						pCommandDesc->userDebugStrLen
+						- 1] = '\0';
 				}
-				CMDQ_MSG(
-					"user debug string: %s\n",
-					(const char *)(unsigned long)
-					(pCommandDesc->userDebugStr));
+				CMDQ_MSG("user debug string: %s\n",
+					(const char *)(unsigned long)(
+						pCommandDesc->userDebugStr));
 			} else {
-				CMDQ_ERR(
-					"allocate user debug memory failed, size: %d\n",
+				CMDQ_ERR("allocate memory failed, size: %d\n",
 					pCommandDesc->userDebugStrLen);
 			}
 		}
@@ -3773,13 +3778,11 @@ static struct TaskStruct *cmdq_core_acquire_task(
 
 		/* add to waiting list, keep it sorted by priority */
 		/* so that we add high-priority tasks first. */
-		list_for_each(p, &gCmdqContext.taskWaitList)
-		{
+		list_for_each(p, &gCmdqContext.taskWaitList) {
 			taskEntry = list_entry(p, struct TaskStruct, listEntry);
 			/* keep the list sorted. */
-			/* higher priority tasks are inserted in front of the
-			 * queue
-			 */
+			/* higher priority tasks are  */
+			/* inserted in front of the queue */
 			if (taskEntry->priority < pTask->priority)
 				break;
 
@@ -3795,9 +3798,14 @@ static struct TaskStruct *cmdq_core_acquire_task(
 	return pTask;
 }
 
+bool cmdq_core_is_clock_enabled(void)
+{
+	return (atomic_read(&gCmdqThreadUsage) > 0);
+}
+
 static void cmdq_core_enable_common_clock_locked(const bool enable,
-	const uint64_t engineFlag,
-	enum CMDQ_SCENARIO_ENUM scenario)
+				 const uint64_t engineFlag,
+				 enum CMDQ_SCENARIO_ENUM scenario)
 {
 	/* CMDQ(GCE) clock */
 	if (enable) {
@@ -3818,16 +3826,16 @@ static void cmdq_core_enable_common_clock_locked(const bool enable,
 #endif
 			/* Restore event */
 			cmdq_get_func()->eventRestore();
+
 		}
 		atomic_inc(&gCmdqThreadUsage);
 
-		/* SMI related threads common clock enable, excluding display
-		 * scenario on his own
-		 */
+		/* SMI related threads common clock enable, */
+		/* excluding display scenario on his own */
 		if (!cmdq_get_func()->isDispScenario(scenario)) {
 			if (atomic_read(&gSMIThreadUsage) == 0) {
 				CMDQ_VERBOSE("[CLOCK] SMI clock enable %d\n",
-					     scenario);
+					scenario);
 				cmdq_get_func()->enableCommonClockLocked(
 					enable);
 			}
@@ -3847,15 +3855,14 @@ static void cmdq_core_enable_common_clock_locked(const bool enable,
 			cmdq_get_func()->enableGCEClockLocked(enable);
 		}
 
-		/* SMI related threads common clock enable, excluding display
-		 * scenario on his own
-		 */
+		/* SMI related threads common clock enable, */
+		/* excluding display scenario on his own */
 		if (!cmdq_get_func()->isDispScenario(scenario)) {
 			atomic_dec(&gSMIThreadUsage);
 
 			if (atomic_read(&gSMIThreadUsage) <= 0) {
 				CMDQ_VERBOSE("[CLOCK] SMI clock disable %d\n",
-					     scenario);
+					scenario);
 				cmdq_get_func()->enableCommonClockLocked(
 					enable);
 			}
@@ -3863,9 +3870,9 @@ static void cmdq_core_enable_common_clock_locked(const bool enable,
 	}
 }
 
-static uint64_t
-cmdq_core_get_actual_engine_flag_for_enable_clock(uint64_t engineFlag,
-						  int32_t thread)
+static uint64_t cmdq_core_get_actual_engine_flag_for_enable_clock(
+	uint64_t engineFlag,
+	int32_t thread)
 {
 	struct EngineStruct *pEngine;
 	struct ThreadStruct *pThread;
@@ -3880,9 +3887,7 @@ cmdq_core_get_actual_engine_flag_for_enable_clock(uint64_t engineFlag,
 			if (pEngine[index].userCount <= 0) {
 				pEngine[index].currOwner = thread;
 				engines |= (1LL << index);
-				/* also assign engine flag
-				 * into struct ThreadStruct
-				 */
+				/* also assign engine flag into ThreadStruct */
 				pThread[thread].engineFlag |= (1LL << index);
 			}
 
@@ -3894,7 +3899,8 @@ cmdq_core_get_actual_engine_flag_for_enable_clock(uint64_t engineFlag,
 
 static int32_t gCmdqISPClockCounter;
 
-static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
+static void cmdq_core_enable_clock(uint64_t engineFlag,
+				   int32_t thread,
 				   uint64_t engineMustEnableClock,
 				   enum CMDQ_SCENARIO_ENUM scenario)
 {
@@ -3903,9 +3909,10 @@ static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
 	struct CmdqCBkStruct *pCallback;
 	int32_t status;
 
-	CMDQ_VERBOSE(
-		"-->CLOCK: Enable flag 0x%llx thread %d begin, mustEnable: 0x%llx(0x%llx)\n",
-		engineFlag, thread, engineMustEnableClock, engines);
+	CMDQ_VERBOSE("-->CLOCK: Enable flag 0x%llx thread %d begin\n",
+		engineFlag, thread);
+	CMDQ_VERBOSE("-->CLOCK: mustEnable: 0x%llx(0x%llx)\n",
+		engineMustEnableClock, engines);
 
 	/* enable fundamental clocks if needed */
 	cmdq_core_enable_common_clock_locked(true, engineFlag, scenario);
@@ -3916,24 +3923,21 @@ static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
 	/* involves ISP. Ignore the ISP HW flags. */
 	if (cmdq_core_is_group_flag(CMDQ_GROUP_ISP, engineFlag)) {
 		CMDQ_VERBOSE("CLOCK: enable group %d clockOn\n",
-			     CMDQ_GROUP_ISP);
+			CMDQ_GROUP_ISP);
 
 		if (pCallback[CMDQ_GROUP_ISP].clockOn == NULL) {
 			CMDQ_ERR("CLOCK: enable group %d clockOn func NULL\n",
-				 CMDQ_GROUP_ISP);
+				CMDQ_GROUP_ISP);
 		} else {
 			status = pCallback[CMDQ_GROUP_ISP].clockOn(
 				gCmdqEngineGroupBits[CMDQ_GROUP_ISP] &
 				engineFlag);
 
-#if 1
 			++gCmdqISPClockCounter;
-#endif
 
 			if (status < 0) {
 				/* Error status print */
-				CMDQ_ERR(
-					"CLOCK: enable group %d clockOn failed\n",
+				CMDQ_ERR("CLK:enable group:%d clockOn fail\n",
 					CMDQ_GROUP_ISP);
 			}
 		}
@@ -3948,12 +3952,13 @@ static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
 		if (index == CMDQ_GROUP_ISP)
 			continue;
 
-		if (cmdq_core_is_group_flag(index, engines)) {
+		if (cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM) index,
+			engines)) {
 			CMDQ_MSG("CLOCK: enable group %d clockOn\n", index);
 			if (pCallback[index].clockOn == NULL) {
-				CMDQ_LOG(
-					"[WARNING]CLOCK: enable group %d clockOn func NULL\n",
-					index);
+				CMDQ_LOG("[WARNING]CLOCK: enable group %d\n",
+					 index);
+				CMDQ_LOG("clockOn func NULL\n");
 				continue;
 			}
 			status = pCallback[index].clockOn(
@@ -3961,7 +3966,7 @@ static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
 			if (status < 0) {
 				/* Error status print */
 				CMDQ_ERR(
-					"CLOCK: enable group %d clockOn failed\n",
+				"CLOCK: enable group %d clockOn failed\n",
 					index);
 			}
 		}
@@ -3970,9 +3975,9 @@ static void cmdq_core_enable_clock(uint64_t engineFlag, int32_t thread,
 	CMDQ_MSG("<--CLOCK: Enable hardware clock end\n");
 }
 
-static int32_t
-cmdq_core_can_start_to_acquire_HW_thread_unlocked(const uint64_t engineFlag,
-						  const bool is_secure)
+static int32_t cmdq_core_can_start_to_acquire_HW_thread_unlocked(
+	const uint64_t engineFlag,
+	const bool is_secure)
 {
 	struct TaskStruct *pFirstWaitingTask = NULL;
 	struct TaskStruct *pTempTask = NULL;
@@ -3984,11 +3989,10 @@ cmdq_core_can_start_to_acquire_HW_thread_unlocked(const uint64_t engineFlag,
 	int32_t msgMAXSize;
 
 	/* find the first waiting task with OVERLAPPED engine flag with pTask */
-	list_for_each(p, &gCmdqContext.taskWaitList)
-	{
+	list_for_each(p, &gCmdqContext.taskWaitList) {
 		pTempTask = list_entry(p, struct TaskStruct, listEntry);
 		if (pTempTask != NULL &&
-		    (engineFlag & (pTempTask->engineFlag))) {
+			(engineFlag & (pTempTask->engineFlag))) {
 			pFirstWaitingTask = pTempTask;
 			break;
 		}
@@ -3996,26 +4000,24 @@ cmdq_core_can_start_to_acquire_HW_thread_unlocked(const uint64_t engineFlag,
 
 	do {
 		if (pFirstWaitingTask == NULL) {
-			/* no waiting task with overlape engine, go to dispath
-			 * thread
-			 */
+			/* no waiting task with overlape */
+			/* engine, go to dispath thread */
 			break;
 		}
 
 		preferSecurePath = pFirstWaitingTask->secData.is_secure;
 
 		if (preferSecurePath == is_secure) {
-			/* same security path as first waiting task, go to start
-			 * to thread dispatch
-			 */
-			cmdq_core_longstring_init(longMsg, &msgOffset,
-						  &msgMAXSize);
-			cmdqCoreLongString(
-				false, longMsg, &msgOffset, &msgMAXSize,
+			/* same security path as first */
+			/* waiting task, go to start to thread dispatch */
+			cmdq_core_longstring_init(longMsg,
+				&msgOffset, &msgMAXSize);
+			cmdqCoreLongString(false, longMsg,
+				&msgOffset, &msgMAXSize,
 				"THREAD: is sec(%d, eng:0x%llx) as first waiting task",
 				is_secure, engineFlag);
-			cmdqCoreLongString(
-				false, longMsg, &msgOffset, &msgMAXSize,
+			cmdqCoreLongString(false, longMsg, &msgOffset,
+				&msgMAXSize,
 				"(0x%p, eng:0x%llx), start thread dispatch.\n",
 				pFirstWaitingTask,
 				pFirstWaitingTask->engineFlag);
@@ -4026,9 +4028,8 @@ cmdq_core_can_start_to_acquire_HW_thread_unlocked(const uint64_t engineFlag,
 			break;
 		}
 
-		CMDQ_VERBOSE(
-			"THREAD: is not the first waiting task(0x%p), yield.\n",
-			pFirstWaitingTask);
+		CMDQ_VERBOSE("THR:not the first waiting task(0x%p), yield.\n",
+			     pFirstWaitingTask);
 		status = -EFAULT;
 	} while (0);
 
@@ -4048,10 +4049,10 @@ cmdq_core_can_start_to_acquire_HW_thread_unlocked(const uint64_t engineFlag,
  *     0 for success; else the error code is returned
  */
 
-static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
-						     bool forceLog,
-						     const bool is_secure,
-						     int32_t *pThreadOut)
+static bool cmdq_core_check_engine_conflict_unlocked(
+	const uint64_t engineFlag,
+	bool forceLog,
+	const bool is_secure, int32_t *pThreadOut)
 {
 	struct EngineStruct *pEngine;
 	struct ThreadStruct *pThread;
@@ -4070,13 +4071,13 @@ static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
 
 	engine = engineFlag;
 	thread = (*pThreadOut);
-	free = (thread == CMDQ_INVALID_THREAD)
-		       ? 0xFFFFFFFF
-		       : 0xFFFFFFFF & (~(0x1 << thread));
+	free = (thread == CMDQ_INVALID_THREAD) ? 0xFFFFFFFF :
+		0xFFFFFFFF & (~(0x1 << thread));
 
 	/* check if engine conflict */
-	for (index = 0; ((index < CMDQ_MAX_ENGINE_COUNT) && (engine != 0));
-	     index++) {
+	for (index = 0;
+		((index < CMDQ_MAX_ENGINE_COUNT) && (engine != 0));
+		index++) {
 		if (engine & (0x1LL << index)) {
 			if (pEngine[index].currOwner == CMDQ_INVALID_THREAD) {
 				continue;
@@ -4088,18 +4089,22 @@ static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
 				/* we need to wait. */
 				if (forceLog) {
 					cmdq_core_longstring_init(longMsg,
-								  &msgOffset,
-								  &msgMAXSize);
-					cmdqCoreLongString(
-						true, longMsg, &msgOffset,
-						&msgMAXSize,
-						"THREAD: try locate on thread %d but engine %d",
-						thread, index);
-					cmdqCoreLongString(
-						true, longMsg, &msgOffset,
-						&msgMAXSize,
-						" also occupied by thread %d, secure:%d\n",
-						pEngine[index].currOwner,
+						&msgOffset, &msgMAXSize);
+					cmdqCoreLongString(true, longMsg,
+						&msgOffset, &msgMAXSize,
+						"THREAD: try locate on thr %d",
+						thread);
+					cmdqCoreLongString(true, longMsg,
+						&msgOffset, &msgMAXSize,
+						" but engine %d",
+						index);
+					cmdqCoreLongString(true, longMsg,
+						&msgOffset, &msgMAXSize,
+						" also occupied by thread %d,",
+						pEngine[index].currOwner);
+					cmdqCoreLongString(true, longMsg,
+						&msgOffset, &msgMAXSize,
+						" secure:%d\n",
 						is_secure);
 					if (msgOffset > 0) {
 						/* print message */
@@ -4107,18 +4112,25 @@ static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
 					}
 				} else {
 					cmdq_core_longstring_init(longMsg,
-								  &msgOffset,
-								  &msgMAXSize);
-					cmdqCoreLongString(
-						false, longMsg, &msgOffset,
+						&msgOffset, &msgMAXSize);
+					cmdqCoreLongString(false, longMsg,
+						&msgOffset, &msgMAXSize,
+						"THREAD: try locate on thr %d",
+						thread);
+					cmdqCoreLongString(false, longMsg,
+						&msgOffset, &msgMAXSize,
+						"but engine %d",
+						index);
+
+					cmdqCoreLongString(false,
+						longMsg, &msgOffset,
 						&msgMAXSize,
-						"THREAD: try locate on thread %d but engine %d",
-						thread, index);
-					cmdqCoreLongString(
-						false, longMsg, &msgOffset,
+						" also occupied by thread %d,",
+						pEngine[index].currOwner);
+					cmdqCoreLongString(false,
+						longMsg, &msgOffset,
 						&msgMAXSize,
-						" also occupied by thread %d, secure:%d\n",
-						pEngine[index].currOwner,
+						" secure:%d\n",
 						is_secure);
 					if (msgOffset > 0) {
 						/* print message */
@@ -4126,7 +4138,8 @@ static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
 					}
 				}
 
-				isEngineConflict = true; /* engine conflict! */
+				/* engine conflict! */
+				isEngineConflict = true;
 				thread = CMDQ_INVALID_THREAD;
 				break;
 			}
@@ -4139,9 +4152,10 @@ static bool cmdq_core_check_engine_conflict_unlocked(const uint64_t engineFlag,
 	return isEngineConflict;
 }
 
-static int32_t cmdq_core_find_a_free_HW_thread(
-	uint64_t engineFlag, enum CMDQ_HW_THREAD_PRIORITY_ENUM thread_prio,
-	enum CMDQ_SCENARIO_ENUM scenario, bool forceLog, const bool is_secure)
+static int32_t cmdq_core_find_a_free_HW_thread(uint64_t engineFlag,
+	enum CMDQ_HW_THREAD_PRIORITY_ENUM thread_prio,
+	enum CMDQ_SCENARIO_ENUM scenario, bool forceLog,
+	const bool is_secure)
 {
 	struct ThreadStruct *pThread;
 	unsigned long flagsExecLock;
@@ -4154,17 +4168,16 @@ static int32_t cmdq_core_find_a_free_HW_thread(
 	pThread = gCmdqContext.thread;
 
 	do {
-		CMDQ_VERBOSE(
-			"THREAD: find a free thread, engine: 0x%llx, scenario: %d, secure:%d\n",
-			engineFlag, scenario, is_secure);
+		CMDQ_VERBOSE
+		    ("find free thr, eng:0x%llx, scenario:%d, secure:%d\n",
+		     engineFlag, scenario, is_secure);
 
 		/* start to dispatch? */
 		/* note we should not favor secure or normal path, */
-		/* traverse waiting list to decide that we should dispatch
-		 * thread to secure or normal path
-		 */
+		/* traverse waiting list to decide that we should */
+		/* dispatch thread to secure or normal path */
 		if (cmdq_core_can_start_to_acquire_HW_thread_unlocked(
-				engineFlag, is_secure) < 0) {
+			engineFlag, is_secure) < 0) {
 			thread = CMDQ_INVALID_THREAD;
 			break;
 		}
@@ -4175,79 +4188,84 @@ static int32_t cmdq_core_find_a_free_HW_thread(
 
 		/* check if engine conflict happened except DISP scenario */
 		isEngineConflict = false;
-		if (false == cmdq_get_func()->isDispScenario(scenario)) {
+		if (cmdq_get_func()->isDispScenario(scenario) == false) {
 			isEngineConflict =
 				cmdq_core_check_engine_conflict_unlocked(
-					engineFlag, forceLog, is_secure,
+					engineFlag,
+					forceLog,
+					is_secure,
 					&thread);
 		}
 		CMDQ_VERBOSE("THREAD: isEngineConflict:%d, thread:%d\n",
-			     isEngineConflict, thread);
+			isEngineConflict, thread);
 
-#if 1 /* TODO: secure path proting */
-		/* because all thread are pre-dispatched, there 2 outcome of
-		 * engine conflict check:
-		 * 1. pre-dispatched secure thread, and no conflict with normal
-		 * path
-		 * 2. pre-dispatched secure thread, but conflict with
-		 * normal/anothor secure path
-		 *
+		/* TODO: secure path proting */
+		/* because all thread are pre-dispatched,
+		 * there 2 outcome of engine conflict check:
+		 * 1. pre-dispatched secure thread,
+		 * and no conflict with normal path
+		 * 2. pre-dispatched secure thread,
+		 * but conflict with normal/anothor secure path
 		 * no need to check get normal thread in secure path
 		 */
 
 		/* ensure not dispatch secure thread to normal task */
-		if ((false == is_secure) &&
-		    (true == cmdq_get_func()->isSecureThread(thread))) {
+		if ((is_secure == false) &&
+			(cmdq_get_func()->isSecureThread(thread) == true)) {
 			thread = CMDQ_INVALID_THREAD;
 			isEngineConflict = true;
 			break;
 		}
-#endif
-		/* no enfine conflict with running thread, AND used engines have
-		 * no owner
-		 */
+		/* no enfine conflict with running thread, */
+		/* AND used engines have no owner */
 		/* try to find a free thread */
-		if ((false == isEngineConflict) &&
-		    (thread == CMDQ_INVALID_THREAD)) {
+		if ((isEngineConflict == false) &&
+			(thread == CMDQ_INVALID_THREAD)) {
 
-			/* thread 0 - CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT are
-			 * preserved for DISPSYS
-			 */
+			/* thread 0 - CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT */
+			/* are preserved for DISPSYS */
 			const bool isDisplayThread =
 				thread_prio > CMDQ_THR_PRIO_DISPLAY_TRIGGER;
-			int startIndex =
-				isDisplayThread
-					? 0
-					: CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT;
-			int endIndex =
-				isDisplayThread
-					? CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT
-					: CMDQ_MAX_THREAD_COUNT;
+			int startIndex = isDisplayThread ? 0 :
+				CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT;
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+			int endIndex = isDisplayThread ?
+			    CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT :
+			    CMDQ_MAX_THREAD_COUNT -
+				CMDQ_MAX_SECURE_THREAD_COUNT;
+#else
+			int endIndex = isDisplayThread ?
+			    CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT :
+			    CMDQ_MAX_THREAD_COUNT;
+#endif
 
 			for (index = startIndex; index < endIndex; ++index) {
 
 				spin_lock_irqsave(&gCmdqExecLock,
-						  flagsExecLock);
+					flagsExecLock);
 
 				if ((pThread[index].engineFlag == 0) &&
 				    (pThread[index].taskCount == 0) &&
 				    (pThread[index].allowDispatching == 1)) {
 
-					CMDQ_VERBOSE(
-						"THREAD: dispatch to thread %d, taskCount:%d, allowDispatching:%d\n",
-						index, pThread[index].taskCount,
-						pThread[index]
-							.allowDispatching);
+					CMDQ_VERBOSE
+					("THREAD:dispatch to thread %d\n",
+						index);
+					CMDQ_VERBOSE
+					("taskCount:%d, allowDispatching:%d\n",
+						pThread[index].taskCount,
+						pThread[
+						index].allowDispatching);
 
 					thread = index;
 					pThread[index].allowDispatching = 0;
 					spin_unlock_irqrestore(&gCmdqExecLock,
-							       flagsExecLock);
+						flagsExecLock);
 					break;
 				}
 
 				spin_unlock_irqrestore(&gCmdqExecLock,
-						       flagsExecLock);
+					flagsExecLock);
 			}
 		}
 
@@ -4256,47 +4274,47 @@ static int32_t cmdq_core_find_a_free_HW_thread(
 			break;
 
 		/* Make sure the found thread has enough space for the task; */
-		/* struct ThreadStruct->pCurTask has size limitation. */
+		/* ThreadStruct->pCurTask has size limitation. */
 		if (cmdq_core_max_task_in_thread(thread) <=
-		    pThread[thread].taskCount) {
+			pThread[thread].taskCount) {
 			if (forceLog) {
-				CMDQ_LOG(
-					"THREAD: thread %d task count = %d full\n",
-					thread, pThread[thread].taskCount);
+				CMDQ_LOG("THREAD: thread %d count:%d full\n",
+					 thread, pThread[thread].taskCount);
 			} else {
-				CMDQ_VERBOSE(
-					"THREAD: thread %d task count = %d full\n",
-					thread, pThread[thread].taskCount);
+				CMDQ_VERBOSE("THREAD:thr:%d count:%d full\n",
+					     thread, pThread[thread].taskCount);
 			}
 
 			thread = CMDQ_INVALID_THREAD;
 		} else {
 			insertCookie = pThread[thread].nextCookie %
-				       cmdq_core_max_task_in_thread(thread);
-			if (pThread[thread].pCurTask[insertCookie] != NULL) {
-				if (forceLog) {
-					CMDQ_LOG(
-						"THREAD: thread %d nextCookie = %d already has task\n",
-						thread,
-						pThread[thread].nextCookie);
-				} else {
-					CMDQ_VERBOSE(
-						"THREAD: thread %d nextCookie = %d already has task\n",
-						thread,
-						pThread[thread].nextCookie);
-				}
-
-				thread = CMDQ_INVALID_THREAD;
+				cmdq_core_max_task_in_thread(thread);
+			if (pThread[thread].pCurTask[insertCookie] == NULL)
+				break;
+			/* pThread[thread].pCurTask[insertCookie] != NULL */
+			if (forceLog) {
+				CMDQ_LOG("THREAD: thread %d nextCookie = %d\n",
+					 thread,
+					 pThread[thread].nextCookie);
+				CMDQ_LOG("already has task\n");
+			} else {
+				CMDQ_VERBOSE("THREAD: %d nextCookie=%d\n",
+				     thread,
+				     pThread[thread].nextCookie);
+				CMDQ_VERBOSE("already has task\n");
 			}
+
+			thread = CMDQ_INVALID_THREAD;
 		}
 	} while (0);
 
 	return thread;
 }
 
-static int32_t cmdq_core_acquire_thread(
-	uint64_t engineFlag, enum CMDQ_HW_THREAD_PRIORITY_ENUM thread_prio,
-	enum CMDQ_SCENARIO_ENUM scenario, bool forceLog, const bool is_secure)
+static int32_t cmdq_core_acquire_thread(uint64_t engineFlag,
+		enum CMDQ_HW_THREAD_PRIORITY_ENUM thread_prio,
+		enum CMDQ_SCENARIO_ENUM scenario, bool forceLog,
+		const bool is_secure)
 {
 	unsigned long flags;
 	int32_t thread;
@@ -4304,44 +4322,46 @@ static int32_t cmdq_core_acquire_thread(
 
 	CMDQ_PROF_START(current->pid, __func__);
 
+	do {
+		mutex_lock(&gCmdqClockMutex);
+		spin_lock_irqsave(&gCmdqThreadLock, flags);
 
-	mutex_lock(&gCmdqClockMutex);
-	spin_lock_irqsave(&gCmdqThreadLock, flags);
+		thread = cmdq_core_find_a_free_HW_thread(engineFlag,
+			thread_prio,
+			scenario, forceLog,
+			is_secure);
 
-	thread = cmdq_core_find_a_free_HW_thread(
-		engineFlag, thread_prio, scenario, forceLog, is_secure);
-
-	if (thread != CMDQ_INVALID_THREAD) {
-		/* get actual engine flag. Each bit represents a engine
-		 * must enable clock.
-		 */
-		engineMustEnableClock =
-			cmdq_core_get_actual_engine_flag_for_enable_clock(
+		if (thread != CMDQ_INVALID_THREAD) {
+			/* get actual engine flag. Each bit represents */
+			/* a engine must enable clock. */
+			engineMustEnableClock =
+			    cmdq_core_get_actual_engine_flag_for_enable_clock(
 				engineFlag, thread);
-	}
+		}
 
-	if (thread == CMDQ_INVALID_THREAD && true == is_secure &&
-	    scenario == CMDQ_SCENARIO_USER_MDP)
-		g_cmdq_consume_again = true;
+		if (thread == CMDQ_INVALID_THREAD &&
+			is_secure == true &&
+			scenario == CMDQ_SCENARIO_USER_MDP)
+			g_cmdq_consume_again = true;
 
-	spin_unlock_irqrestore(&gCmdqThreadLock, flags);
+		spin_unlock_irqrestore(&gCmdqThreadLock, flags);
 
-	if (thread != CMDQ_INVALID_THREAD) {
-		/* enable clock */
-		cmdq_core_enable_clock(engineFlag, thread,
-				       engineMustEnableClock, scenario);
-	}
+		if (thread != CMDQ_INVALID_THREAD) {
+			/* enable clock */
+			cmdq_core_enable_clock(engineFlag, thread,
+				engineMustEnableClock, scenario);
+		}
 
-	mutex_unlock(&gCmdqClockMutex);
-
+		mutex_unlock(&gCmdqClockMutex);
+	} while (0);
 
 	CMDQ_PROF_END(current->pid, __func__);
 
 	return thread;
 }
 
-static uint64_t
-cmdq_core_get_not_used_engine_flag_for_disable_clock(const uint64_t engineFlag)
+static uint64_t cmdq_core_get_not_used_engine_flag_for_disable_clock(
+	const uint64_t engineFlag)
 {
 	struct EngineStruct *pEngine;
 	struct ThreadStruct *pThread;
@@ -4378,9 +4398,10 @@ static void cmdq_core_disable_clock(uint64_t engineFlag,
 	int32_t status;
 	struct CmdqCBkStruct *pCallback;
 
-	CMDQ_VERBOSE(
-		"-->CLOCK: Disable hardware clock 0x%llx begin, enginesNotUsed 0x%llx\n",
-		engineFlag, enginesNotUsed);
+	CMDQ_VERBOSE("-->CLOCK: Disable hardware clock 0x%llx begin\n",
+		engineFlag);
+	CMDQ_VERBOSE("-->CLOCK: enginesNotUsed 0x%llx\n",
+		enginesNotUsed);
 
 	pCallback = gCmdqGroupCallback;
 
@@ -4388,29 +4409,25 @@ static void cmdq_core_disable_clock(uint64_t engineFlag,
 	/* involves ISP. Ignore the ISP HW flags ref count. */
 	if (cmdq_core_is_group_flag(CMDQ_GROUP_ISP, engineFlag)) {
 		CMDQ_VERBOSE("CLOCK: disable group %d clockOff\n",
-			     CMDQ_GROUP_ISP);
+			CMDQ_GROUP_ISP);
 		if (pCallback[CMDQ_GROUP_ISP].clockOff == NULL) {
-			CMDQ_ERR("CLOCK: disable group %d clockOff func NULL\n",
-				 CMDQ_GROUP_ISP);
+			CMDQ_ERR("CLK: disable group %d clockOff func NULL\n",
+				CMDQ_GROUP_ISP);
 		} else {
-			status = pCallback[CMDQ_GROUP_ISP].clockOff(
+			status =
+			    pCallback[CMDQ_GROUP_ISP].clockOff(
 				gCmdqEngineGroupBits[CMDQ_GROUP_ISP] &
-				engineFlag);
+					engineFlag);
 
-#if 1
 			--gCmdqISPClockCounter;
 			if (gCmdqISPClockCounter != 0) {
 				/* ISP clock off */
 				CMDQ_VERBOSE("CLOCK: ISP clockOff cnt=%d\n",
-					     gCmdqISPClockCounter);
+					gCmdqISPClockCounter);
 			}
-#endif
 
-			if (status < 0) {
-				CMDQ_ERR(
-					"CLOCK: disable group %d clockOff failed\n",
-					CMDQ_GROUP_ISP);
-			}
+			if (status < 0)
+				CMDQ_ERR("CLK:disable ISP clockOff fail\n");
 		}
 	}
 
@@ -4424,23 +4441,25 @@ static void cmdq_core_disable_clock(uint64_t engineFlag,
 		if (index == CMDQ_GROUP_ISP)
 			continue;
 
-		if (cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM)index,
-					    enginesNotUsed)) {
-			CMDQ_MSG(
-				"CLOCK: Disable engine group %d flag=0x%llx clockOff\n",
-				index, enginesNotUsed);
+		if (cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM) index,
+				enginesNotUsed)) {
+			CMDQ_MSG("CLOCK: Disable engine\n");
+			CMDQ_MSG("group %d flag=0x%llx clockOff\n",
+				index,
+				enginesNotUsed);
 			if (pCallback[index].clockOff == NULL) {
-				CMDQ_LOG(
-					"[WARNING]CLOCK: Disable engine group %d clockOff func NULL\n",
-					index);
+				CMDQ_LOG
+				    ("[WARNING]CLOCK: Disable engine\n");
+				CMDQ_LOG
+				    ("group %d clockOff func NULL\n", index);
 				continue;
 			}
-			status = pCallback[index].clockOff(
+			status =
+			    pCallback[index].clockOff(
 				gCmdqEngineGroupBits[index] & enginesNotUsed);
 			if (status < 0) {
 				/* Error status print */
-				CMDQ_ERR(
-					"CLOCK: Disable engine group %d clock failed\n",
+				CMDQ_ERR("CLK:Disable eng group %d clk fail\n",
 					index);
 			}
 		}
@@ -4456,9 +4475,9 @@ void cmdq_core_add_consume_task(void)
 {
 	if (!work_pending(&gCmdqContext.taskConsumeWaitQueueItem)) {
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_add,
-			      MMProfileFlagPulse, 0, 0);
+			MMPROFILE_FLAG_PULSE, 0, 0);
 		queue_work(gCmdqContext.taskConsumeWQ,
-			   &gCmdqContext.taskConsumeWaitQueueItem);
+			&gCmdqContext.taskConsumeWaitQueueItem);
 	}
 }
 
@@ -4511,20 +4530,21 @@ static void cmdq_core_reset_hw_engine(int32_t engineFlag)
 	pCallback = gCmdqGroupCallback;
 
 	for (index = 0; index < CMDQ_MAX_GROUP_COUNT; ++index) {
-		if (cmdq_core_is_group_flag(index, engines)) {
+		if (cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM) index,
+			engines)) {
 			CMDQ_MSG("Reset engine group %d clock\n", index);
 			if (pCallback[index].resetEng == NULL) {
-				CMDQ_ERR(
-					"Reset engine group %d clock func NULL\n",
+				CMDQ_ERR("Reset eng group %d clk func NULL\n",
 					index);
 				continue;
 			}
-			status = pCallback[index].resetEng(
+			status =
+			    pCallback[index].resetEng(
 				gCmdqEngineGroupBits[index] & engineFlag);
 			if (status < 0) {
 				/* Error status print */
 				CMDQ_ERR("Reset engine group %d clock failed\n",
-					 index);
+					index);
 			}
 		}
 	}
@@ -4574,7 +4594,7 @@ const char *cmdq_core_parse_subsys_from_reg_addr(uint32_t reg_addr)
 int32_t cmdq_core_subsys_from_phys_addr(uint32_t physAddr)
 {
 	int32_t msb;
-	int32_t subsysID = -1;
+	int32_t subsysID = CMDQ_SPECIAL_SUBSYS_ADDR;
 	uint32_t i;
 
 	for (i = 0; i < CMDQ_SUBSYS_MAX_COUNT; i++) {
@@ -4588,10 +4608,6 @@ int32_t cmdq_core_subsys_from_phys_addr(uint32_t physAddr)
 		}
 	}
 
-	if (-1 == subsysID) {
-		/* printf error message */
-		CMDQ_ERR("unrecognized subsys, physAddr:0x%08x\n", physAddr);
-	}
 	return subsysID;
 }
 
@@ -4616,17 +4632,14 @@ static const char *cmdq_core_parse_op(uint32_t op_code)
 	return NULL;
 }
 
-static void cmdq_core_parse_error(
-	const struct TaskStruct *pTask,
+static void cmdq_core_parse_error(const struct TaskStruct *pTask,
 	uint32_t thread,
-	const char **moduleName,
-	int32_t *flag,
-	uint32_t *instA,
+	const char **moduleName, int32_t *flag, uint32_t *instA,
 	uint32_t *instB)
 {
 	uint32_t op, arg_a, arg_b;
 	int32_t eventENUM;
-	uint32_t insts[4] = {0};
+	uint32_t insts[4] = { 0 };
 	uint32_t addr = 0;
 	const char *module = NULL;
 	int32_t irqFlag = pTask->irqFlag;
@@ -4664,8 +4677,8 @@ static void cmdq_core_parse_error(
 				/* arg_a is the event ID */
 				eventENUM = cmdq_core_reverse_event_ENUM(arg_a);
 				module = cmdq_get_func()->moduleFromEvent(
-					eventENUM, gCmdqGroupCallback,
-					pTask->engineFlag);
+					eventENUM,
+					gCmdqGroupCallback, pTask->engineFlag);
 				break;
 			case CMDQ_CODE_READ:
 			case CMDQ_CODE_MOVE:
@@ -4682,14 +4695,17 @@ static void cmdq_core_parse_error(
 		break;
 	} while (0);
 
+
 	/* fill output parameter */
 	*moduleName = module;
 	*flag = irqFlag;
 	*instA = insts[3];
 	*instB = insts[2];
+
 }
 
-void cmdq_core_dump_resource_status(enum CMDQ_EVENT_ENUM resourceEvent)
+void cmdq_core_dump_resource_status(
+	enum CMDQ_EVENT_ENUM resourceEvent)
 {
 	struct ResourceUnitStruct *pResource = NULL;
 	struct list_head *p = NULL;
@@ -4697,24 +4713,23 @@ void cmdq_core_dump_resource_status(enum CMDQ_EVENT_ENUM resourceEvent)
 	if (cmdq_core_is_feature_off(CMDQ_FEATURE_SRAM_SHARE))
 		return;
 
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		if (resourceEvent == pResource->lockEvent) {
 			CMDQ_ERR("[Res] Dump resource with event: %d\n",
-				 resourceEvent);
+				resourceEvent);
 			mutex_lock(&gCmdqResourceMutex);
 			/* find matched resource */
 			CMDQ_ERR("[Res] Dump resource latest time:\n");
 			CMDQ_ERR("[Res]   notify: %llu, delay: %lld\n",
-				 pResource->notify, pResource->delay);
+				pResource->notify, pResource->delay);
 			CMDQ_ERR("[Res]   lock: %llu, unlock: %lld\n",
-				 pResource->lock, pResource->unlock);
+				pResource->lock, pResource->unlock);
 			CMDQ_ERR("[Res]   acquire: %llu, release: %lld\n",
-				 pResource->acquire, pResource->release);
+				pResource->acquire, pResource->release);
 			CMDQ_ERR("[Res] isUsed:%d, isLend:%d, isDelay:%d\n",
-				 pResource->used, pResource->lend,
-				 pResource->delaying);
+				pResource->used, pResource->lend,
+				pResource->delaying);
 			if (pResource->releaseCB == NULL)
 				CMDQ_ERR("[Res]: release CB func is NULL\n");
 			mutex_unlock(&gCmdqResourceMutex);
@@ -4723,19 +4738,19 @@ void cmdq_core_dump_resource_status(enum CMDQ_EVENT_ENUM resourceEvent)
 	}
 }
 
-static uint32_t *cmdq_core_dump_pc(const struct TaskStruct *pTask, int thread,
-				   const char *tag)
+static uint32_t *cmdq_core_dump_pc(const struct TaskStruct *pTask,
+	int thread, const char *tag)
 {
 	uint32_t *pcVA = NULL;
-	uint32_t insts[4] = {0};
-	char parsedInstruction[128] = {0};
+	uint32_t insts[4] = { 0 };
+	char parsedInstruction[128] = { 0 };
 
 	pcVA = cmdq_core_get_pc(pTask, thread, insts);
 	if (pcVA) {
 		const uint32_t op = (insts[3] & 0xFF000000) >> 24;
 
 		cmdq_core_parse_instruction(pcVA, parsedInstruction,
-					    sizeof(parsedInstruction));
+			sizeof(parsedInstruction));
 
 		/* for WFE, we specifically dump the event value */
 		if (op == CMDQ_CODE_WFE) {
@@ -4744,25 +4759,24 @@ static uint32_t *cmdq_core_dump_pc(const struct TaskStruct *pTask, int thread,
 
 			CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_ID, eventID);
 			regValue = CMDQ_REG_GET32(CMDQ_SYNC_TOKEN_VAL);
-			CMDQ_LOG(
-				"[%s]Thread %d PC(VA): 0x%p, 0x%08x:0x%08x => %s, value:(%d)",
-				tag, thread, pcVA, insts[2], insts[3],
+			CMDQ_LOG("[%s]Thread %d PC(VA): 0x%p\n",
+				tag, thread, pcVA);
+			CMDQ_LOG("[%s]0x%08x:0x%08x => %s, value:(%d)\n",
+				tag, insts[2], insts[3],
 				parsedInstruction, regValue);
 			cmdq_core_dump_resource_status(eventID);
 		} else {
-			CMDQ_LOG(
-				"[%s]Thread %d PC(VA): 0x%p, 0x%08x:0x%08x => %s",
-				tag, thread, pcVA, insts[2], insts[3],
-				parsedInstruction);
+			CMDQ_LOG("[%s]Thr %d PC(VA):0x%p,0x%08x:0x%08x => %s",
+			 tag, thread, pcVA, insts[2], insts[3],
+			 parsedInstruction);
 		}
 	} else {
-		if (true == pTask->secData.is_secure) {
-			CMDQ_LOG(
-				"[%s]Thread %d PC(VA): HIDDEN INFO since is it's secure thread\n",
-				tag, thread);
+		if (pTask->secData.is_secure == true) {
+			CMDQ_LOG("[%s]Thread %d PC(VA):HIDDEN since secure\n",
+				 tag, thread);
 		} else {
-			CMDQ_LOG("[%s]Thread %d PC(VA): Not available\n", tag,
-				 thread);
+			CMDQ_LOG("[%s]Thread %d PC(VA): Not available\n",
+				tag, thread);
 		}
 	}
 
@@ -4772,7 +4786,7 @@ static uint32_t *cmdq_core_dump_pc(const struct TaskStruct *pTask, int thread,
 static void cmdq_core_dump_status(const char *tag)
 {
 	int32_t coreExecThread = CMDQ_INVALID_THREAD;
-	uint32_t value[6] = {0};
+	uint32_t value[6] = { 0 };
 
 	value[0] = CMDQ_REG_GET32(CMDQ_CURR_LOADED_THR);
 	value[1] = CMDQ_REG_GET32(CMDQ_THR_EXEC_CYCLES);
@@ -4781,69 +4795,72 @@ static void cmdq_core_dump_status(const char *tag)
 
 	/* this returns (1 + index of least bit set) or 0 if input is 0. */
 	coreExecThread = __builtin_ffs(value[0]) - 1;
-	CMDQ_LOG(
-		"[%s]IRQ flag:0x%08x, Execing:%d, Exec Thread:%d, CMDQ_CURR_LOADED_THR: 0x%08x\n",
-		tag, CMDQ_REG_GET32(CMDQ_CURR_IRQ_STATUS),
-		(0x80000000 & value[0]) ? 1 : 0, coreExecThread, value[0]);
-	CMDQ_LOG(
-		"[%s]CMDQ_THR_EXEC_CYCLES:0x%08x, CMDQ_THR_TIMER:0x%08x, CMDQ_BUS_CTRL:0x%08x\n",
-		tag, value[1], value[2], value[3]);
+	CMDQ_LOG("[%s]IRQ flag:0x%08x, Execing:%d, Exec Thread:%d\n",
+		 tag,
+		 CMDQ_REG_GET32(CMDQ_CURR_IRQ_STATUS),
+		 (0x80000000 & value[0]) ? 1 : 0, coreExecThread);
+	CMDQ_LOG("[%s]IRQ flag:CMDQ_CURR_LOADED_THR: 0x%08x\n",
+		tag, value[0]);
+
+	CMDQ_LOG("[%s]CMDQ_THR_EXEC_CYCLES:0x%08x, CMDQ_THR_TIMER:0x%08x\n",
+		 tag, value[1], value[2]);
+	CMDQ_LOG("[%s]CMDQ_BUS_CTRL:0x%08x\n",
+		 tag, value[3]);
+
 	CMDQ_LOG("[%s]CMDQ_DEBUG_1: 0x%08x\n", tag,
-		 CMDQ_REG_GET32((GCE_BASE_VA + 0xF0)));
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF0)));
 	CMDQ_LOG("[%s]CMDQ_DEBUG_2: 0x%08x\n", tag,
-		 CMDQ_REG_GET32((GCE_BASE_VA + 0xF4)));
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF4)));
 	CMDQ_LOG("[%s]CMDQ_DEBUG_3: 0x%08x\n", tag,
-		 CMDQ_REG_GET32((GCE_BASE_VA + 0xF8)));
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xF8)));
 	CMDQ_LOG("[%s]CMDQ_DEBUG_4: 0x%08x\n", tag,
-		 CMDQ_REG_GET32((GCE_BASE_VA + 0xFC)));
+		CMDQ_REG_GET32((GCE_BASE_VA + 0xFC)));
 }
 
 void cmdq_core_dump_disp_trigger_loop(const char *tag)
 {
-	/* we assume the first non-high-priority thread is trigger loop thread.
-	 */
+	/* we assume the first non-high-priority */
+	/* thread is trigger loop thread. */
 	/* since it will start very early */
-	if (gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .taskCount &&
-	    gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .pCurTask[1] &&
-	    gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .loopCallback) {
+	if (gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].taskCount
+	    && gCmdqContext.thread[
+		CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].pCurTask[1]
+		&& gCmdqContext.thread[
+		CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].loopCallback) {
 
 		uint32_t regValue = 0;
 		struct TaskStruct *pTask =
-			gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-				.pCurTask[1];
+		    gCmdqContext.thread[
+			CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].pCurTask[1];
 
-		cmdq_core_dump_pc(pTask, CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT,
-				  tag);
+		cmdq_core_dump_pc(pTask,
+			CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT, tag);
 
 		regValue = cmdqCoreGetEvent(CMDQ_EVENT_DISP_RDMA0_EOF);
-		CMDQ_LOG("[%s]CMDQ_SYNC_TOKEN_VAL of %s is %d\n", tag,
+		CMDQ_LOG("[%s]CMDQ_SYNC_TOKEN_VAL of %s is %d\n",
+			 tag,
 			 cmdq_core_get_event_name_ENUM(
-				 CMDQ_EVENT_DISP_RDMA0_EOF),
-			 regValue);
+				CMDQ_EVENT_DISP_RDMA0_EOF), regValue);
 	}
 }
 
 void cmdq_core_dump_disp_trigger_loop_mini(const char *tag)
 {
-	/* we assume the first non-high-priority thread is trigger loop thread.
-	 */
+	/* we assume the first non-high-priority */
+	/* thread is trigger loop thread. */
 	/* since it will start very early */
-	if (gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .taskCount &&
-	    gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .pCurTask[1] &&
-	    gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-		    .loopCallback) {
+	if (gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].taskCount
+	    && gCmdqContext.thread[
+		CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].pCurTask[1]
+	    && gCmdqContext.thread[
+		CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].loopCallback) {
 
 		struct TaskStruct *pTask =
-			gCmdqContext.thread[CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT]
-				.pCurTask[1];
+		    gCmdqContext.thread[
+			CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT].pCurTask[1];
 
 		cmdq_core_dump_pc(pTask, CMDQ_MAX_HIGH_PRIORITY_THREAD_COUNT,
-				  tag);
+			tag);
 	}
 }
 
@@ -4853,8 +4870,8 @@ static void cmdq_core_dump_thread_pc(const int32_t thread)
 	struct ThreadStruct *pThread;
 	struct TaskStruct *pTask;
 	uint32_t *pcVA;
-	uint32_t insts[4] = {0};
-	char parsedInstruction[128] = {0};
+	uint32_t insts[4] = { 0 };
+	char parsedInstruction[128] = { 0 };
 
 	if (thread == CMDQ_INVALID_THREAD)
 		return;
@@ -4883,48 +4900,23 @@ static void cmdq_core_dump_thread_pc(const int32_t thread)
 
 				CMDQ_REG_SET32(CMDQ_SYNC_TOKEN_ID, eventID);
 				regValue = CMDQ_REG_GET32(CMDQ_SYNC_TOKEN_VAL);
-				CMDQ_LOG(
-					"[INFO]task:%p(ID:%d), Thread %d PC(VA): 0x%p, 0x%08x:0x%08x => %s, value:(%d)",
-					pTask, i, thread, pcVA, insts[2],
-					insts[3], parsedInstruction, regValue);
+				CMDQ_LOG
+				("[INFO]task:%p(ID:%d), Thread %d\n)",
+				pTask, i, thread);
+				CMDQ_LOG
+				("PC(VA):0x%p,0x%08x:0x%08x =>%s,value:(%d)\n",
+				pcVA, insts[2], insts[3],
+				parsedInstruction, regValue);
 			} else {
-				CMDQ_LOG(
-					"[INFO]task:%p(ID:%d), Thread %d PC(VA): 0x%p, 0x%08x:0x%08x => %s",
-					pTask, i, thread, pcVA, insts[2],
-					insts[3], parsedInstruction);
+				CMDQ_LOG
+				("[INFO]task:%p(ID:%d), Thread %d\n",
+				pTask, i, thread);
+				CMDQ_LOG
+				("[INFO]PC(VA): 0x%p, 0x%08x:0x%08x => %s\n",
+				pcVA, insts[2],
+				insts[3], parsedInstruction);
 			}
 			break;
-		}
-	}
-}
-
-static void cmdq_core_dump_task_with_engine_flag(uint64_t engineFlag)
-{
-	struct TaskStruct *pDumpTask = NULL;
-	struct list_head *p = NULL;
-	uint32_t *pVABase = NULL;
-	dma_addr_t MVABase = 0;
-
-	CMDQ_ERR(
-		"=============== [CMDQ] All active tasks sharing same engine flag 0x%08llx===============\n",
-		engineFlag);
-
-	list_for_each(p, &gCmdqContext.taskActiveList)
-	{
-		pDumpTask = list_entry(p, struct TaskStruct, listEntry);
-		if (true == cmdq_core_is_valid_in_active_list(pDumpTask) &&
-		    (engineFlag & pDumpTask->engineFlag)) {
-			cmdq_core_get_task_first_buffer(pDumpTask, &pVABase,
-							&MVABase);
-			CMDQ_ERR(
-				"Thr %d, Task: 0x%p, first VABase: 0x%p, first MVABase: 0x%pa, size: %d\n",
-				(pDumpTask->thread), (pDumpTask), pVABase,
-				&MVABase, pDumpTask->commandSize);
-			CMDQ_ERR(
-				"  cont'd: Flag: 0x%08llx, Last Inst 0x%08x:0x%08x, 0x%08x:0x%08x\n",
-				pDumpTask->engineFlag, pDumpTask->pCMDEnd[-2],
-				pDumpTask->pCMDEnd[-3], pDumpTask->pCMDEnd[0],
-				pDumpTask->pCMDEnd[-1]);
 		}
 	}
 }
@@ -4937,7 +4929,7 @@ static void cmdq_core_dump_task_in_thread(const int32_t thread,
 	struct ThreadStruct *pThread;
 	struct TaskStruct *pDumpTask;
 	int32_t index;
-	uint32_t value[4] = {0};
+	uint32_t value[4] = { 0 };
 	uint32_t cookie;
 	uint32_t *pVABase = NULL;
 	dma_addr_t MVABase = 0;
@@ -4948,15 +4940,15 @@ static void cmdq_core_dump_task_in_thread(const int32_t thread,
 	pThread = &(gCmdqContext.thread[thread]);
 	pDumpTask = NULL;
 
-	CMDQ_ERR(
-		"=============== [CMDQ] All Task in Error Thread %d ===============\n",
+	CMDQ_ERR("====== [CMDQ] All Task in Error Thread %d =======\n",
 		thread);
 	cookie = cmdq_core_thread_exec_counter(thread);
 	if (dumpCookie) {
-		CMDQ_ERR(
-			"Curr Cookie: %d, Wait Cookie: %d, Next Cookie: %d, Task Count %d, engineFlag: 0x%llx\n",
-			cookie, pThread->waitCookie, pThread->nextCookie,
-			pThread->taskCount, pThread->engineFlag);
+		CMDQ_ERR("Curr Cookie: %d, Wait Cookie: %d, Next Cookie: %d\n",
+			cookie, pThread->waitCookie, pThread->nextCookie);
+		CMDQ_ERR("Task Count %d, engineFlag: 0x%llx\n",
+			pThread->taskCount,
+			pThread->engineFlag);
 	}
 
 	for (index = 0; index < cmdq_core_max_task_in_thread(thread); index++) {
@@ -4969,11 +4961,12 @@ static void cmdq_core_dump_task_in_thread(const int32_t thread,
 			CMDQ_ERR("Slot %d, Task: 0x%p\n", index, pDumpTask);
 			cmdq_core_dump_task(pDumpTask);
 
-			if (true == dumpCmd)
+			if (dumpCmd)
 				cmdq_core_dump_task_buffer_hex(pDumpTask);
 			continue;
 		}
 
+		/* otherwise, simple dump task info */
 		if (list_empty(&pDumpTask->cmd_buffer_list)) {
 			value[0] = 0xBCBCBCBC;
 			value[1] = 0xBCBCBCBC;
@@ -4987,23 +4980,45 @@ static void cmdq_core_dump_task_in_thread(const int32_t thread,
 		}
 
 		cmdq_core_get_task_first_buffer(pDumpTask, &pVABase, &MVABase);
-		CMDQ_ERR(
-			"Slot %d, Task: 0x%p, VABase: 0x%p, MVABase: 0x%pa, Size: %d\n",
-			index, (pDumpTask), (pVABase), &(MVABase),
-			pDumpTask->commandSize);
-		CMDQ_ERR(
-			"  cont'd: Last Inst 0x%08x:0x%08x, 0x%08x:0x%08x, priority: %d\n",
-			value[0], value[1], value[2], value[3],
-			pDumpTask->priority);
+		CMDQ_ERR("Slot %d, Task: 0x%p, VABase: 0x%p\n",
+				   index, (pDumpTask), (pVABase));
+		CMDQ_ERR("MVABase: 0x%p, Size: %d\n",
+		   &(MVABase), pDumpTask->commandSize);
+		CMDQ_ERR("Last Inst 0x%08x:0x%08x,0x%08x:0x%08x,prio: %d\n",
+		   value[0], value[1], value[2], value[3],
+		   pDumpTask->priority);
 
-		if (true == dumpCmd) {
+		if (dumpCmd == true) {
 			print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 4,
-				       pVABase, (pDumpTask->commandSize), true);
+				pVABase, (pDumpTask->commandSize), true);
 		}
 	}
 }
 
-void cmdq_core_dump_secure_metadata(struct cmdqSecDataStruct *pSecData)
+static void cmdq_core_dump_task_with_engine_flag(
+	uint64_t engineFlag, s32 current_thread)
+{
+	s32 thread_idx = 0;
+
+	if (current_thread == CMDQ_INVALID_THREAD)
+		return;
+
+	CMDQ_ERR(
+		"[CMDQ] All task in thr sharing same engine flag 0x%016llx\n",
+		engineFlag);
+
+	for (thread_idx = 0; thread_idx < CMDQ_MAX_THREAD_COUNT; thread_idx++) {
+		struct ThreadStruct *thread = &gCmdqContext.thread[thread_idx];
+
+		if (thread_idx == current_thread || thread->taskCount <= 0 ||
+			!(thread->engineFlag & engineFlag))
+			continue;
+		cmdq_core_dump_task_in_thread(thread_idx, false, false, false);
+	}
+}
+
+void cmdq_core_dump_secure_metadata(
+	struct cmdqSecDataStruct *pSecData)
 {
 #ifdef CMDQ_SECURE_PATH_SUPPORT
 	uint32_t i = 0;
@@ -5012,24 +5027,25 @@ void cmdq_core_dump_secure_metadata(struct cmdqSecDataStruct *pSecData)
 	if (pSecData == NULL)
 		return;
 
-	pAddr = (struct cmdqSecAddrMetadataStruct *)(CMDQ_U32_PTR(
-		pSecData->addrMetadatas));
+	pAddr = (struct cmdqSecAddrMetadataStruct *)
+		(CMDQ_U32_PTR(pSecData->addrMetadatas));
 
 	CMDQ_LOG("========= pSecData: %p dump =========\n", pSecData);
-	CMDQ_LOG(
-		"count:%d(%d), enginesNeedDAPC:0x%llx, enginesPortSecurity:0x%llx\n",
-		pSecData->addrMetadataCount, pSecData->addrMetadataMaxCount,
-		pSecData->enginesNeedDAPC, pSecData->enginesNeedPortSecurity);
+	CMDQ_LOG("count:%d(%d), enginesNeedDAPC:0x%llx\n",
+		 pSecData->addrMetadataCount, pSecData->addrMetadataMaxCount,
+		 pSecData->enginesNeedDAPC);
+	CMDQ_LOG("enginesPortSecurity:0x%llx\n",
+		pSecData->enginesNeedPortSecurity);
 
 	if (pAddr == NULL)
 		return;
 
 	for (i = 0; i < pSecData->addrMetadataCount; i++) {
-		CMDQ_LOG(
-			"idx:%d, type:%d, baseHandle:0x%08x, blockOffset:%u, offset:%u, size:%u, port:%u\n",
-			i, pAddr[i].type, pAddr[i].baseHandle,
-			pAddr[i].blockOffset, pAddr[i].offset, pAddr[i].size,
-			pAddr[i].port);
+		CMDQ_LOG("idx:%d, type:%d, baseHandle:0x%016llx\n",
+			 i, pAddr[i].type, (u64)pAddr[i].baseHandle);
+		CMDQ_LOG("blockOffset:%u, offset:%u, size:%u, port:%u\n",
+			 pAddr[i].blockOffset, pAddr[i].offset,
+			 pAddr[i].size, pAddr[i].port);
 	}
 #endif
 }
@@ -5049,19 +5065,19 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 	case CMDQ_CODE_MOVE:
 		if (1 & (arg_a >> 23)) {
 			reg_id = ((arg_a >> 16) & 0x1f);
-			reqLen = snprintf(textBuf, bufLen,
-					  "MOVE: 0x%08x to Reg%d\n", arg_b,
-					  reg_id);
+			reqLen =
+			    snprintf(textBuf, bufLen,
+				"MOVE: 0x%08x to Reg%d\n", arg_b, reg_id);
 		} else {
-			reqLen = snprintf(textBuf, bufLen, "Set MASK: 0x%08x\n",
-					  arg_b);
+			reqLen = snprintf(textBuf, bufLen,
+				"Set MASK: 0x%08x\n", arg_b);
 		}
 		break;
 	case CMDQ_CODE_READ:
 	case CMDQ_CODE_WRITE:
 	case CMDQ_CODE_POLL:
 		reqLen = snprintf(textBuf, bufLen, "%s: ",
-				  cmdq_core_parse_op(op));
+			cmdq_core_parse_op(op));
 		bufLen -= reqLen;
 		textBuf += reqLen;
 
@@ -5078,7 +5094,7 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 			textBuf += reqLen;
 		} else {
 			reqLen = snprintf(textBuf, bufLen, "0x%08x, ",
-					  arg_value);
+				arg_value);
 			bufLen -= reqLen;
 			textBuf += reqLen;
 		}
@@ -5092,8 +5108,7 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 		} else {
 			reg_addr = cmdq_core_subsys_to_reg_addr(arg_addr);
 
-			reqLen = snprintf(
-				textBuf, bufLen, "addr=0x%08x [%s], ",
+			reqLen = snprintf(textBuf, bufLen, "addr=0x%08x [%s], ",
 				(reg_addr & addr_mask),
 				cmdq_get_func()->parseModule(reg_addr));
 			bufLen -= reqLen;
@@ -5110,50 +5125,55 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 			if (arg_a & (1 << 22)) {
 				/* jump by register */
 				reqLen = snprintf(textBuf, bufLen,
-						  "JUMP(register): Reg%d\n",
-						  arg_b);
+					"JUMP(register): Reg%d\n", arg_b);
 			} else {
 				/* absolute */
-				reqLen = snprintf(textBuf, bufLen,
-						  "JUMP(absolute): 0x%08x\n",
-						  arg_b);
+				reqLen =
+				    snprintf(textBuf, bufLen,
+					"JUMP(absolute): 0x%08x\n", arg_b);
 			}
 		} else {
 			/* relative */
-			if ((int32_t)arg_b >= 0) {
+			if ((int32_t) arg_b >= 0) {
 				reqLen = snprintf(textBuf, bufLen,
 						  "JUMP(relative): +%d\n",
-						  (int32_t)arg_b);
+						  (int32_t) arg_b);
 			} else {
 				reqLen = snprintf(textBuf, bufLen,
 						  "JUMP(relative): %d\n",
-						  (int32_t)arg_b);
+						  (int32_t) arg_b);
 			}
 		}
 		break;
 	case CMDQ_CODE_WFE:
 		if (arg_b == 0x80008001) {
-			reqLen = snprintf(textBuf, bufLen,
-					  "Wait And Clear Event: %s\n",
-					  cmdq_core_get_event_name(arg_a));
+			reqLen =
+			    snprintf(textBuf, bufLen,
+				"Wait And Clear Event: %s\n",
+				cmdq_core_get_event_name(arg_a));
 		} else if (arg_b == 0x80000000) {
-			reqLen = snprintf(textBuf, bufLen, "Clear Event: %s\n",
-					  cmdq_core_get_event_name(arg_a));
+			reqLen =
+			    snprintf(textBuf, bufLen, "Clear Event: %s\n",
+				     cmdq_core_get_event_name(arg_a));
 		} else if (arg_b == 0x80010000) {
-			reqLen = snprintf(textBuf, bufLen, "Set Event: %s\n",
-					  cmdq_core_get_event_name(arg_a));
+			reqLen =
+			    snprintf(textBuf, bufLen, "Set Event: %s\n",
+				     cmdq_core_get_event_name(arg_a));
 		} else if (arg_b == 0x00008001) {
-			reqLen = snprintf(textBuf, bufLen,
-					  "Wait No Clear Event: %s\n",
-					  cmdq_core_get_event_name(arg_a));
+			reqLen =
+			    snprintf(textBuf, bufLen,
+				"Wait No Clear Event: %s\n",
+				cmdq_core_get_event_name(arg_a));
 		} else {
-			reqLen = snprintf(
-				textBuf, bufLen,
-				"SYNC: %s, upd=%d, op=%d, val=%d, wait=%d, wop=%d, val=%d\n",
-				cmdq_core_get_event_name(arg_a),
-				(arg_b >> 31) & 0x1, (arg_b >> 28) & 0x7,
-				(arg_b >> 16) & 0xFFF, (arg_b >> 15) & 0x1,
-				(arg_b >> 12) & 0x7, (arg_b >> 0) & 0xFFF);
+			reqLen = snprintf(textBuf, bufLen,
+					  "SYNC: %s, upd=%d, op=%d, val=%d, wait=%d, wop=%d, val=%d\n",
+					  cmdq_core_get_event_name(arg_a),
+					  (arg_b >> 31) & 0x1,
+					  (arg_b >> 28) & 0x7,
+					  (arg_b >> 16) & 0xFFF,
+					  (arg_b >> 15) & 0x1,
+					  (arg_b >> 12) & 0x7,
+					  (arg_b >> 0) & 0xFFF);
 		}
 		break;
 	case CMDQ_CODE_EOC:
@@ -5174,8 +5194,7 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 			} else if (arg_b == 0x00130000) {
 				reqLen = snprintf(textBuf, bufLen, " Enable");
 			} else {
-				reqLen = snprintf(
-					textBuf, bufLen,
+				reqLen = snprintf(textBuf, bufLen,
 					"no_suspnd=%d, no_inc=%d, m=%d, m_en=%d, prefetch=%d, irq=%d\n",
 					(arg_a & (1 << 21)) > 0,
 					(arg_a & (1 << 16)) > 0,
@@ -5195,7 +5214,7 @@ int32_t cmdq_core_interpret_instruction(char *textBuf, int bufLen,
 }
 
 int32_t cmdq_core_parse_instruction(const uint32_t *pCmd, char *textBuf,
-				    int bufLen)
+	int bufLen)
 {
 	int reqLen = 0;
 
@@ -5203,17 +5222,17 @@ int32_t cmdq_core_parse_instruction(const uint32_t *pCmd, char *textBuf,
 	const uint32_t arg_a = pCmd[1] & (~0xFF000000);
 	const uint32_t arg_b = pCmd[0];
 
-	reqLen = cmdq_core_interpret_instruction(textBuf, bufLen, op, arg_a,
-						 arg_b);
+	reqLen = cmdq_core_interpret_instruction(textBuf, bufLen, op,
+		arg_a, arg_b);
 
 	return reqLen;
 }
 
-void cmdq_core_dump_error_instruction(const uint32_t *pcVA, const long pcPA,
-				      uint32_t *insts, int thread,
-				      uint32_t lineNum)
+void cmdq_core_dump_error_instruction(const uint32_t *pcVA,
+	const long pcPA,
+	uint32_t *insts, int thread, uint32_t lineNum)
 {
-	char parsedInstruction[128] = {0};
+	char parsedInstruction[128] = { 0 };
 	const uint32_t op = (insts[3] & 0xFF000000) >> 24;
 
 	if (CMDQ_IS_END_ADDR(pcPA)) {
@@ -5222,12 +5241,12 @@ void cmdq_core_dump_error_instruction(const uint32_t *pcVA, const long pcPA,
 		return;
 	} else if (pcVA == NULL) {
 		CMDQ_ERR("Dump error instruction with null va, line: %u\n",
-			 lineNum);
+			lineNum);
 		return;
 	}
 
 	cmdq_core_parse_instruction(pcVA, parsedInstruction,
-				    sizeof(parsedInstruction));
+		sizeof(parsedInstruction));
 	CMDQ_ERR("Thread %d error instruction: 0x%p, 0x%08x:0x%08x => %s",
 		 thread, pcVA, insts[2], insts[3], parsedInstruction);
 
@@ -5243,11 +5262,12 @@ void cmdq_core_dump_error_instruction(const uint32_t *pcVA, const long pcPA,
 	}
 }
 
-static void cmdq_core_dump_summary(const struct TaskStruct *pTask, int thread,
-				   const struct TaskStruct **pOutNGTask)
+static void cmdq_core_dump_summary(const struct TaskStruct *pTask,
+	int thread,
+	const struct TaskStruct **pOutNGTask)
 {
 	uint32_t *pcVA = NULL;
-	uint32_t insts[4] = {0};
+	uint32_t insts[4] = { 0 };
 	struct ThreadStruct *pThread;
 	const struct TaskStruct *pNGTask = NULL;
 	const char *module = NULL;
@@ -5260,32 +5280,33 @@ static void cmdq_core_dump_summary(const struct TaskStruct *pTask, int thread,
 		CMDQ_ERR("dump summary failed since pTask is NULL");
 		return;
 	}
+
 	if ((list_empty(&pTask->cmd_buffer_list)) ||
-	    (thread == CMDQ_INVALID_THREAD)) {
-		CMDQ_ERR(
-			"dump summary failed since invalid param, pTask: %p, thread: %d\n",
+		(thread == CMDQ_INVALID_THREAD)) {
+		CMDQ_ERR("invalid param, pTask: %p, thread: %d\n",
 			pTask, thread);
 		return;
 	}
 
-	if (true == pTask->secData.is_secure) {
+	if (pTask->secData.is_secure == true) {
 #if defined(CMDQ_SECURE_PATH_SUPPORT)
 		if (pTask->secStatus) {
 			/* secure status may contains debug information */
-			CMDQ_ERR(
-				"Secure status: %d step: 0x%08x args: 0x%08x 0x%08x 0x%08x 0x%08x task: 0x%p\n",
+			CMDQ_ERR("Secure status: %d step: 0x%08x\n",
 				pTask->secStatus->status,
-				pTask->secStatus->step,
+				pTask->secStatus->step);
+			CMDQ_ERR("arg:0x%08x 0x%08x 0x%08x 0x%08x task:0x%p\n",
 				pTask->secStatus->args[0],
 				pTask->secStatus->args[1],
 				pTask->secStatus->args[2],
-				pTask->secStatus->args[3], pTask);
+				pTask->secStatus->args[3],
+				pTask);
 			for (index = 0; index < pTask->secStatus->inst_index;
-			     index += 2) {
+				index += 2) {
 				CMDQ_ERR("Secure instruction %d: 0x%08x:%08x\n",
-					 (index / 2),
-					 pTask->secStatus->sec_inst[index],
-					 pTask->secStatus->sec_inst[index + 1]);
+					(index / 2),
+					pTask->secStatus->sec_inst[index],
+					pTask->secStatus->sec_inst[index+1]);
 			}
 		}
 #endif
@@ -5303,8 +5324,8 @@ static void cmdq_core_dump_summary(const struct TaskStruct *pTask, int thread,
 		if (pcVA == NULL) {
 			/* Find all task to get correct PC */
 			for (index = 0;
-			     index < cmdq_core_max_task_in_thread(thread);
-			     index++) {
+				index < cmdq_core_max_task_in_thread(thread);
+				index++) {
 				pNGTask = pThread->pCurTask[index];
 				if (pNGTask == NULL)
 					continue;
@@ -5317,22 +5338,21 @@ static void cmdq_core_dump_summary(const struct TaskStruct *pTask, int thread,
 			}
 		}
 	}
-
 	if (pNGTask == NULL)
 		pNGTask = pTask;
 
 	/* Do summary ! */
 	CMDQ_ERR("***************************************\n");
-	cmdq_core_parse_error(pNGTask, thread, &module, &irqFlag, &instA,
-			      &instB);
+	cmdq_core_parse_error(pNGTask, thread, &module, &irqFlag,
+		&instA, &instB);
 	CMDQ_ERR("** [Module] %s **\n", module);
 	if (pTask != pNGTask) {
-		CMDQ_ERR(
-			"** [Note] PC is not in first error task (0x%p) but in previous task (0x%p) **\n",
-			pTask, pNGTask);
+		CMDQ_ERR("** [Note] PC is not in first error task (0x%p)\n",
+			pTask);
+		CMDQ_ERR("but in previous task (0x%p) **\n",
+			pNGTask);
 	}
-	CMDQ_ERR(
-		"** [Error Info] Refer to instruction and check engine dump for debug**\n");
+	CMDQ_ERR("[Error Info] Refer to instr and engine dump for debug**\n");
 	cmdq_core_dump_error_instruction(pcVA, currPC, insts, thread, __LINE__);
 	cmdq_core_dump_disp_trigger_loop("ERR");
 	CMDQ_ERR("***************************************\n");
@@ -5340,15 +5360,15 @@ static void cmdq_core_dump_summary(const struct TaskStruct *pTask, int thread,
 	*pOutNGTask = pNGTask;
 }
 
-static void cmdqCoreDumpCommandMem(const uint32_t *pCmd, int32_t commandSize)
+void cmdqCoreDumpCommandMem(const u32 *pCmd, s32 commandSize)
 {
-	static char textBuf[128] = {0};
+	static char textBuf[128] = { 0 };
 	int i;
 
 	mutex_lock(&gCmdqTaskMutex);
 
 	print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 4, pCmd,
-		       commandSize, false);
+		commandSize, false);
 	CMDQ_LOG("======TASK command buffer END\n");
 
 	for (i = 0; i < commandSize; i += CMDQ_INST_SIZE, pCmd += 2) {
@@ -5360,7 +5380,7 @@ static void cmdqCoreDumpCommandMem(const uint32_t *pCmd, int32_t commandSize)
 	mutex_unlock(&gCmdqTaskMutex);
 }
 
-int32_t cmdqCoreDebugDumpCommand(const struct TaskStruct *pTask)
+int32_t cmdqCoreDebugDumpCommand(struct TaskStruct *pTask)
 {
 	struct CmdBufferStruct *cmd_buffer = NULL;
 
@@ -5368,33 +5388,32 @@ int32_t cmdqCoreDebugDumpCommand(const struct TaskStruct *pTask)
 		return -EFAULT;
 
 	CMDQ_LOG("======TASK 0x%p , size (%d) command START\n", pTask,
-		 pTask->commandSize);
+		pTask->commandSize);
 	if (cmdq_core_task_is_buffer_size_valid(pTask) == false) {
-		CMDQ_ERR(
-			"Buffer size: %u, available size: %u of %u and end cmd: 0x%p first va: 0x%p out of sync!\n",
+		CMDQ_ERR("Buffer size: %u, available size: %u of %u\n",
 			pTask->bufferSize, pTask->buf_available_size,
-			(uint32_t)CMDQ_CMD_BUFFER_SIZE, pTask->pCMDEnd,
-			cmdq_core_task_get_first_va(pTask));
+			(uint32_t)CMDQ_CMD_BUFFER_SIZE);
+		CMDQ_ERR("end cmd: 0x%p first va: 0x%p out of sync!\n",
+			pTask->pCMDEnd, cmdq_core_task_get_first_va(pTask));
 	}
 
 	list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list, listEntry) {
 		if (list_is_last(&cmd_buffer->listEntry,
-				 &pTask->cmd_buffer_list)) {
-			cmdqCoreDumpCommandMem(
-				cmd_buffer->pVABase,
+			&pTask->cmd_buffer_list)) {
+			cmdqCoreDumpCommandMem(cmd_buffer->pVABase,
 				CMDQ_CMD_BUFFER_SIZE -
 					pTask->buf_available_size);
 		} else {
 			cmdqCoreDumpCommandMem(cmd_buffer->pVABase,
-					       CMDQ_CMD_BUFFER_SIZE);
+				CMDQ_CMD_BUFFER_SIZE);
 		}
 	}
 	CMDQ_LOG("======TASK 0x%p command END\n", pTask);
-
 	return 0;
 }
 
-void cmdq_core_set_command_buffer_dump(int32_t scenario, int32_t bufferSize)
+void cmdq_core_set_command_buffer_dump(int32_t scenario,
+	int32_t bufferSize)
 {
 	mutex_lock(&gCmdqSaveBufferMutex);
 
@@ -5407,8 +5426,8 @@ void cmdq_core_set_command_buffer_dump(int32_t scenario, int32_t bufferSize)
 
 		if (bufferSize > 0) {
 			gCmdqBufferDump.bufferSize = bufferSize;
-			gCmdqBufferDump.cmdqString =
-				vmalloc(gCmdqBufferDump.bufferSize);
+			gCmdqBufferDump.cmdqString = vmalloc(
+				gCmdqBufferDump.bufferSize);
 		}
 	}
 
@@ -5424,7 +5443,7 @@ void cmdq_core_set_command_buffer_dump(int32_t scenario, int32_t bufferSize)
 	}
 
 	CMDQ_LOG("[SET DUMP]CONFIG: bufferSize: %d, scenario: 0x%08llx\n",
-		 gCmdqBufferDump.bufferSize, gCmdqBufferDump.scenario);
+		gCmdqBufferDump.bufferSize, gCmdqBufferDump.scenario);
 
 	mutex_unlock(&gCmdqSaveBufferMutex);
 }
@@ -5441,26 +5460,27 @@ static void cmdq_core_save_buffer(const char *string, ...)
 		if (logLen <= 1)
 			break;
 
-		redundantLen =
-			gCmdqBufferDump.bufferSize - gCmdqBufferDump.count;
+		redundantLen = gCmdqBufferDump.bufferSize -
+			gCmdqBufferDump.count;
 		if (logLen >= redundantLen) {
 			for (i = 0; i < redundantLen; i++)
 				*(gCmdqBufferDump.cmdqString +
-				  gCmdqBufferDump.count + i) = 0;
+				gCmdqBufferDump.count + i) = 0;
 			gCmdqBufferDump.count = 0;
 		}
 
 		pBuffer = gCmdqBufferDump.cmdqString + gCmdqBufferDump.count;
-		gCmdqBufferDump.count +=
-			vsnprintf(pBuffer, logLen, string, argptr);
+		gCmdqBufferDump.count += vsnprintf(pBuffer,
+			logLen, string, argptr);
 	} while (0);
 
 	va_end(argptr);
 }
 
-static void cmdq_core_save_command_buffer_dump(const struct TaskStruct *pTask)
+static void cmdq_core_save_command_buffer_dump(
+	const struct TaskStruct *pTask)
 {
-	static char textBuf[128] = {0};
+	static char textBuf[128] = { 0 };
 	struct timeval savetv;
 	struct tm nowTM;
 	unsigned long long saveTimeSec;
@@ -5472,16 +5492,14 @@ static void cmdq_core_save_command_buffer_dump(const struct TaskStruct *pTask)
 
 	if (gCmdqContext.errNum > 0)
 		return;
-
 	if (gCmdqBufferDump.bufferSize <= 0 ||
-	    list_empty(&pTask->cmd_buffer_list))
+		list_empty(&pTask->cmd_buffer_list))
 		return;
 
 	mutex_lock(&gCmdqSaveBufferMutex);
 
 	if (gCmdqBufferDump.scenario & (1LL << pTask->scenario)) {
-		cmdq_core_save_buffer(
-			"************TASK command buffer TRANSLATED************\n");
+		cmdq_core_save_buffer("***TASK command buffer TRANSLATED***\n");
 		/* get kernel time */
 		saveTimeSec = sched_clock();
 		rem_nsec = do_div(saveTimeSec, 1000000000);
@@ -5489,58 +5507,57 @@ static void cmdq_core_save_command_buffer_dump(const struct TaskStruct *pTask)
 		do_gettimeofday(&savetv);
 		time_to_tm(savetv.tv_sec, sys_tz.tz_minuteswest * 60, &nowTM);
 		/* print current task information */
-		cmdq_core_save_buffer("kernel time:[%5llu.%06lu],", saveTimeSec,
-				      rem_nsec / 1000);
+		cmdq_core_save_buffer("kernel time:[%5llu.%06lu],",
+			saveTimeSec, rem_nsec / 1000);
 		cmdq_core_save_buffer(
 			" UTC time:[%04ld-%02d-%02d %02d:%02d:%02d.%06ld]",
 			(nowTM.tm_year + 1900), (nowTM.tm_mon + 1),
-			nowTM.tm_mday, nowTM.tm_hour, nowTM.tm_min,
-			nowTM.tm_sec, savetv.tv_usec);
-		cmdq_core_save_buffer(" Pid: %d, Name: %s\n", pTask->callerPid,
-				      pTask->callerName);
+			nowTM.tm_mday,
+			nowTM.tm_hour, nowTM.tm_min, nowTM.tm_sec,
+			savetv.tv_usec);
+		cmdq_core_save_buffer(" Pid: %d, Name: %s\n",
+			pTask->callerPid, pTask->callerName);
 		cmdq_core_save_buffer(
-			"Task: 0x%p, Scenario: %d, Size: %d, Flag: 0x%016llx\n",
-			pTask, pTask->scenario, pTask->commandSize,
-			pTask->engineFlag);
+			"Task: 0x%p, Scenario: %d, Size: %d, Flag:0x%016llx\n",
+			pTask, pTask->scenario,
+			pTask->commandSize, pTask->engineFlag);
 		list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list,
-				    listEntry) {
+			listEntry) {
 			pCmd = cmd_buffer->pVABase;
 
 			if (list_is_last(&cmd_buffer->listEntry,
-					 &pTask->cmd_buffer_list))
+				&pTask->cmd_buffer_list))
 				cmd_size = CMDQ_CMD_BUFFER_SIZE -
-					   pTask->buf_available_size;
+					pTask->buf_available_size;
 			else
 				cmd_size = CMDQ_CMD_BUFFER_SIZE;
 
-			for (i = 0; i < cmd_size;
-			     i += CMDQ_INST_SIZE, pCmd += 2) {
+			for (i = 0; i < cmd_size; i += CMDQ_INST_SIZE,
+				pCmd += 2) {
 				cmdq_core_parse_instruction(pCmd, textBuf, 128);
 				cmdq_core_save_buffer("[%5llu.%06lu] %s",
-						      saveTimeSec,
-						      rem_nsec / 1000, textBuf);
+					saveTimeSec, rem_nsec / 1000, textBuf);
 			}
 		}
-		cmdq_core_save_buffer(
-			"****************TASK command buffer END***************\n\n");
+		cmdq_core_save_buffer("*****TASK command buffer END*****\n\n");
 	}
 
 	mutex_unlock(&gCmdqSaveBufferMutex);
 }
 
 #ifdef CMDQ_INSTRUCTION_COUNT
-struct CmdqModulePAStatStruct gCmdqModulePAStat;
+CmdqModulePAStatStruct gCmdqModulePAStat;
 
-struct CmdqModulePAStatStruct *cmdq_core_Initial_and_get_module_stat(void)
+CmdqModulePAStatStruct *cmdq_core_Initial_and_get_module_stat(void)
 {
 	memset(&gCmdqModulePAStat, 0, sizeof(gCmdqModulePAStat));
 
 	return &gCmdqModulePAStat;
 }
 
-ssize_t cmdqCorePrintInstructionCountLevel(struct device *dev,
-					   struct device_attribute *attr,
-					   char *buf)
+ssize_t instruction_count_level_show(struct device *dev,
+	struct device_attribute *attr,
+	char *buf)
 {
 	int len = 0;
 
@@ -5550,15 +5567,16 @@ ssize_t cmdqCorePrintInstructionCountLevel(struct device *dev,
 	return len;
 }
 
-ssize_t cmdqCoreWriteInstructionCountLevel(struct device *dev,
+ssize_t instruction_count_level_store(struct device *dev,
 					   struct device_attribute *attr,
-					   const char *buf, size_t size)
+					   const char *buf,
+					   size_t size)
 {
 	int len = 0;
 	int value = 0;
 	int status = 0;
 
-	char textBuf[10] = {0};
+	char textBuf[10] = { 0 };
 
 	do {
 		if (size >= 10) {
@@ -5602,8 +5620,8 @@ static void cmdq_core_fill_module_stat(const uint32_t *pCommand,
 
 	for (i = 0; i < CMDQ_MODULE_STAT_GPR; i++) {
 		if ((gCmdqModulePAStat.start[i] > 0) &&
-		    (addr >= gCmdqModulePAStat.start[i]) &&
-		    (addr <= gCmdqModulePAStat.end[i])) {
+			(addr >= gCmdqModulePAStat.start[i])
+		    && (addr <= gCmdqModulePAStat.end[i])) {
 			pModuleCount[i]++;
 			break;
 		}
@@ -5631,13 +5649,13 @@ static void cmdq_core_fill_module_event_count(const uint32_t *pCommand,
 		pEventCount[CMDQ_EVENT_STAT_HW]++;
 }
 
-static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
-						 const struct TaskStruct *pTask)
+static void cmdq_core_fill_task_instruction_stat(
+	struct RecordStruct *pRecord, const struct TaskStruct *pTask)
 {
 	bool invalidinstruction = false;
 	int32_t commandIndex = 0;
-	uint32_t arg_a_prefetch_en, arg_b_prefetch_en, arg_a_prefetch_dis,
-		arg_b_prefetch_dis;
+	uint32_t arg_a_prefetch_en, arg_b_prefetch_en;
+	uint32_t arg_a_prefetch_dis, arg_b_prefetch_dis;
 	uint32_t *pCommand;
 	uint32_t op;
 	struct list_head *p = NULL;
@@ -5651,10 +5669,10 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 		return;
 
 	memset(&(pRecord->instructionStat[0]), 0x0,
-	       sizeof(pRecord->instructionStat));
+		sizeof(pRecord->instructionStat));
 	memset(&(pRecord->writeModule[0]), 0x0, sizeof(pRecord->writeModule));
 	memset(&(pRecord->writewmaskModule[0]), 0x0,
-	       sizeof(pRecord->writewmaskModule));
+		sizeof(pRecord->writewmaskModule));
 	memset(&(pRecord->readModlule[0]), 0x0, sizeof(pRecord->readModlule));
 	memset(&(pRecord->pollModule[0]), 0x0, sizeof(pRecord->pollModule));
 	memset(&(pRecord->eventCount[0]), 0x0, sizeof(pRecord->eventCount));
@@ -5662,7 +5680,7 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 	pRecord->otherInstrNUM = 0;
 
 	cmd_buffer = list_first_entry(&pTask->cmd_buffer_list,
-				      struct CmdBufferStruct, listEntry);
+		struct CmdBufferStruct, listEntry);
 	if (list_is_last(cmd_buffer, &pTask->cmd_buffer_list))
 		buf_size = CMDQ_CMD_BUFFER_SIZE - pTask->buf_available_size;
 	else
@@ -5673,14 +5691,14 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 			cmd_buffer = list_next_entry(cmd_buffer, listEntry);
 			commandIndex = 0;
 			if (list_is_last(&cmd_buffer->listEntry,
-					 &pTask->cmd_buffer_list))
+				&pTask->cmd_buffer_list))
 				buf_size = CMDQ_CMD_BUFFER_SIZE -
-					   pTask->buf_available_size;
+					pTask->buf_available_size;
 			else
 				buf_size = CMDQ_CMD_BUFFER_SIZE;
 		}
-		pCommand = (uint32_t *)((uint8_t *)cmd_buffer->pVABase +
-					commandIndex);
+		pCommand = (uint32_t *)
+			((uint8_t *) cmd_buffer->pVABase + commandIndex);
 		op = (pCommand[1] & 0xFF000000) >> 24;
 
 		switch (op) {
@@ -5688,37 +5706,36 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 			if (1 & (pCommand[1] >> 23)) {
 				if (CMDQ_SPECIAL_SUBSYS_ADDR ==
 				    cmdq_core_subsys_from_phys_addr(
-					    pCommand[0])) {
+					pCommand[0])) {
 					commandIndex += CMDQ_INST_SIZE;
-					pRecord->instructionStat
-						[CMDQ_STAT_WRITE]++;
-					pRecord->writeModule
-						[CMDQ_MODULE_STAT_DISP_PWM]++;
+					pRecord->instructionStat[
+						CMDQ_STAT_WRITE]++;
+					pRecord->writeModule[
+						CMDQ_MODULE_STAT_DISP_PWM]++;
 				} else {
-					pRecord->instructionStat
-						[CMDQ_STAT_MOVE]++;
+					pRecord->instructionStat[
+						CMDQ_STAT_MOVE]++;
 				}
 			} else if ((commandIndex + CMDQ_INST_SIZE) <
-				   pTask->commandSize) {
-				commandIndex += CMDQ_INST_SIZE;
-				pCommand = (uint32_t *)((uint8_t *)cmd_buffer
-								->pVABase +
-							commandIndex);
+					pTask->commandSize) {
+				pCommand = (uint32_t *) ((uint8_t *)
+					cmd_buffer->pVABase + commandIndex);
+				pCommand = (uint32_t *) ((uint8_t *)
+					pTask->pVABase + commandIndex);
 				op = (pCommand[1] & 0xFF000000) >> 24;
 
 				if (op == CMDQ_CODE_WRITE) {
-					pRecord->instructionStat
-						[CMDQ_STAT_WRITE_W_MASK]++;
-					cmdq_core_fill_module_stat(
-						pCommand,
+					pRecord->instructionStat[
+						CMDQ_STAT_WRITE_W_MASK]++;
+					cmdq_core_fill_module_stat(pCommand,
 						pRecord->writewmaskModule,
 						pRecord->otherInstr,
 						&(pRecord->otherInstrNUM));
 				} else if (op == CMDQ_CODE_POLL) {
-					pRecord->instructionStat
-						[CMDQ_STAT_POLLING]++;
-					cmdq_core_fill_module_stat(
-						pCommand, pRecord->pollModule,
+					pRecord->instructionStat[
+						CMDQ_STAT_POLLING]++;
+					cmdq_core_fill_module_stat(pCommand,
+						pRecord->pollModule,
 						pRecord->otherInstr,
 						&(pRecord->otherInstrNUM));
 				} else {
@@ -5730,41 +5747,43 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 			break;
 		case CMDQ_CODE_READ:
 			pRecord->instructionStat[CMDQ_STAT_READ]++;
-			cmdq_core_fill_module_stat(
-				pCommand, pRecord->readModlule,
-				pRecord->otherInstr, &(pRecord->otherInstrNUM));
+			cmdq_core_fill_module_stat(pCommand,
+				pRecord->readModlule,
+				pRecord->otherInstr,
+				&(pRecord->otherInstrNUM));
 			break;
 		case CMDQ_CODE_WRITE:
 			pRecord->instructionStat[CMDQ_STAT_WRITE]++;
-			cmdq_core_fill_module_stat(
-				pCommand, pRecord->writeModule,
-				pRecord->otherInstr, &(pRecord->otherInstrNUM));
+			cmdq_core_fill_module_stat(pCommand,
+				pRecord->writeModule,
+				pRecord->otherInstr,
+				&(pRecord->otherInstrNUM));
 			break;
 		case CMDQ_CODE_WFE:
 			pRecord->instructionStat[CMDQ_STAT_SYNC]++;
 			cmdq_core_fill_module_event_count(pCommand,
-							  pRecord->eventCount);
+				pRecord->eventCount);
 			break;
 		case CMDQ_CODE_JUMP:
 			pRecord->instructionStat[CMDQ_STAT_JUMP]++;
 			break;
 		case CMDQ_CODE_EOC:
 			arg_b_prefetch_en = ((1 << 20) | (1 << 17) | (1 << 16));
-			arg_a_prefetch_en = (CMDQ_CODE_EOC << 24) |
-					    (0x1 << (53 - 32)) |
-					    (0x1 << (48 - 32));
+			arg_a_prefetch_en =
+			    (CMDQ_CODE_EOC << 24) | (0x1 << (53 - 32)) |
+				(0x1 << (48 - 32));
 			arg_b_prefetch_dis = (1 << 20);
-			arg_a_prefetch_dis =
-				(CMDQ_CODE_EOC << 24) | (0x1 << (48 - 32));
+			arg_a_prefetch_dis = (CMDQ_CODE_EOC << 24) |
+				(0x1 << (48 - 32));
 
 			if ((arg_b_prefetch_en == pCommand[0]) &&
-			    (arg_a_prefetch_en == pCommand[1])) {
-				pRecord->instructionStat
-					[CMDQ_STAT_PREFETCH_EN]++;
-			} else if ((arg_b_prefetch_dis == pCommand[0]) &&
-				   (arg_a_prefetch_dis == pCommand[1])) {
-				pRecord->instructionStat
-					[CMDQ_STAT_PREFETCH_DIS]++;
+				(arg_a_prefetch_en == pCommand[1])) {
+				pRecord->instructionStat[
+					CMDQ_STAT_PREFETCH_EN]++;
+			} else if ((arg_b_prefetch_dis == pCommand[0])
+				   && (arg_a_prefetch_dis == pCommand[1])) {
+				pRecord->instructionStat[
+					CMDQ_STAT_PREFETCH_DIS]++;
 			} else {
 				pRecord->instructionStat[CMDQ_STAT_EOC]++;
 			}
@@ -5774,23 +5793,48 @@ static void cmdq_core_fill_task_instruction_stat(struct RecordStruct *pRecord,
 			break;
 		}
 		commandIndex += CMDQ_INST_SIZE;
-		if (true == invalidinstruction) {
+		if (invalidinstruction == true) {
 			memset(&(pRecord->instructionStat[0]), 0x0,
 			       sizeof(pRecord->instructionStat));
 			break;
 		}
-
 	} while (pCommand != pTask->pCMDEnd + 1);
 }
 
 static const char *gCmdqModuleInstructionLabel[CMDQ_MODULE_STAT_MAX] = {
-	"MMSYS_CONFIG", "MDP_RDMA",   "MDP_RSZ0",   "MDP_RSZ1",    "MDP_WDMA",
-	"MDP_WROT",     "MDP_TDSHP",  "MM_MUTEX",   "VENC",	"DISP_OVL0",
-	"DISP_OVL1",    "DISP_RDMA0", "DISP_RDMA1", "DISP_WDMA0",  "DISP_COLOR",
-	"DISP_CCORR",   "DISP_AAL",   "DISP_GAMMA", "DISP_DITHER", "DISP_UFOE",
-	"DISP_PWM",     "DISP_WDMA1", "DISP_MUTEX", "DISP_DSI0",   "DISP_DPI0",
-	"DISP_OD",      "CAM0",       "CAM1",       "CAM2",	"CAM3",
-	"SODI",		"GPR",	"Others",
+	"MMSYS_CONFIG",
+	"MDP_RDMA",
+	"MDP_RSZ0",
+	"MDP_RSZ1",
+	"MDP_WDMA",
+	"MDP_WROT",
+	"MDP_TDSHP",
+	"MM_MUTEX",
+	"VENC",
+	"DISP_OVL0",
+	"DISP_OVL1",
+	"DISP_RDMA0",
+	"DISP_RDMA1",
+	"DISP_WDMA0",
+	"DISP_COLOR",
+	"DISP_CCORR",
+	"DISP_AAL",
+	"DISP_GAMMA",
+	"DISP_DITHER",
+	"DISP_UFOE",
+	"DISP_PWM",
+	"DISP_WDMA1",
+	"DISP_MUTEX",
+	"DISP_DSI0",
+	"DISP_DPI0",
+	"DISP_OD",
+	"CAM0",
+	"CAM1",
+	"CAM2",
+	"CAM3",
+	"SODI",
+	"GPR",
+	"Others",
 };
 
 int cmdqCorePrintInstructionCountSeq(struct seq_file *m, void *v)
@@ -5805,9 +5849,9 @@ int cmdqCorePrintInstructionCountSeq(struct seq_file *m, void *v)
 		return 0;
 
 	seq_puts(m,
-		 "Record ID, PID, scenario, total, write, write_w_mask, read,");
+		"Record ID, PID, scenario, total, write, write_w_mask, read,");
 	seq_puts(m,
-		 " polling, move, sync, prefetch_en, prefetch_dis, EOC, jump");
+		" polling, move, sync, prefetch_en, prefetch_dis, EOC, jump");
 	for (i = 0; i < CMDQ_MODULE_STAT_MAX; i++) {
 		seq_printf(m, ", (%s)=>, write, write_w_mask, read, polling",
 			   gCmdqModuleInstructionLabel[i]);
@@ -5842,32 +5886,34 @@ int cmdqCorePrintInstructionCountSeq(struct seq_file *m, void *v)
 				seq_printf(m, ", %4d", 0);
 
 			for (i = 0; i < CMDQ_MODULE_STAT_MAX; i++)
-				seq_printf(m, ", , %4d, %4d, %4d, %4d", 0, 0, 0,
-					   0);
+				seq_printf(m, ", , %4d, %4d, %4d, %4d",
+					0, 0, 0, 0);
 
 			seq_printf(m, ", , %4d, %4d", 0, 0);
 		} else {
-			uint32_t totalCount =
-				(uint32_t)(record.size / CMDQ_INST_SIZE);
+			uint32_t totalCount = (uint32_t)
+				(record.size / CMDQ_INST_SIZE);
 
-			seq_printf(m, " %4d, %5d, %02d, %4d", index,
-				   record.user, record.scenario, totalCount);
+			seq_printf(m, " %4d, %5d, %02d, %4d",
+				index, record.user, record.scenario,
+				totalCount);
 			for (i = 0; i < CMDQ_STAT_MAX; i++)
 				seq_printf(m, ", %4d",
-					   record.instructionStat[i]);
+					record.instructionStat[i]);
 
 			for (i = 0; i < CMDQ_MODULE_STAT_MAX; i++) {
 				seq_printf(m, ", , %4d, %4d, %4d, %4d",
-					   record.writeModule[i],
-					   record.writewmaskModule[i],
-					   record.readModlule[i],
-					   record.pollModule[i]);
+					record.writeModule[i],
+					record.writewmaskModule[i],
+					record.readModlule[i],
+					record.pollModule[i]);
 			}
 			seq_printf(m, ", , %4d, %4d",
 				   record.eventCount[CMDQ_EVENT_STAT_HW],
 				   record.eventCount[CMDQ_EVENT_STAT_SW]);
 		}
 		seq_puts(m, "\n");
+
 	}
 
 	seq_puts(m, "\n\n==============Other Instruction==============\n");
@@ -5918,7 +5964,7 @@ static void cmdq_core_fill_task_profile_marker_record(
 		return;
 
 	profileMarkerCount = pTask->profileMarker.count;
-	hSlot = (cmdqBackupSlotHandle)(pTask->profileMarker.hSlot);
+	hSlot = (cmdqBackupSlotHandle) (pTask->profileMarker.hSlot);
 
 	pRecord->profileMarkerCount = profileMarkerCount;
 	for (i = 0; i < profileMarkerCount; i++) {
@@ -5932,7 +5978,8 @@ static void cmdq_core_fill_task_profile_marker_record(
 }
 
 static void cmdq_core_fill_task_record(struct RecordStruct *pRecord,
-	const struct TaskStruct *pTask, uint32_t thread)
+	const struct TaskStruct *pTask,
+	uint32_t thread)
 {
 	uint32_t begin, end;
 
@@ -5958,8 +6005,8 @@ static void cmdq_core_fill_task_record(struct RecordStruct *pRecord,
 			end = *((uint32_t *)(pTask->profileData + 1));
 			pRecord->writeTimeNS = (end - begin) * 76;
 
-			pRecord->writeTimeNSBegin = (begin)*76;
-			pRecord->writeTimeNSEnd = (end)*76;
+			pRecord->writeTimeNSBegin = (begin) * 76;
+			pRecord->writeTimeNSEnd = (end) * 76;
 		}
 
 		/* Record time */
@@ -5990,10 +6037,6 @@ static void cmdq_core_track_task_record(struct TaskStruct *pTask,
 	char buf[256];
 	int length;
 
-#if 0
-	if (cmdq_get_func()->shouldProfile(pTask->scenario))
-		return;
-#endif
 
 	done = sched_clock();
 
@@ -6018,17 +6061,16 @@ static void cmdq_core_track_task_record(struct TaskStruct *pTask,
 
 	if (pTask->dumpAllocTime) {
 		length = cmdq_core_print_record(pRecord, lastID, buf,
-						ARRAY_SIZE(buf));
+			ARRAY_SIZE(buf));
 		CMDQ_LOG("Record: %s", buf);
 	}
 }
 
 void cmdq_core_dump_GIC(void)
 {
+/* OF Support removes mt_irq.h, */
+/* mt_irq_dump_status support will be added later. */
 #ifndef CMDQ_OF_SUPPORT
-/* OF Support removes mt_irq.h, mt_irq_dump_status
- * support will be added later.
- */
 #if CMDQ_DUMP_GIC
 	mt_irq_dump_status(cmdq_dev_get_irq_id());
 	mt_irq_dump_status(cmdq_dev_get_irq_secure_id());
@@ -6040,7 +6082,7 @@ static void cmdq_core_dump_error_buffer(const struct TaskStruct *pTask,
 	uint32_t *hwPC)
 {
 	struct CmdBufferStruct *cmd_buffer = NULL;
-	uint32_t cmd_size = 0;
+	u32 cmd_size = 0, dump_size = 0;
 	bool dump = false;
 
 	if (list_empty(&pTask->cmd_buffer_list))
@@ -6048,49 +6090,49 @@ static void cmdq_core_dump_error_buffer(const struct TaskStruct *pTask,
 
 	if (hwPC) {
 		list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list,
-				    listEntry) {
+			listEntry) {
 			if (list_is_last(&cmd_buffer->listEntry,
-					 &pTask->cmd_buffer_list))
+				&pTask->cmd_buffer_list))
 				cmd_size = CMDQ_CMD_BUFFER_SIZE -
-					   pTask->buf_available_size;
+					pTask->buf_available_size;
 			else
 				cmd_size = CMDQ_CMD_BUFFER_SIZE;
 			if (hwPC >= cmd_buffer->pVABase &&
-			hwPC < (u32 *)(((u8 *)cmd_buffer->pVABase)+cmd_size)) {
-				/* because hwPC points to "start" of the
-				 * instruction
-				 */
-				/* add offset 1 */
-				print_hex_dump(
-					KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16,
-					4, cmd_buffer->pVABase,
-					(2 + hwPC - cmd_buffer->pVABase) *
-						sizeof(uint32_t),
-					true);
-				cmdq_core_save_hex_first_dump(
-					"", 16, 4, cmd_buffer->pVABase,
-					(2 + hwPC - cmd_buffer->pVABase) *
-						sizeof(uint32_t));
+				hwPC < (u32 *)(((u8 *)cmd_buffer->pVABase) +
+					cmd_size)) {
+				/* because hwPC points to */
+				/* "start" of the instruction, add offset 1 */
+				dump_size = (u32)(2 + hwPC -
+					cmd_buffer->pVABase) * sizeof(u32);
 				dump = true;
-				break;
+			} else {
+				dump_size = cmd_size;
 			}
+
+			print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 4,
+				cmd_buffer->pVABase, dump_size, true);
+			cmdq_core_save_hex_first_dump("", 16, 4,
+				cmd_buffer->pVABase, dump_size);
+
+			if (dump)
+				break;
 		}
 	}
 
 	if (!dump) {
 		CMDQ_ERR("hwPC is not in region, dump all\n");
 		list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list,
-				    listEntry) {
+			listEntry) {
 			if (list_is_last(&cmd_buffer->listEntry,
-					 &pTask->cmd_buffer_list))
+				&pTask->cmd_buffer_list))
 				cmd_size = CMDQ_CMD_BUFFER_SIZE -
-					   pTask->buf_available_size;
+					pTask->buf_available_size;
 			else
 				cmd_size = CMDQ_CMD_BUFFER_SIZE;
 			print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 4,
-				       cmd_buffer->pVABase, (cmd_size), true);
-			cmdq_core_save_hex_first_dump(
-				"", 16, 4, cmd_buffer->pVABase, (cmd_size));
+				cmd_buffer->pVABase, (cmd_size), true);
+			cmdq_core_save_hex_first_dump("", 16, 4,
+				cmd_buffer->pVABase, (cmd_size));
 		}
 	}
 }
@@ -6098,14 +6140,13 @@ static void cmdq_core_dump_error_buffer(const struct TaskStruct *pTask,
 void cmdq_core_dump_thread(uint32_t thread, const char *tag)
 {
 	struct ThreadStruct *pThread;
-	uint32_t value[15] = {0};
+	uint32_t value[15] = { 0 };
 
 	pThread = &(gCmdqContext.thread[thread]);
 	if (pThread->taskCount == 0)
 		return;
 
-	CMDQ_LOG(
-		"[%s]=============== [CMDQ] Error Thread Status ===============\n",
+	CMDQ_LOG("[%s]=============== [CMDQ] Error Thread Status ==========\n",
 		tag);
 	/* normal thread */
 	value[0] = CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread));
@@ -6125,24 +6166,29 @@ void cmdq_core_dump_thread(uint32_t thread, const char *tag)
 	value[13] = CMDQ_REG_GET32(CMDQ_THR_PREFETCH(thread));
 	value[14] = CMDQ_REG_GET32(CMDQ_THR_INST_THRESX(thread));
 
-	CMDQ_LOG(
-		"[%s]Index: %d, Enabled: %d, IRQ: 0x%08x, Thread PC: 0x%08x, End: 0x%08x, Wait Token: 0x%08x\n",
-		tag, thread, value[8], value[4], value[0], value[1], value[2]);
-	CMDQ_LOG(
-		"[%s]Curr Cookie: %d, Wait Cookie: %d, Next Cookie: %d, Task Count %d, engineFlag: 0x%llx\n",
-		tag, value[3], pThread->waitCookie, pThread->nextCookie,
-		pThread->taskCount, pThread->engineFlag);
-	CMDQ_LOG(
-		"[%s]Timeout Cycle: %d, Status: 0x%08x, IRQ_EN: 0x%08x, reset: 0x%08x\n",
-		tag, value[5], value[6], value[7], value[9]);
-	CMDQ_LOG(
-		"[%s]Suspend task: %d sec: %d cfg: %d prefetch: %d thresx: %d\n",
-		tag, value[10], value[11], value[12], value[13], value[14]);
+	CMDQ_LOG("[%s]Index: %d, Enabled: %d, IRQ: 0x%08x\n",
+		tag, thread, value[8], value[4]);
+	CMDQ_LOG("[%s]Thread PC: 0x%08x, End: 0x%08x, Wait Token: 0x%08x\n",
+		tag, value[0], value[1], value[2]);
+
+	CMDQ_LOG("[%s]Curr Cookie: %d, Wait Cookie: %d, Next Cookie: %d\n",
+		tag, value[3], pThread->waitCookie, pThread->nextCookie);
+	CMDQ_LOG("[%s]Task Count %d, engineFlag: 0x%llx\n",
+		tag, pThread->taskCount, pThread->engineFlag);
+
+	CMDQ_LOG("[%s]Timeout Cycle: %d, Status: 0x%08x\n",
+		tag, value[5], value[6]);
+	CMDQ_LOG("[%s]IRQ_EN: 0x%08x, reset: 0x%08x\n",
+		tag, value[7], value[9]);
+
+	CMDQ_LOG("[%s]Suspend task: %d sec: %d cfg: %d\n",
+		tag, value[10], value[11], value[12]);
+	CMDQ_LOG("[%s]prefetch: %d thresx: %d\n",
+		tag, value[13], value[14]);
 }
 
 static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
-				      const struct TaskStruct *pNGTask,
-				      uint32_t thread, bool short_log)
+	const struct TaskStruct *pNGTask, uint32_t thread, bool short_log)
 {
 	struct CmdqCBkStruct *pCallback = NULL;
 	struct ThreadStruct *pThread;
@@ -6153,10 +6199,12 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 	bool isDispScn = false;
 
 	static const char *const engineGroupName[] = {
-		CMDQ_FOREACH_GROUP(GENERATE_STRING)};
+		CMDQ_FOREACH_GROUP(GENERATE_STRING)
+	};
 
 	pThread = &(gCmdqContext.thread[thread]);
 	if (cmdq_get_func()->isSecureThread(thread) == false) {
+		/* normal thread */
 		cmdq_core_dump_thread(thread, "ERR");
 	} else {
 		/* do nothing since it's a secure thread */
@@ -6165,28 +6213,29 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 			 pThread->taskCount);
 	}
 
+	/* skip internal testcase */
+	if (gCmdqContext.errNum > 1 &&
+		((pTask && CMDQ_TASK_IS_INTERNAL(pTask)) ||
+		(pNGTask && CMDQ_TASK_IS_INTERNAL(pNGTask))))
+		return;
+
 	/* Begin is not first, save NG task but print pTask as well */
 	if (pNGTask != NULL && pNGTask != pTask) {
-		CMDQ_ERR(
-			"== [CMDQ] We have NG task, so engine dumps may more than you think ==\n");
-		CMDQ_ERR(
-			"========== [CMDQ] Error Thread PC (NG Task) ==========\n");
+		CMDQ_ERR("== [CMDQ] We have NG task ==\n");
+		CMDQ_ERR("===== [CMDQ] Error Thread PC (NG Task) =======\n");
 		hwNGPC = cmdq_core_dump_pc(pNGTask, thread, "ERR");
 
-		CMDQ_ERR(
-			"========= [CMDQ] Error Task Status (NG Task) =========\n");
+		CMDQ_ERR("===== [CMDQ] Error Task Status (NG Task) =======\n");
 		cmdq_core_dump_task(pNGTask);
 
 		printEngineFlag |= pNGTask->engineFlag;
 	}
 
 	if (pTask != NULL) {
-		CMDQ_ERR(
-			"=============== [CMDQ] Error Thread PC ===============\n");
+		CMDQ_ERR("=============== [CMDQ] Error Thread PC =======\n");
 		hwPC = cmdq_core_dump_pc(pTask, thread, "ERR");
 
-		CMDQ_ERR(
-			"=============== [CMDQ] Error Task Status ===============\n");
+		CMDQ_ERR("=============== [CMDQ] Error Task Status ========\n");
 		cmdq_core_dump_task(pTask);
 
 		printEngineFlag |= pTask->engineFlag;
@@ -6194,33 +6243,31 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 
 	/* dump tasks in error thread */
 	cmdq_core_dump_task_in_thread(thread, false, false, false);
-	cmdq_core_dump_task_with_engine_flag(printEngineFlag);
+	cmdq_core_dump_task_with_engine_flag(printEngineFlag, thread);
 
 	if (short_log) {
-		CMDQ_ERR(
-			"=============== skip detail error dump ===============\n");
+		CMDQ_ERR("=============== skip detail error dump ==========\n");
 		return;
 	}
 
 	CMDQ_ERR("=============== [CMDQ] CMDQ Status ===============\n");
 	cmdq_core_dump_status("ERR");
 
+	if (!pTask || !CMDQ_TASK_IS_INTERNAL(pTask)) {
 #ifndef CONFIG_MTK_FPGA
-	CMDQ_ERR("=============== [CMDQ] SMI Status ===============\n");
-	cmdq_get_func()->dumpSMI(1);
+		CMDQ_ERR("=============== [CMDQ] SMI Status ===============\n");
+		cmdq_get_func()->dumpSMI(1);
 #endif
 
-	CMDQ_ERR(
-		"=============== [CMDQ] Clock Gating Status ===============\n");
-	CMDQ_ERR("[CLOCK] common clock ref=%d\n",
-		 atomic_read(&gCmdqThreadUsage));
-	cmdq_get_func()->dumpClockGating();
+		CMDQ_ERR("====== [CMDQ] Clock Gating Status ============\n");
+		CMDQ_ERR("[CLOCK] common clock ref=%d\n",
+			atomic_read(&gCmdqThreadUsage));
+		cmdq_get_func()->dumpClockGating();
 
-	/*      */
-	/* Dump MMSYS configuration */
-	/*      */
-	CMDQ_ERR("=============== [CMDQ] MMSYS_CONFIG ===============\n");
-	cmdq_mdp_get_func()->dumpMMSYSConfig();
+		/* Dump MMSYS configuration */
+		CMDQ_ERR("=============== [CMDQ] MMSYS_CONFIG ===========\n");
+		cmdq_mdp_get_func()->dumpMMSYSConfig();
+	}
 
 	/*      */
 	/* ask each module to print their status */
@@ -6228,12 +6275,12 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 	CMDQ_ERR("=============== [CMDQ] Engine Status ===============\n");
 	pCallback = gCmdqGroupCallback;
 	for (index = 0; index < CMDQ_MAX_GROUP_COUNT; ++index) {
-		if (!cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM)index,
-					     printEngineFlag))
+		if (!cmdq_core_is_group_flag((enum CMDQ_GROUP_ENUM) index,
+			printEngineFlag))
 			continue;
 
 		CMDQ_ERR("====== engine group %s status =======\n",
-			 engineGroupName[index]);
+			engineGroupName[index]);
 
 		if (pCallback[index].dumpInfo == NULL) {
 			CMDQ_ERR("(no dump function)\n");
@@ -6251,7 +6298,7 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 
 	if (pNGTask != NULL)
 		isDispScn = isDispScn |
-			    cmdq_get_func()->isDispScenario(pNGTask->scenario);
+			cmdq_get_func()->isDispScenario(pNGTask->scenario);
 
 	if (isDispScn) {
 		index = CMDQ_GROUP_DISP;
@@ -6267,21 +6314,19 @@ static void cmdq_core_dump_error_task(const struct TaskStruct *pTask,
 
 	/* Begin is not first, save NG task but print pTask as well */
 	if (pNGTask != NULL && pNGTask != pTask) {
-		CMDQ_ERR(
-			"========== [CMDQ] Error Command Buffer (NG Task) ==========\n");
+		CMDQ_ERR("=== [CMDQ] Error Command Buffer (NG Task) ======\n");
 		cmdq_core_dump_error_buffer(pNGTask, hwNGPC);
 	}
 
 	if (pTask != NULL) {
-		CMDQ_ERR(
-			"=============== [CMDQ] Error Command Buffer ===============\n");
+		CMDQ_ERR("========= [CMDQ] Error Command Buffer ======\n");
 		cmdq_core_dump_error_buffer(pTask, hwPC);
 	}
 }
 
-static void cmdq_core_attach_error_task(const struct TaskStruct *pTask,
-		int32_t thread,
-		const struct TaskStruct **pOutNGTask)
+static void cmdq_core_attach_error_task(
+	const struct TaskStruct *pTask, int32_t thread,
+	const struct TaskStruct **pOutNGTask)
 {
 	struct EngineStruct *pEngine = NULL;
 	struct ThreadStruct *pThread = NULL;
@@ -6298,8 +6343,9 @@ static void cmdq_core_attach_error_task(const struct TaskStruct *pTask,
 	pThread = &(gCmdqContext.thread[thread]);
 	pEngine = gCmdqContext.engine;
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->warning, MMProfileFlagPulse,
-		      ((unsigned long)pTask), thread);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->warning,
+		MMPROFILE_FLAG_PULSE, ((unsigned long)pTask),
+		      thread);
 
 	/*  */
 	/* Update engine fail count */
@@ -6327,7 +6373,7 @@ static void cmdq_core_attach_error_task(const struct TaskStruct *pTask,
 	/*  */
 	/* Then we just print out info */
 	/*  */
-	CMDQ_ERR("================= [CMDQ] Begin of Error %d================\n",
+	CMDQ_ERR("============== [CMDQ] Begin of Error %d================\n",
 		 gCmdqContext.errNum);
 
 #ifdef CONFIG_MTK_CMDQ_TAB
@@ -6335,12 +6381,12 @@ static void cmdq_core_attach_error_task(const struct TaskStruct *pTask,
 #endif
 
 	cmdq_core_dump_summary(pTask, thread, &pNGTask);
-	short_log =
-		!(gCmdqContext.errNum <= 2 || gCmdqContext.errNum % 16 == 0 ||
-		  cmdq_core_should_full_error());
+	short_log = !(gCmdqContext.errNum <= 2 ||
+		gCmdqContext.errNum % 16 == 0 ||
+		cmdq_core_should_full_error());
 	cmdq_core_dump_error_task(pTask, pNGTask, thread, short_log);
 
-	CMDQ_ERR("================= [CMDQ] End of Error %d ================\n",
+	CMDQ_ERR("================= [CMDQ] End of Error %d ==========\n",
 		 gCmdqContext.errNum);
 	gCmdqContext.errNum++;
 
@@ -6359,14 +6405,15 @@ static int32_t cmdq_core_insert_task_from_thread_array_by_cookie(
 	const bool resetHWThread)
 {
 
-	if (NULL == pTask || NULL == pThread) {
-		CMDQ_ERR(
-			"invalid param, pTask[0x%p], pThread[0x%p], cookie[%d], needReset[%d]\n",
-			pTask, pThread, cookie, resetHWThread);
+	if (pTask == NULL || pThread == NULL) {
+		CMDQ_ERR("invalid param, pTask[0x%p], pThread[0x%p]\n",
+			 pTask, pThread);
+		CMDQ_ERR("invalid param, cookie[%d], needReset[%d]\n",
+			cookie, resetHWThread);
 		return -EFAULT;
 	}
 
-	if (true == resetHWThread) {
+	if (resetHWThread == true) {
 		pThread->waitCookie = cookie;
 		pThread->nextCookie = cookie + 1;
 		if (pThread->nextCookie > CMDQ_MAX_COOKIE_VALUE) {
@@ -6389,8 +6436,8 @@ static int32_t cmdq_core_insert_task_from_thread_array_by_cookie(
 	}
 
 	/* genernal part */
-	pThread->pCurTask[cookie %
-			  cmdq_core_max_task_in_thread(pTask->thread)] = pTask;
+	pThread->pCurTask[cookie % cmdq_core_max_task_in_thread(pTask->thread)]
+		= pTask;
 	pThread->allowDispatching = 1;
 
 	/* secure path */
@@ -6402,7 +6449,7 @@ static int32_t cmdq_core_insert_task_from_thread_array_by_cookie(
 	return 0;
 }
 
-static int32_t cmdq_core_remove_task_from_thread_array_by_cookie(
+static int32_t cmdq_core_remove_task_from_array_by_cookie(
 	struct ThreadStruct *pThread,
 	int32_t index,
 	enum TASK_STATE_ENUM newTaskState)
@@ -6410,10 +6457,10 @@ static int32_t cmdq_core_remove_task_from_thread_array_by_cookie(
 	struct TaskStruct *pTask = NULL;
 
 	if ((pThread == NULL) || (index < 0) ||
-	    (index >= CMDQ_MAX_TASK_IN_THREAD)) {
-		CMDQ_ERR(
-			"remove task from thread array, invalid param. THR[0x%p], task_slot[%d], newTaskState[%d]\n",
-			pThread, index, newTaskState);
+		(index >= CMDQ_MAX_TASK_IN_THREAD)) {
+		CMDQ_ERR("remove task from thread array, invalid param.\n");
+		CMDQ_ERR("THR[0x%p], task_slot[%d], newTaskState[%d]\n",
+		     pThread, index, newTaskState);
 		return -EINVAL;
 	}
 
@@ -6421,30 +6468,30 @@ static int32_t cmdq_core_remove_task_from_thread_array_by_cookie(
 
 	if (pTask == NULL) {
 		CMDQ_ERR("remove fail, task_slot[%d] on thread[%p] is NULL\n",
-			 index, pThread);
+			index, pThread);
 		return -EINVAL;
 	}
 
 	if (cmdq_core_max_task_in_thread(pTask->thread) <= index) {
-		CMDQ_ERR(
-			"remove task from thread array, invalid index. THR[0x%p], task_slot[%d], newTaskState[%d]\n",
+		CMDQ_ERR("remove task from thread array, invalid index.\n");
+		CMDQ_ERR("THR[0x%p], task_slot[%d], newTaskState[%d]\n",
 			pThread, index, newTaskState);
 		return -EINVAL;
 	}
 
-	/* to switch a task to done_status(_ERROR, _KILLED, _DONE) is aligned
-	 * with thread's taskcount change
-	 */
+	/* to switch a task to done_status(_ERROR, _KILLED, _DONE) */
+	/* is aligned with thread's taskcount change */
 	/* check task status to prevent double clean-up thread's taskcount */
 	if (pTask->taskState != TASK_STATE_BUSY) {
-		CMDQ_ERR(
-			"remove task, taskStatus err[%d]. THR[0x%p], task_slot[%d], targetTaskStaus[%d]\n",
-			pTask->taskState, pThread, index, newTaskState);
+		CMDQ_ERR("remove task, taskStatus err[%d]. THR[0x%p]\n",
+			pTask->taskState, pThread);
+		CMDQ_ERR("task_slot[%d], targetTaskStaus[%d]\n",
+			index, newTaskState);
 		return -EINVAL;
 	}
 
-	CMDQ_VERBOSE("remove task, slot[%d], targetStatus: %d\n", index,
-		     newTaskState);
+	CMDQ_VERBOSE("remove task, slot[%d], targetStatus: %d\n",
+		index, newTaskState);
 	pTask->taskState = newTaskState;
 	pTask = NULL;
 	pThread->pCurTask[index] = NULL;
@@ -6452,22 +6499,23 @@ static int32_t cmdq_core_remove_task_from_thread_array_by_cookie(
 
 	if (pThread->taskCount < 0) {
 		/* Error status print */
-		CMDQ_ERR(
-			"taskCount < 0 after cmdq_core_remove_task_from_thread_array_by_cookie\n");
+		CMDQ_ERR("taskCount < 0 after %s\n", __func__);
 	}
 
 	return 0;
 }
 
 static int32_t cmdq_core_remove_task_from_thread_array_when_secure_submit_fail(
-	struct ThreadStruct *pThread, int32_t index)
+	struct ThreadStruct *pThread,
+	int32_t index)
 {
 	struct TaskStruct *pTask = NULL;
+	unsigned long flags = 0L;
 
 	if ((pThread == NULL) || (index < 0) ||
-	    (index >= CMDQ_MAX_TASK_IN_THREAD)) {
-		CMDQ_ERR(
-			"remove task from thread array, invalid param. THR[0x%p], task_slot[%d]\n",
+		(index >= CMDQ_MAX_TASK_IN_THREAD)) {
+		CMDQ_ERR("remove task from thread array, invalid param.\n");
+		CMDQ_ERR("THR[0x%p], task_slot[%d]\n",
 			pThread, index);
 		return -EINVAL;
 	}
@@ -6476,34 +6524,35 @@ static int32_t cmdq_core_remove_task_from_thread_array_when_secure_submit_fail(
 
 	if (pTask == NULL) {
 		CMDQ_ERR("remove fail, task_slot[%d] on thread[%p] is NULL\n",
-			 index, pThread);
+			index, pThread);
 		return -EINVAL;
 	}
 
 	if (cmdq_core_max_task_in_thread(pTask->thread) <= index) {
-		CMDQ_ERR(
-			"remove task from thread array, invalid index. THR[0x%p], task_slot[%d]\n",
+		CMDQ_ERR("remove task from thread array, invalid index\n");
+		CMDQ_ERR("THR[0x%p], task_slot[%d]\n",
 			pThread, index);
 		return -EINVAL;
 	}
 
 	CMDQ_VERBOSE("remove task, slot[%d]\n", index);
+	spin_lock_irqsave(&gCmdqExecLock, flags);
 	pTask = NULL;
 	pThread->pCurTask[index] = NULL;
 	pThread->taskCount--;
 	pThread->nextCookie--;
+	spin_unlock_irqrestore(&gCmdqExecLock, flags);
 
 	if (pThread->taskCount < 0) {
 		/* Error status print */
-		CMDQ_ERR(
-			"taskCount < 0 after cmdq_core_remove_task_from_thread_array_when_secure_submit_fail\n");
+		CMDQ_ERR("taskCount < 0 after %s\n", __func__);
 	}
 
 	return 0;
 }
 
-static int32_t cmdq_core_force_remove_task_from_thread(struct TaskStruct *pTask,
-						       uint32_t thread)
+static int32_t cmdq_core_force_remove_task_from_thread(
+	struct TaskStruct *pTask, uint32_t thread)
 {
 	int32_t status = 0;
 	int32_t cookie = 0;
@@ -6516,28 +6565,28 @@ static int32_t cmdq_core_force_remove_task_from_thread(struct TaskStruct *pTask,
 	status = cmdq_core_suspend_HW_thread(thread, __LINE__);
 
 	CMDQ_REG_SET32(CMDQ_THR_INST_CYCLES(thread),
-		       cmdq_core_get_task_timeout_cycle(pThread));
+		cmdq_core_get_task_timeout_cycle(pThread));
 
 	/* The cookie of the task currently being processed */
 	cookie = CMDQ_GET_COOKIE_CNT(thread) + 1;
 
 	pExecTask = pThread->pCurTask[cookie %
-				      cmdq_core_max_task_in_thread(thread)];
+		cmdq_core_max_task_in_thread(thread)];
 	if (pExecTask != NULL && (pExecTask == pTask)) {
 		/* The task is executed now, set the PC to EOC for bypass */
 		pa = cmdq_core_task_get_eoc_pa(pTask);
 		CMDQ_MSG("ending task: 0x%p to pa: 0x%pa\n", pTask, &pa);
 		CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-			       CMDQ_PHYS_TO_AREG(pa));
+				   CMDQ_PHYS_TO_AREG(pa));
 		cmdq_core_reset_hw_engine(pTask->engineFlag);
 
-		pThread->pCurTask[cookie %
-				  cmdq_core_max_task_in_thread(thread)] = NULL;
+		pThread->pCurTask[cookie % cmdq_core_max_task_in_thread(thread)]
+			= NULL;
 		pTask->taskState = TASK_STATE_KILLED;
 	} else {
 		loop = pThread->taskCount;
 		for (index = (cookie % cmdq_core_max_task_in_thread(thread));
-		     loop > 0; loop--, index++) {
+			loop > 0; loop--, index++) {
 			bool is_last_end = false;
 
 			if (index >= cmdq_core_max_task_in_thread(thread))
@@ -6547,16 +6596,15 @@ static int32_t cmdq_core_force_remove_task_from_thread(struct TaskStruct *pTask,
 			if (pExecTask == NULL)
 				continue;
 
-			is_last_end =
-				(((pExecTask->pCMDEnd[0] >> 24) & 0xff) ==
-				 CMDQ_CODE_JUMP) &&
+			is_last_end = (((pExecTask->pCMDEnd[0] >> 24) & 0xff)
+				== CMDQ_CODE_JUMP) &&
 				(CMDQ_IS_END_ADDR(pExecTask->pCMDEnd[-1]));
 
 			if (is_last_end) {
 				/* We reached the last task */
 				break;
 			} else if (pExecTask->pCMDEnd[-1] ==
-				   cmdq_core_task_get_first_pa(pTask)) {
+				cmdq_core_task_get_first_pa(pTask)) {
 				/* Fake EOC command */
 				pExecTask->pCMDEnd[-1] = 0x00000001;
 				pExecTask->pCMDEnd[0] = 0x40000000;
@@ -6567,7 +6615,7 @@ static int32_t cmdq_core_force_remove_task_from_thread(struct TaskStruct *pTask,
 
 				index += 1;
 				if (index >=
-				    cmdq_core_max_task_in_thread(thread))
+					cmdq_core_max_task_in_thread(thread))
 					index = 0;
 
 				pThread->pCurTask[index] = NULL;
@@ -6582,9 +6630,8 @@ static int32_t cmdq_core_force_remove_task_from_thread(struct TaskStruct *pTask,
 }
 
 static void cmdq_core_handle_done_with_cookie_impl(int32_t thread,
-						   int32_t value,
-						   CMDQ_TIME *pGotIRQ,
-						   const uint32_t cookie)
+		int32_t value, CMDQ_TIME *pGotIRQ,
+		const uint32_t cookie)
 {
 #ifdef CMDQ_MDP_MET_STATUS
 	struct TaskStruct *pTask;
@@ -6599,31 +6646,29 @@ static void cmdq_core_handle_done_with_cookie_impl(int32_t thread,
 	/* do not print excessive message for looping thread */
 	if (pThread->loopCallback == NULL) {
 #ifdef CONFIG_MTK_FPGA
-		/* ASYNC: debug log, use printk_sched to prevent block IRQ
-		 * handler
-		 */
+		/* ASYNC: debug log */
+		/* to prevent block IRQ handler */
 		CMDQ_MSG("IRQ: Done, thread: %d, cookie:%d\n", thread, cookie);
 #endif
 	}
 
 	if (pThread->waitCookie <= cookie) {
 		count = cookie - pThread->waitCookie + 1;
-	} else if ((cookie + 1) % CMDQ_MAX_COOKIE_VALUE ==
-		   pThread->waitCookie) {
+	} else if ((cookie+1) % CMDQ_MAX_COOKIE_VALUE == pThread->waitCookie) {
 		count = 0;
 		CMDQ_MSG("IRQ: duplicated cookie: waitCookie:%d, hwCookie:%d",
-			 pThread->waitCookie, cookie);
+			pThread->waitCookie, cookie);
 	} else {
 		/* Counter wrapped */
 		count = (CMDQ_MAX_COOKIE_VALUE - pThread->waitCookie + 1) +
 			(cookie + 1);
-		CMDQ_ERR(
-			"IRQ: counter wrapped: waitCookie:%d, hwCookie:%d, count=%d",
+		CMDQ_ERR("IRQ: cnt wrapped:waitCookie:%d,hwCookie:%d,count=%d",
 			pThread->waitCookie, cookie, count);
 	}
 
-	for (inner = (pThread->waitCookie % maxTaskNUM); count > 0;
-	     count--, inner++) {
+	for (inner = (pThread->waitCookie % maxTaskNUM);
+		count > 0;
+		count--, inner++) {
 		if (inner >= maxTaskNUM)
 			inner = 0;
 
@@ -6632,39 +6677,38 @@ static void cmdq_core_handle_done_with_cookie_impl(int32_t thread,
 
 			pTask->gotIRQ = *pGotIRQ;
 			pTask->irqFlag = value;
-			cmdq_core_remove_task_from_thread_array_by_cookie(
-				pThread, inner, TASK_STATE_DONE);
+			cmdq_core_remove_task_from_array_by_cookie(
+				pThread,
+				inner, TASK_STATE_DONE);
 #ifdef CMDQ_MDP_MET_STATUS
 			/* MET MMSYS: Thread done */
-			if (1  /*met_mmsys_event_gce_thread_end */)
-				met_mmsys_event_gce_thread_end(
-					thread, (uintptr_t)pTask,
-					pTask->engineFlag);
+			if (met_mmsys_event_gce_thread_end)
+				met_mmsys_event_gce_thread_end(thread,
+					(uintptr_t) pTask, pTask->engineFlag);
 #endif
 		}
 	}
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->CMDQ_IRQ, MMProfileFlagPulse,
-		      thread, cookie);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->CMDQ_IRQ,
+		MMPROFILE_FLAG_PULSE, thread, cookie);
 
 	pThread->waitCookie = cookie + 1;
+	/* min cookie value is 0 */
 	if (pThread->waitCookie > CMDQ_MAX_COOKIE_VALUE)
-		pThread->waitCookie -=
-			(CMDQ_MAX_COOKIE_VALUE + 1); /* min cookie value is 0 */
+		pThread->waitCookie -= (CMDQ_MAX_COOKIE_VALUE + 1);
 #ifdef CMDQ_MDP_MET_STATUS
 	/* MET MMSYS: GCE should trigger next waiting task */
-	if ((pThread->taskCount > 0) /* met_mmsys_event_gce_thread_begin */) {
+	if ((pThread->taskCount > 0) && met_mmsys_event_gce_thread_begin) {
 		count = pThread->nextCookie - pThread->waitCookie;
 		for (inner = (pThread->waitCookie % maxTaskNUM); count > 0;
-		     count--, inner++) {
+			count--, inner++) {
 			if (inner >= maxTaskNUM)
 				inner = 0;
 
 			if (pThread->pCurTask[inner] != NULL) {
 				pTask = pThread->pCurTask[inner];
-				met_mmsys_event_gce_thread_begin(
-					thread, (uintptr_t)pTask,
-					pTask->engineFlag,
+				met_mmsys_event_gce_thread_begin(thread,
+					(uintptr_t) pTask, pTask->engineFlag,
 					(void *)cmdq_core_task_get_first_va(
 						pTask),
 					pTask->commandSize);
@@ -6675,32 +6719,45 @@ static void cmdq_core_handle_done_with_cookie_impl(int32_t thread,
 #endif
 	wake_up(&gCmdWaitQueue[thread]);
 }
-
-static void cmdq_core_handle_secure_thread_done_impl(const int32_t thread,
-						     const int32_t value,
-						     CMDQ_TIME *pGotIRQ)
+#ifdef CONFIG_MTK_CMDQ_TAB
+static void cmdq_core_handle_secure_thread_done_impl(
+	const int32_t thread,
+	const int32_t value, CMDQ_TIME *pGotIRQ)
 {
-	const int32_t cookie = cmdq_core_get_secure_thread_exec_counter(thread);
+	uint32_t cookie;
 
 	/* get cookie value from shared memory */
+	cookie = cmdq_core_get_secure_thread_exec_counter(thread);
 	if (cookie < 0)
 		return;
-
 	cmdq_core_handle_done_with_cookie_impl(thread, value, pGotIRQ, cookie);
+
+}
+
+const bool cmdq_core_is_valid_notify_thread_for_secure_path(
+	const int32_t thread)
+{
+#ifdef CMDQ_SECURE_PATH_SUPPORT
+	return (thread == 15) ? (true) : (false);
+#else
+	return false;
+#endif
 }
 
 static void cmdq_core_handle_secure_paths_exec_done_notify(
-	const int32_t notifyThread, const int32_t value, CMDQ_TIME *pGotIRQ)
+	const int32_t notifyThread,
+	const int32_t value,
+	CMDQ_TIME *pGotIRQ)
 {
 	uint32_t i;
+	uint32_t raisedIRQ;
 	int32_t thread;
+	uint32_t secure_exec_counter[3];
 	const uint32_t startThread = CMDQ_MIN_SECURE_THREAD_ID;
-	const uint32_t endThread =
-		CMDQ_MIN_SECURE_THREAD_ID + CMDQ_MAX_SECURE_THREAD_COUNT;
-	int32_t raisedIRQ;
+	const uint32_t endThread = CMDQ_MIN_SECURE_THREAD_ID +
+		CMDQ_MAX_SECURE_THREAD_COUNT;
 
-	raisedIRQ = 0x0;
-
+	memset(secure_exec_counter, 0, 3);
 	/* HACK:
 	 * IRQ of the notify thread,
 	 * implies threre are some secure tasks execute done.
@@ -6715,21 +6772,28 @@ static void cmdq_core_handle_secure_paths_exec_done_notify(
 	/* it's okey that SWd update and NWd read shared memory, which used to
 	 * store copy value of secure thread cookie, at the same time.
 	 *
-	 * The reason is NWd will receive a notify thread IRQ again after resume
-	 * notify thread.
+	 * The reason is NWd will receive a notify
+	 * thread IRQ again after resume notify thread.
 	 * The later IRQ let driver scan shared memory again.
 	 * (note it's possible that same content in shared memory in such case)
 	 */
 
 	/* confirm if it is notify thread */
-	if (false == cmdq_get_func()->isValidNotifyThread(notifyThread))
+	if (false ==
+		cmdq_core_is_valid_notify_thread_for_secure_path(notifyThread))
 		return;
 
+
+
 	raisedIRQ = cmdq_core_get_secure_IRQ_status();
-	CMDQ_MSG("%s, raisedIRQ:0x%08x, shared_cookie(%d, %d, %d)\n", __func__,
-		 raisedIRQ, cmdq_core_get_secure_thread_exec_counter(12),
-		 cmdq_core_get_secure_thread_exec_counter(13),
-		 cmdq_core_get_secure_thread_exec_counter(14));
+	secure_exec_counter[0] = cmdq_core_get_secure_thread_exec_counter(12);
+	secure_exec_counter[1] = cmdq_core_get_secure_thread_exec_counter(13);
+	secure_exec_counter[2] = cmdq_core_get_secure_thread_exec_counter(14);
+	CMDQ_MSG("%s, raisedIRQ:0x%08x, shared_cookie(%d, %d, %d)\n",
+		 __func__,
+		 raisedIRQ, secure_exec_counter[0], secure_exec_counter[1],
+		 secure_exec_counter[2]);
+
 
 	/* update tasks' status according cookie in shared memory */
 	for (i = startThread; i < endThread; i++) {
@@ -6738,18 +6802,15 @@ static void cmdq_core_handle_secure_paths_exec_done_notify(
 			continue;
 
 		thread = i;
-		cmdq_core_handle_secure_thread_done_impl(thread, value,
-							 pGotIRQ);
+		cmdq_core_handle_secure_thread_done_impl(thread,
+			value, pGotIRQ);
 	}
-
 	cmdq_core_set_secure_IRQ_status(0x0);
-#ifdef CMDQ_SECURE_PATH_HW_LOCK
-	cmdqCoreSetEvent(CMDQ_SYNC_SECURE_WSM_LOCK);
-#endif
 }
+#endif
 
 static void cmdqCoreHandleError(int32_t thread, int32_t value,
-				CMDQ_TIME *pGotIRQ)
+	CMDQ_TIME *pGotIRQ)
 {
 	struct ThreadStruct *pThread = NULL;
 	struct TaskStruct *pTask = NULL;
@@ -6760,8 +6821,8 @@ static void cmdqCoreHandleError(int32_t thread, int32_t value,
 
 	cookie = cmdq_core_thread_exec_counter(thread);
 
-	CMDQ_ERR("IRQ: error thread=%d, irq_flag=0x%x, cookie:%d\n", thread,
-		 value, cookie);
+	CMDQ_ERR("IRQ: error thread=%d, irq_flag=0x%x, cookie:%d\n",
+		thread, value, cookie);
 	CMDQ_ERR("IRQ: Thread PC: 0x%08x, End PC:0x%08x\n",
 		 CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)),
 		 CMDQ_REG_GET32(CMDQ_THR_END_ADDR(thread)));
@@ -6773,7 +6834,7 @@ static void cmdqCoreHandleError(int32_t thread, int32_t value,
 	/* So we should inc by 1 to locate "current" task */
 	cookie += 1;
 
-/* Set the issued task to error state */
+	/* Set the issued task to error state */
 #define CMDQ_TEST_PREFETCH_FOR_MULTIPLE_COMMAND
 #ifdef CMDQ_TEST_PREFETCH_FOR_MULTIPLE_COMMAND
 	cmdq_core_dump_task_in_thread(thread, true, true, true);
@@ -6785,79 +6846,77 @@ static void cmdqCoreHandleError(int32_t thread, int32_t value,
 		/* suspend HW thread failed */
 		CMDQ_ERR("IRQ: suspend HW thread failed!");
 	}
-	CMDQ_ERR(
-		"Error IRQ: always suspend thread (%d) to prevent contiuous error IRQ\n",
+	CMDQ_ERR("Error IRQ: always suspend thread(%d) to prevent error IRQ\n",
 		thread);
-	if (NULL !=
-	    pThread->pCurTask[cookie % cmdq_core_max_task_in_thread(thread)]) {
+	if (pThread->pCurTask[cookie % cmdq_core_max_task_in_thread(thread)] !=
+		NULL) {
 		pTask = pThread->pCurTask[cookie %
-					  cmdq_core_max_task_in_thread(thread)];
+			cmdq_core_max_task_in_thread(thread)];
 		pTask->gotIRQ = *pGotIRQ;
 		pTask->irqFlag = value;
 		cmdq_core_attach_error_task(pTask, thread, NULL);
-		cmdq_core_remove_task_from_thread_array_by_cookie(
-			pThread, cookie % cmdq_core_max_task_in_thread(thread),
+		cmdq_core_remove_task_from_array_by_cookie(pThread,
+			cookie % cmdq_core_max_task_in_thread(thread),
 			TASK_STATE_ERR_IRQ);
 	} else {
-		CMDQ_ERR(
-			"IRQ: can not find task in cmdqCoreHandleError, pc:0x%08x, end_pc:0x%08x\n",
-			CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)),
-			CMDQ_REG_GET32(CMDQ_THR_END_ADDR(thread)));
+		CMDQ_ERR
+		    ("IRQ: can not find task in %s, pc:0x%08x,end_pc:0x%08x\n",
+				__func__,
+		     CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)),
+		     CMDQ_REG_GET32(CMDQ_THR_END_ADDR(thread)));
 		if (pThread->taskCount <= 0) {
 			cmdq_core_disable_HW_thread(thread);
-			CMDQ_ERR(
-				"IRQ: there is no task for thread (%d) cmdqCoreHandleError\n",
-				thread);
+			CMDQ_ERR("IRQ: there is no task for thread (%d) %s\n",
+				 thread, __func__);
 		}
 	}
 
 	/* Set the remain tasks to done state */
 	if (pThread->waitCookie <= cookie) {
 		count = cookie - pThread->waitCookie + 1;
-	} else if ((cookie + 1) % CMDQ_MAX_COOKIE_VALUE ==
-		   pThread->waitCookie) {
+	} else if ((cookie+1) % CMDQ_MAX_COOKIE_VALUE == pThread->waitCookie) {
 		count = 0;
 		CMDQ_MSG("IRQ: duplicated cookie: waitCookie:%d, hwCookie:%d",
-			 pThread->waitCookie, cookie);
+			pThread->waitCookie, cookie);
 	} else {
 		/* Counter wrapped */
 		count = (CMDQ_MAX_COOKIE_VALUE - pThread->waitCookie + 1) +
 			(cookie + 1);
-		CMDQ_ERR(
-			"IRQ: counter wrapped: waitCookie:%d, hwCookie:%d, count=%d",
+		CMDQ_ERR("IRQ: cnt wrapped:waitCookie:%d,hwCookie:%d,count=%d",
 			pThread->waitCookie, cookie, count);
 	}
 
 	for (inner = (pThread->waitCookie %
-		      cmdq_core_max_task_in_thread(thread));
-	     count > 0; count--, inner++) {
+		cmdq_core_max_task_in_thread(thread));
+		count > 0; count--, inner++) {
 		if (inner >= cmdq_core_max_task_in_thread(thread))
 			inner = 0;
 
 		if (pThread->pCurTask[inner] != NULL) {
 			pTask = pThread->pCurTask[inner];
 			pTask->gotIRQ = (*pGotIRQ);
-			pTask->irqFlag =
-				0; /* we don't know the exact irq flag. */
-			cmdq_core_remove_task_from_thread_array_by_cookie(
-				pThread, inner, TASK_STATE_DONE);
+			/* we don't know the exact irq flag. */
+			pTask->irqFlag = 0;
+			cmdq_core_remove_task_from_array_by_cookie(
+				pThread,
+				inner, TASK_STATE_DONE);
 		}
 	}
 
-	/* Error cookie will be handled in
-	 * cmdq_core_handle_wait_task_result_impl API
-	 */
-	/* pThread->waitCookie = cookie + 1;
-	 * if (pThread->waitCookie > CMDQ_MAX_COOKIE_VALUE) {
-	 * pThread->waitCookie -= (CMDQ_MAX_COOKIE_VALUE + 1);
-	 *  }
+	/* Error cookie will be handled in */
+	/* cmdq_core_handle_wait_task_result_impl API */
+	/**
+	 *	pThread->waitCookie = cookie + 1;
+	 *	   if (pThread->waitCookie > CMDQ_MAX_COOKIE_VALUE) {
+	 *	   pThread->waitCookie -= (CMDQ_MAX_COOKIE_VALUE + 1);
+	 *	}
 	 */
 
 	wake_up(&gCmdWaitQueue[thread]);
 }
 
 static void cmdqCoreHandleDone(int32_t thread, int32_t value,
-			       CMDQ_TIME *pGotIRQ)
+	CMDQ_TIME *pGotIRQ)
 {
 	struct ThreadStruct *pThread;
 	int32_t cookie;
@@ -6873,11 +6932,12 @@ static void cmdqCoreHandleDone(int32_t thread, int32_t value,
 		loopResult = pThread->loopCallback(pThread->loopData);
 
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->loopBeat,
-			      MMProfileFlagPulse, thread, loopResult);
-
+			      MMPROFILE_FLAG_PULSE, thread, loopResult);
+#ifdef CONFIG_MTK_CMDQ_TAB
 		/* HACK: there are some seucre task execue done */
-		cmdq_core_handle_secure_paths_exec_done_notify(thread, value,
-							       pGotIRQ);
+		cmdq_core_handle_secure_paths_exec_done_notify(
+			thread, value, pGotIRQ);
+#endif
 
 		if (loopResult >= 0) {
 #ifdef CMDQ_PROFILE_COMMAND_TRIGGER_LOOP
@@ -6896,9 +6956,8 @@ static void cmdqCoreHandleDone(int32_t thread, int32_t value,
 		/* The loop CB failed, so stop HW thread now. */
 		cmdq_core_disable_HW_thread(thread);
 
-		/* loop CB failed. the EXECUTION count should not be used as
-		 * cookie,
-		 */
+		/* loop CB failed. the EXECUTION count */
+		/* should not be used as cookie, */
 		/* since it will increase by each loop iteration. */
 		cookie = pThread->waitCookie;
 	} else {
@@ -6918,9 +6977,8 @@ void cmdqCoreHandleIRQ(int32_t thread)
 	int enabled;
 	int32_t cookie;
 
-	/* note that do_gettimeofday may cause HWT in spin_lock_irqsave
-	 * (ALPS01496779)
-	 */
+	/* note that do_gettimeofday may cause */
+	/* HWT in spin_lock_irqsave (ALPS01496779) */
 	gotIRQ = sched_clock();
 
 	/*  */
@@ -6935,21 +6993,22 @@ void cmdqCoreHandleIRQ(int32_t thread)
 	/* so we check both the IRQ flag and the enable bit of this thread */
 	value = CMDQ_REG_GET32(CMDQ_THR_IRQ_STATUS(thread));
 
-	if (0 == (value & 0x13)) {
-		CMDQ_ERR(
-			"IRQ: thread %d got interrupt but IRQ flag is 0x%08x in NWd\n",
-			thread, value);
+	if ((value & 0x13) == 0) {
+		CMDQ_ERR("IRQ: thread %d got interrupt\n",
+			thread);
+		CMDQ_ERR("but IRQ flag is 0x%08x in NWd\n",
+			value);
 		spin_unlock_irqrestore(&gCmdqExecLock, flags);
 		return;
 	}
 
-	if (false == cmdq_get_func()->isSecureThread(thread)) {
+	if (cmdq_get_func()->isSecureThread(thread) == false) {
 		enabled = CMDQ_REG_GET32(CMDQ_THR_ENABLE_TASK(thread));
 
-		if (0 == (enabled & 0x01)) {
-			CMDQ_ERR(
-				"IRQ: thread %d got interrupt already disabled 0x%08x\n",
-				thread, enabled);
+		if ((enabled & 0x01) == 0) {
+			CMDQ_ERR("thr:%d interrupt already disable:0x%08x\n",
+				thread,
+				enabled);
 			spin_unlock_irqrestore(&gCmdqExecLock, flags);
 			return;
 		}
@@ -6959,13 +7018,13 @@ void cmdqCoreHandleIRQ(int32_t thread)
 
 	/* Read HW cookie here to print message only */
 	cookie = cmdq_core_thread_exec_counter(thread);
-	/* Move the reset IRQ before read HW cookie to prevent race condition
-	 * and save the cost of suspend
-	 */
+	/* Move the reset IRQ before read HW cookie to */
+	/* prevent race condition and save the cost of suspend */
 	CMDQ_REG_SET32(CMDQ_THR_IRQ_STATUS(thread), ~value);
-	CMDQ_MSG(
-		"IRQ: thread %d got interrupt, after reset, and IRQ flag is 0x%08x, cookie: %d\n",
-		thread, value, cookie);
+	CMDQ_MSG("IRQ: thread %d got interrupt, after reset\n",
+		 thread);
+	CMDQ_MSG("and IRQ flag is 0x%08x, cookie: %d\n",
+		value, cookie);
 
 	if (value & 0x12)
 		cmdqCoreHandleError(thread, value, &gotIRQ);
@@ -6977,41 +7036,22 @@ void cmdqCoreHandleIRQ(int32_t thread)
 	spin_unlock_irqrestore(&gCmdqExecLock, flags);
 }
 
-static struct TaskStruct *cmdq_core_search_task_by_pc(uint32_t threadPC,
-	const struct ThreadStruct *pThread,
-	int32_t thread)
+static struct TaskStruct *cmdq_core_search_task_by_pc(
+	uint32_t threadPC,
+	const struct ThreadStruct *pThread, int32_t thread)
 {
 	struct TaskStruct *pTask = NULL;
 	int i = 0;
 
 	for (i = 0; i < cmdq_core_max_task_in_thread(thread); ++i) {
 		if (pThread->pCurTask[i] &&
-		    cmdq_core_task_is_valid_pa(pThread->pCurTask[i],
-					       threadPC)) {
+			cmdq_core_task_is_valid_pa(pThread->pCurTask[i],
+				threadPC)) {
 			pTask = pThread->pCurTask[i];
 			break;
 		}
 	}
 	return pTask;
-}
-
-void cmdq_thread_check_status_resume(int32_t thread)
-{
-	uint32_t thread_status = 0;
-
-	thread_status = CMDQ_REG_GET32(CMDQ_THR_CURR_STATUS(thread));
-	if ((thread_status & 0x2) != 0) {
-		/*
-		 * Thread should keep run but status is suspend.
-		 * Set end again to trigger GCE resume this thread.
-		 */
-		CMDQ_ERR(
-			"Check thread index: %d status: 0x%08x try to resume!\n",
-			thread, thread_status);
-		CMDQ_REG_SET32(
-			CMDQ_THR_END_ADDR(thread),
-			CMDQ_PHYS_TO_AREG(CMDQ_THR_FIX_END_ADDR(thread)));
-	}
 }
 
 /* Implementation of wait task done
@@ -7024,8 +7064,7 @@ void cmdq_thread_check_status_resume(int32_t thread)
  * the condition[task done] passed or timeout happened.
  */
 static int32_t cmdq_core_wait_task_done_with_timeout_impl(
-	struct TaskStruct *pTask,
-	int32_t thread)
+	struct TaskStruct *pTask, int32_t thread)
 {
 	int32_t waitQ;
 	unsigned long flags;
@@ -7034,22 +7073,21 @@ static int32_t cmdq_core_wait_task_done_with_timeout_impl(
 
 	pThread = &(gCmdqContext.thread[thread]);
 
+
 	/* timeout wait & make sure this task is finished. */
-	/* pTask->taskState flag is updated in IRQ handlers like
-	 * cmdqCoreHandleDone.
-	 */
+	/* pTask->taskState flag is updated */
+	/* in IRQ handlers like cmdqCoreHandleDone. */
 	retryCount = 0;
 	waitQ = wait_event_timeout(gCmdWaitQueue[thread],
-				   (pTask->taskState != TASK_STATE_BUSY &&
-				    pTask->taskState != TASK_STATE_WAITING),
+				   (pTask->taskState != TASK_STATE_BUSY
+				    && pTask->taskState != TASK_STATE_WAITING),
 				   /* timeout_jiffies); */
 				   msecs_to_jiffies(CMDQ_PREDUMP_TIMEOUT_MS));
 
 	/* if SW-timeout, pre-dump hang instructions */
 	while (waitQ == 0 && retryCount < CMDQ_PREDUMP_RETRY_COUNT) {
-		CMDQ_LOG(
-			"=============== [CMDQ] SW timeout Pre-dump(%d)===============\n",
-			retryCount);
+		CMDQ_LOG("===== [CMDQ] SW timeout Pre-dump(%d)===========\n",
+			 retryCount);
 
 		++retryCount;
 
@@ -7065,20 +7103,27 @@ static int32_t cmdq_core_wait_task_done_with_timeout_impl(
 		spin_unlock_irqrestore(&gCmdqExecLock, flags);
 
 		/* then we wait again */
-		waitQ = wait_event_timeout(
-			gCmdWaitQueue[thread],
-			(pTask->taskState != TASK_STATE_BUSY &&
-			 pTask->taskState != TASK_STATE_WAITING),
+		waitQ = wait_event_timeout(gCmdWaitQueue[thread],
+			(pTask->taskState != TASK_STATE_BUSY
+			&& pTask->taskState != TASK_STATE_WAITING),
 			msecs_to_jiffies(CMDQ_PREDUMP_TIMEOUT_MS));
 	}
 
 	return waitQ;
 }
 
-static int32_t
-cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
-		int32_t thread,
-		const int32_t waitQ)
+bool cmdq_core_check_task_finished(struct TaskStruct *pTask)
+{
+#if defined(CMDQ_SECURE_PATH_NORMAL_IRQ) || defined(CMDQ_SECURE_PATH_HW_LOCK)
+	return (pTask->taskState == TASK_STATE_DONE);
+#else
+	return (pTask->taskState != TASK_STATE_BUSY);
+#endif
+}
+
+static int32_t cmdq_core_handle_wait_task_result_secure_impl(
+	struct TaskStruct *pTask,
+	int32_t thread, const int32_t waitQ)
 {
 	int32_t i;
 	int32_t status;
@@ -7088,8 +7133,7 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 	const char *module = NULL;
 	int32_t irqFlag = 0;
 	struct cmdqSecCancelTaskResultStruct result;
-	char parsedInstruction[128] = {0};
-	unsigned long flags;
+	char parsedInstruction[128] = { 0 };
 
 	/* Init default status */
 	status = 0;
@@ -7098,16 +7142,15 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 
 	/* lock cmdqSecLock */
 	cmdq_sec_lock_secure_path();
-		do {
+
+	do {
+		struct TaskPrivateStruct *private = CMDQ_TASK_PRIVATE(pTask);
+		unsigned long flags = 0L;
+
 		/* check if this task has finished */
-		#if (defined(CMDQ_SECURE_PATH_NORMAL_IRQ) || \
-			defined(CMDQ_SECURE_PATH_HW_LOCK))
-		if (pTask->taskState == TASK_STATE_DONE)
+		if (cmdq_core_check_task_finished(pTask))
 			break;
-		#else
-		if (pTask->taskState != TASK_STATE_BUSY)
-			break;
-		#endif
+
 		/* Oops, tha tasks is not done. */
 		/* We have several possible error scenario: */
 		/* 1. task still running (hang / timeout) */
@@ -7115,18 +7158,20 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 		/* 3. task's SW thread has been signaled (e.g. SIGKILL) */
 
 		/* dump shared cookie */
-		CMDQ_VERBOSE(
-			"WAIT: [1]secure path failed, pTask:%p, thread:%d, shared_cookie(%d, %d, %d)\n",
-			pTask, thread,
-			cmdq_core_get_secure_thread_exec_counter(12),
-			cmdq_core_get_secure_thread_exec_counter(13),
-			cmdq_core_get_secure_thread_exec_counter(14));
+		CMDQ_LOG
+		    ("WAIT: [1]secure path failed, pTask:%p, thread:%d\n",
+		     pTask, thread);
+		CMDQ_LOG
+		    ("shared_cookie(%d, %d, %d)\n",
+		     cmdq_core_get_secure_thread_exec_counter(12),
+		     cmdq_core_get_secure_thread_exec_counter(13),
+		     cmdq_core_get_secure_thread_exec_counter(14));
 
-		/* suppose that task failed, entry secure world to confirm it */
+		/* suppose that task failed, */
+		/* entry secure world to confirm it */
 		/* we entry secure world: */
-		/* .check if pending IRQ and update cookie value to shared
-		 * memory
-		 */
+		/* .check if pending IRQ and update */
+		/* cookie value to shared memory */
 		/* .confirm if task execute done  */
 		/* if not, do error handle */
 		/*     .recover M4U & DAPC setting */
@@ -7134,34 +7179,10 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 		/*     .reset CMDQ secure HW thread */
 		cmdq_sec_cancel_error_task_unlocked(pTask, thread, &result);
 
-		/* dump shared cookie */
-		CMDQ_ERR(
-			"WAIT: [2]pTask:%p thread:%d cookie(%d, %d, %d) waitCookie:%d raisedIRQ:%#x\n",
-			pTask, thread,
-			cmdq_core_get_secure_thread_exec_counter(12),
-			cmdq_core_get_secure_thread_exec_counter(13),
-			cmdq_core_get_secure_thread_exec_counter(14),
-			gCmdqContext.thread[thread].waitCookie,
-			cmdq_core_get_secure_IRQ_status());
-
-		spin_lock_irqsave(&gCmdqExecLock, flags);
-
-		/* confirm pending IRQ first */
-		cmdq_core_handle_secure_thread_done_impl(thread, 0x01,
-							 &pTask->wakedUp);
-
-		spin_unlock_irqrestore(&gCmdqExecLock, flags);
-
-		/* check if this task has finished after handling pending IRQ */
-		if (pTask->taskState == TASK_STATE_DONE)
-			break;
-
 		status = -ETIMEDOUT;
-		throwAEE = true;
+		throwAEE = !(private && private->internal &&
+			private->ignore_timeout);
 		/* shall we pass the error instru back from secure path?? */
-		/* cmdq_core_parse_error(pTask, thread, &module, &irqFlag,
-		 * &instA, &instB);
-		 */
 		module = cmdq_get_func()->parseErrorModule(pTask);
 
 		/* module dump */
@@ -7171,18 +7192,16 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 		/* TODO: get needReset infor by secure thread PC */
 		cmdq_core_reset_hw_engine(pTask->engineFlag);
 
+		/* remove all tasks in tread since */
+		/* we have reset HW thread in SWd */
 		spin_lock_irqsave(&gCmdqExecLock, flags);
-
-		/* remove all tasks in tread since we have reset HW thread in
-		 * SWd
-		 */
 		for (i = 0; i < cmdq_core_max_task_in_thread(thread); i++) {
 			pTask = pThread->pCurTask[i];
 			if (!pTask)
 				continue;
-			cmdq_core_remove_task_from_thread_array_by_cookie(
-				pThread, i, TASK_STATE_ERROR);
-
+			cmdq_core_remove_task_from_array_by_cookie(
+				pThread, i,
+				TASK_STATE_ERROR);
 		}
 		pThread->taskCount = 0;
 		pThread->waitCookie = pThread->nextCookie;
@@ -7194,27 +7213,31 @@ cmdq_core_handle_wait_task_result_secure_impl(struct TaskStruct *pTask,
 
 	/* throw AEE if nessary */
 	if (throwAEE) {
+		char buffer[200] = {0};
+		int num = 0;
 		const uint32_t instA = result.errInstr[1];
 		const uint32_t instB = result.errInstr[0];
 		const uint32_t op = (instA & 0xFF000000) >> 24;
 
 		cmdq_core_interpret_instruction(parsedInstruction,
-						sizeof(parsedInstruction), op,
-						instA & (~0xFF000000), instB);
+			sizeof(parsedInstruction), op,
+			instA & (~0xFF000000), instB);
 
-		CMDQ_AEE(
-			module,
-			"%s in CMDQ IRQ:0x%02x, INST:(0x%08x, 0x%08x), OP:%s => %s\n",
-			module, irqFlag, instA, instB, cmdq_core_parse_op(op),
-			parsedInstruction);
+		num += snprintf(buffer + num, sizeof(buffer) - num,
+			"%s in CMDQ IRQ:0x%02x, INST:(0x%08x, 0x%08x)",
+			 module, irqFlag, instA, instB);
+		num += snprintf(buffer + num, sizeof(buffer) - num,
+			", OP:%s => %s\n",
+			 cmdq_core_parse_op(op), parsedInstruction);
+		CMDQ_AEE(module, "%s", buffer);
 	}
 
 	return status;
 }
 
-static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
-						      int32_t thread,
-						      const int32_t waitQ)
+static int32_t cmdq_core_handle_wait_task_result_impl(
+	struct TaskStruct *pTask, int32_t thread,
+	const int32_t waitQ)
 {
 	int32_t status;
 	int32_t index;
@@ -7242,6 +7265,7 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 		struct TaskStruct *pPrevTask = NULL;
 		int32_t cookie = 0;
 		long threadPC = 0L;
+		struct TaskPrivateStruct *private = CMDQ_TASK_PRIVATE(pTask);
 
 		status = 0;
 		throwAEE = false;
@@ -7250,14 +7274,11 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 		if (pTask->taskState == TASK_STATE_DONE)
 			break;
 
-		CMDQ_ERR("Task state of %p is not TASK_STATE_DONE, %d\n", pTask,
-			 pTask->taskState);
+		CMDQ_ERR("Task state of %p is not TASK_STATE_DONE, %d\n",
+			pTask, pTask->taskState);
 #ifdef CONFIG_MTK_CMDQ_TAB
-		CMDQ_ERR(
-			"thread:%d suspended:%d gSuspendPlace=%d Thread8Suspend=%lld Thread8Resume=%lld\n",
-			thread, CMDQ_REG_GET32(CMDQ_THR_SUSPEND_TASK(thread)),
-			atomic_read(&gSuspendPlace), Thread8Suspend,
-			Thread8Resume);
+		CMDQ_ERR("thread:%d suspended:%d\n",
+			thread, CMDQ_REG_GET32(CMDQ_THR_SUSPEND_TASK(thread)));
 		cmdq_core_dump_thread(thread, "ERR");
 		for (index = 0; index < CMDQ_MAX_THREAD_COUNT; index++) {
 			if (index == thread)
@@ -7272,9 +7293,8 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 		/* 2. IRQ pending (done or error/timeout IRQ) */
 		/* 3. task's SW thread has been signaled (e.g. SIGKILL) */
 
-		/* suspend HW thread first, so that we work in a consistent
-		 * state
-		 */
+		/* suspend HW thread first, */
+		/* so that we work in a consistent state */
 		status = cmdq_core_suspend_HW_thread(thread, __LINE__);
 		if (status < 0)
 			throwAEE = true;
@@ -7285,8 +7305,8 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 			CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
 
 		/* process any pending IRQ */
-		/* TODO: provide no spin lock version because we already locked.
-		 */
+		/* TODO: provide no spin lock version */
+		/* because we already locked. */
 		irqFlag = CMDQ_REG_GET32(CMDQ_THR_IRQ_STATUS(thread));
 		if (irqFlag & 0x12)
 			cmdqCoreHandleError(thread, irqFlag, &pTask->wakedUp);
@@ -7308,36 +7328,36 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 			/* print error log immediately. */
 			cmdq_core_attach_error_task(pTask, thread, &pNGTask);
 			CMDQ_ERR("SW timeout of task 0x%p on thread %d\n",
-				 pTask, thread);
+				pTask, thread);
 			if (pTask != pNGTask) {
-				CMDQ_ERR(
-					"   But pc stays in task 0x%p on thread %d\n",
-					pNGTask, thread);
+				CMDQ_ERR("pc stays in task:0x%p on thr %d\n",
+					pNGTask,
+					thread);
 			}
-			throwAEE = true;
+			throwAEE = !(private && private->internal &&
+				private->ignore_timeout);
 			cmdq_core_parse_error(pNGTask, thread, &module,
-					      &irqFlag, &instA, &instB);
+				&irqFlag, &instA, &instB);
 			status = -ETIMEDOUT;
 
 		} else if (waitQ < 0) {
-			/* Task be killed. Not an error, but still need removal.
-			 */
+			/* Task be killed. Not an error, */
+			/* but still need removal. */
 
 			markAsErrorTask = false;
 
 			if (-ERESTARTSYS == waitQ) {
 				/* Error status print */
-				CMDQ_ERR(
-					"Task %p KILLED by waitQ = -ERESTARTSYS\n",
+				CMDQ_ERR("Task %p waitQ = -ERESTARTSYS\n",
 					pTask);
 			} else if (-EINTR == waitQ) {
 				/* Error status print */
 				CMDQ_ERR("Task %p KILLED by waitQ = -EINTR\n",
-					 pTask);
+					pTask);
 			} else {
 				/* Error status print */
 				CMDQ_ERR("Task %p KILLED by waitQ = %d\n",
-					 pTask, waitQ);
+					pTask, waitQ);
 			}
 
 			status = waitQ;
@@ -7350,29 +7370,29 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 			CMDQ_MSG("WAIT: task state is error, reset engine\n");
 		} else if (pTask->taskState == TASK_STATE_BUSY) {
 			/*  */
-			/* if taskState is BUSY, this means we did not reach
-			 * EOC, did not have error IRQ.
-			 */
+			/* if taskState is BUSY, this means we did not */
+			/* reach EOC, did not have error IRQ. */
 			/* - remove the task from thread.pCurTask[] */
 			/* - and decrease thread.taskCount */
-			/* NOTE: after this, the pCurTask will not contain link
-			 * to pTask anymore.
-			 */
+			/* NOTE: after this, the pCurTask will */
+			/* not contain link to pTask anymore. */
 			/* and pTask should become TASK_STATE_ERROR */
 
 			/* we find our place in pThread->pCurTask[]. */
 			for (index = 0;
-			     index < cmdq_core_max_task_in_thread(thread);
-			     ++index) {
-				if (pThread->pCurTask[index] == pTask)
-					break;
+				index < cmdq_core_max_task_in_thread(thread);
+				++index) {
+				if (pThread->pCurTask[index] != pTask)
+					continue;
+				/* update taskCount and pCurTask[] */
+				cmdq_core_remove_task_from_array_by_cookie(
+					pThread,
+					index,
+					markAsErrorTask	?
+					TASK_STATE_ERROR :
+					TASK_STATE_KILLED);
+				break;
 			}
-			 /* update taskCount and pCurTask[] */
-			cmdq_core_remove_task_from_thread_array_by_cookie(
-				pThread, index,
-				markAsErrorTask
-					? TASK_STATE_ERROR
-					: TASK_STATE_KILLED);
 		}
 
 		if (pTask->pCMDEnd == NULL)
@@ -7380,82 +7400,76 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 
 		pNextTask = NULL;
 		/* find pTask's jump destination */
-		if (pTask->pCMDEnd[0] == 0x10000001) {
+		if (pTask->pCMDEnd[0] == 0x10000001 &&
+			!CMDQ_IS_END_ADDR(pTask->pCMDEnd[-1])) {
 			pNextTask = cmdq_core_search_task_by_pc(
-				pTask->pCMDEnd[-1], pThread, thread);
+				pTask->pCMDEnd[-1],
+				pThread, thread);
 		} else {
-			CMDQ_MSG(
-				"No next task: LAST instruction : (0x%08x, 0x%08x)\n",
-				pTask->pCMDEnd[0], pTask->pCMDEnd[-1]);
+			CMDQ_MSG("No next task: LAST instr:(0x%08x, 0x%08x)\n",
+				 pTask->pCMDEnd[0], pTask->pCMDEnd[-1]);
 		}
 
-		/* Then, we try remove pTask from the chain of
-		 * pThread->pCurTask.
-		 */
+		/* Then, we try remove pTask from the */
+		/* chain of pThread->pCurTask. */
 		/* . if HW PC falls in pTask range */
 		/* . HW EXEC_CNT += 1 */
 		/* . thread.waitCookie += 1 */
 		/* . set HW PC to next task head */
-		/* . if not, find previous task (whose jump address is
-		 * pTask->MVABase)
-		 */
+		/* . if not, find previous task (whose jump */
+		/* address is pTask->MVABase) */
 		/* . check if HW PC points is not at the EOC/JUMP end */
 		/* . change jump to fake EOC(no IRQ) */
-		/* . insert jump to next task head and increase cmd buffer size
-		 */
+		/* . insert jump to next task head */
+		/* and increase cmd buffer size */
 		/* . if there is no next task, set HW End Address */
 		if (cmdq_core_task_is_valid_pa(pTask, threadPC)) {
 			if (pNextTask) {
 				/* cookie already +1 */
 				CMDQ_REG_SET32(CMDQ_THR_EXEC_CNT(thread),
-					       cookie);
+					cookie);
 				pThread->waitCookie = cookie + 1;
-				task_pa =
-					cmdq_core_task_get_first_pa(pNextTask);
+				task_pa = cmdq_core_task_get_first_pa(
+					pNextTask);
 				CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-					       CMDQ_PHYS_TO_AREG(task_pa));
-				CMDQ_MSG(
-					"WAIT: resume task 0x%p from err, pa 0x%p\n",
+					CMDQ_PHYS_TO_AREG(task_pa));
+				CMDQ_MSG("resume task:0x%p from err,pa:0x%p\n",
 					pNextTask, &task_pa);
 			}
 		} else if (pTask->taskState == TASK_STATE_ERR_IRQ) {
-			/* Error IRQ might not stay in normal Task range (jump
-			 * to a strange part)
-			 */
-			/* We always execute next due to error IRQ must correct
-			 * task
-			 */
+			/* Error IRQ might not stay in normal */
+			/* Task range (jump to a strange part) */
+			/* We always execute next due */
+			/* to error IRQ must correct task */
 			if (pNextTask) {
 				/* cookie already +1 */
 				CMDQ_REG_SET32(CMDQ_THR_EXEC_CNT(thread),
-					       cookie);
+					cookie);
 				pThread->waitCookie = cookie + 1;
-				task_pa =
-					cmdq_core_task_get_first_pa(pNextTask);
+				task_pa = cmdq_core_task_get_first_pa(
+					pNextTask);
 				CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-					       CMDQ_PHYS_TO_AREG(task_pa));
-				CMDQ_MSG(
-					"WAIT: resume task 0x%p from err IRQ, pa 0x%p\n",
-					pNextTask, &task_pa);
+						   CMDQ_PHYS_TO_AREG(task_pa));
+				CMDQ_MSG("resume task: 0x%p from err IRQ\n",
+					pNextTask);
+				CMDQ_MSG("WAIT: resume task: pa: 0x%p\n",
+					&task_pa);
 			}
 		} else {
 			pPrevTask = NULL;
 			for (index = 0;
-			     index < cmdq_core_max_task_in_thread(thread);
-			     index++) {
+				index < cmdq_core_max_task_in_thread(thread);
+				index++) {
 				bool is_jump_to = false;
 
 				pPrevTask = pThread->pCurTask[index];
 
 				/* find which task JUMP into pTask */
-				is_jump_to =
-					(pPrevTask && pPrevTask->pCMDEnd &&
-					 pPrevTask->pCMDEnd[-1] ==
-						 cmdq_core_task_get_first_pa(
-							 pTask) &&
-					 pPrevTask->pCMDEnd[0] ==
-						 ((CMDQ_CODE_JUMP << 24) |
-						  0x1));
+				is_jump_to = (pPrevTask && pPrevTask->pCMDEnd &&
+					pPrevTask->pCMDEnd[-1] ==
+					cmdq_core_task_get_first_pa(pTask) &&
+					pPrevTask->pCMDEnd[0] ==
+						((CMDQ_CODE_JUMP << 24) | 0x1));
 
 				if (is_jump_to) {
 					/* Copy Jump instruction */
@@ -7470,14 +7484,17 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 					else
 						pThread->nextCookie--;
 
-					CMDQ_VERBOSE(
-						"WAIT: modify jump to 0x%08x (pPrev:0x%p, pTask:0x%p)\n",
-						pTask->pCMDEnd[-1], pPrevTask,
-						pTask);
+					CMDQ_VERBOSE
+					    ("WAIT: modify jump to 0x%08x\n",
+					     pTask->pCMDEnd[-1]);
+					CMDQ_VERBOSE
+					    ("WAIT: (pPrev:0x%p,pTask:0x%p)\n",
+						pPrevTask, pTask);
 
-					/* Give up fetched command, invoke CMDQ
-					 * HW to re-fetch command buffer again.
-					 */
+					/* Give up fetched command,*/
+					/* invoke CMDQ  */
+					/* HW to re-fetch command */
+					/* buffer again. */
 					cmdq_core_invalidate_hw_fetched_buffer(
 						thread);
 					break;
@@ -7497,47 +7514,47 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 			if (pTask->taskState == TASK_STATE_DONE)
 				break;
 
-			/* Backup PC, End address, and GCE cookie count before
-			 * reset GCE thread
-			 */
-			backupCurrPC = CMDQ_AREG_TO_PHYS(
+			/* Backup PC, End address, and GCE */
+			/* cookie count before reset GCE thread */
+			backupCurrPC =
+			    CMDQ_AREG_TO_PHYS(
 				CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
 			backupEnd = CMDQ_AREG_TO_PHYS(
 				CMDQ_REG_GET32(CMDQ_THR_END_ADDR(thread)));
 			backupCookieCnt = CMDQ_GET_COOKIE_CNT(thread);
-			CMDQ_LOG(
-				"Reset Backup Thread PC: 0x%08x, End: 0x%08x, CookieCnt: 0x%08x\n",
-				backupCurrPC, backupEnd, backupCookieCnt);
+			CMDQ_LOG("Reset Backup Thread PC: 0x%08x,End:0x%08x\n",
+			     backupCurrPC, backupEnd);
+			CMDQ_LOG("CookieCnt: 0x%08x\n",
+				backupCookieCnt);
 			/* Reset GCE thread */
 			if (cmdq_core_reset_HW_thread(thread) < 0) {
 				status = -EFAULT;
 				break;
 			}
 
-			CMDQ_REG_SET32(
-				CMDQ_THR_INST_CYCLES(thread),
+			CMDQ_REG_SET32(CMDQ_THR_INST_CYCLES(thread),
 				cmdq_core_get_task_timeout_cycle(pThread));
 			/* Set PC & End address */
-			CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-				       CMDQ_PHYS_TO_AREG(backupCurrPC));
 			CMDQ_REG_SET32(CMDQ_THR_END_ADDR(thread),
-				       CMDQ_PHYS_TO_AREG(backupEnd));
+				CMDQ_PHYS_TO_AREG(backupEnd));
+			CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
+				CMDQ_PHYS_TO_AREG(backupCurrPC));
 			/* bit 0-2 for priority level; */
 			threadPrio = cmdq_get_func()->priority(pTask->scenario);
 			CMDQ_MSG("RESET HW THREAD: set HW thread(%d), qos:%d\n",
-				 thread, threadPrio);
+				thread,
+				 threadPrio);
 			CMDQ_REG_SET32(CMDQ_THR_CFG(thread), threadPrio & 0x7);
 			/* For loop thread, do not enable timeout */
 			CMDQ_REG_SET32(CMDQ_THR_IRQ_ENABLE(thread),
 				       pThread->loopCallback ? 0x011 : 0x013);
 			if (pThread->loopCallback) {
-				CMDQ_MSG(
-					"RESET HW THREAD: HW thread(%d) in loop func 0x%p\n",
-					thread, pThread->loopCallback);
+				CMDQ_MSG("RESET HW THREAD:(%d) in func 0x%p\n",
+					 thread, pThread->loopCallback);
 			}
 			/* Set GCE cookie count */
 			CMDQ_REG_SET32(CMDQ_THR_EXEC_CNT(thread),
-				       backupCookieCnt);
+				backupCookieCnt);
 			/* Enable HW thread */
 			CMDQ_REG_SET32(CMDQ_THR_ENABLE_TASK(thread), 0x01);
 		} while (0);
@@ -7551,19 +7568,16 @@ static int32_t cmdq_core_handle_wait_task_result_impl(struct TaskStruct *pTask,
 
 		switch (op) {
 		case CMDQ_CODE_WFE:
-			CMDQ_AEE(
-				module,
-				"%s in CMDQ IRQ:0x%02x, INST:(0x%08x, 0x%08x), OP:WAIT EVENT:%s\n",
-				module, irqFlag, instA, instB,
-				cmdq_core_get_event_name(instA &
-							 (~0xFF000000)));
+			CMDQ_AEE(module,
+			"%s in CMDQ IRQ:0x%02x, INST:(0x%08x, 0x%08x), OP:WAIT EVENT:%s\n",
+			module, irqFlag, instA, instB,
+			cmdq_core_get_event_name(instA & (~0xFF000000)));
 			break;
 		default:
-			CMDQ_AEE(
-				module,
+			CMDQ_AEE(module,
 				"%s in CMDQ IRQ:0x%02x, INST:(0x%08x, 0x%08x), OP:%s\n",
-				module, irqFlag, instA, instB,
-				cmdq_core_parse_op(op));
+				 module, irqFlag, instA, instB,
+				 cmdq_core_parse_op(op));
 			break;
 		}
 	}
@@ -7579,47 +7593,48 @@ static int32_t cmdq_core_wait_task_done(struct TaskStruct *pTask,
 	uint32_t thread;
 	struct ThreadStruct *pThread = NULL;
 
-	status = 0; /* Default status */
+	status = 0;		/* Default status */
 
 	thread = pTask->thread;
 	if (thread == CMDQ_INVALID_THREAD) {
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->wait_thread,
-			      MMProfileFlagPulse, ((unsigned long)pTask), -1);
+			      MMPROFILE_FLAG_PULSE,
+			      ((unsigned long)pTask), -1);
 
 		CMDQ_PROF_START(current->pid, "wait_for_thread");
 
 		CMDQ_LOG("pid:%d task:0x%p wait for valid thread first\n",
-			 current->pid, pTask);
+			current->pid, pTask);
 
-		/* wait for acquire thread (this is done by
-		 * cmdq_core_consume_waiting_list);
-		 */
-		waitQ = wait_event_timeout(
-			gCmdqThreadDispatchQueue,
+		/* wait for acquire thread (this is done by */
+		/* cmdq_core_consume_waiting_list); */
+		waitQ = wait_event_timeout(gCmdqThreadDispatchQueue,
 			(pTask->thread != CMDQ_INVALID_THREAD),
 			msecs_to_jiffies(CMDQ_ACQUIRE_THREAD_TIMEOUT_MS));
 
 		CMDQ_PROF_END(current->pid, "wait_for_thread");
-		if (0 == waitQ || CMDQ_INVALID_THREAD == pTask->thread) {
+		if (waitQ == 0 || pTask->thread == CMDQ_INVALID_THREAD) {
 			mutex_lock(&gCmdqTaskMutex);
 			/* it's possible that the task was just consumed now. */
 			/* so check again. */
 			if (pTask->thread == CMDQ_INVALID_THREAD) {
-				/* task may already released, or starved to
-				 * death
-				 */
-				CMDQ_ERR(
-					"task 0x%p timeout with invalid thread\n",
+				struct TaskPrivateStruct *private =
+					CMDQ_TASK_PRIVATE(pTask);
+
+				/* task may already released, */
+				/* or starved to death */
+				CMDQ_ERR("task 0x%p timeout w/invalid thread\n",
 					pTask);
 				cmdq_core_dump_task(pTask);
-				cmdq_core_dump_task_with_engine_flag(
-					pTask->engineFlag);
 				/* remove from waiting list, */
 				/* so that it won't be consumed in the future */
 				list_del_init(&(pTask->listEntry));
 
+				if (private && private->internal)
+					private->ignore_timeout = true;
+
 				mutex_unlock(&gCmdqTaskMutex);
-				return -EINVAL;
+				return -ETIMEDOUT;
 			}
 
 			/* valid thread, so we keep going */
@@ -7636,38 +7651,38 @@ static int32_t cmdq_core_wait_task_done(struct TaskStruct *pTask,
 
 	pThread = &(gCmdqContext.thread[thread]);
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->wait_task, MMProfileFlagPulse,
-		      ((unsigned long)pTask), thread);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->wait_task,
+		      MMPROFILE_FLAG_PULSE, ((unsigned long)pTask), thread);
 
 	CMDQ_PROF_START(current->pid, "wait_for_task_done");
 
 	/* start to wait */
 	pTask->beginWait = sched_clock();
 	CMDQ_MSG("-->WAIT: task 0x%p on thread %d timeout: %d(ms) begin\n",
-		 pTask, thread, jiffies_to_msecs(timeout_jiffies));
+		pTask, thread,
+		jiffies_to_msecs(timeout_jiffies));
 	waitQ = cmdq_core_wait_task_done_with_timeout_impl(pTask, thread);
 
 	/* wake up! */
 	/* so the maximum total waiting time would be */
 	/* CMDQ_PREDUMP_TIMEOUT_MS * CMDQ_PREDUMP_RETRY_COUNT */
 	pTask->wakedUp = sched_clock();
-	CMDQ_MSG("WAIT: task 0x%p waitq=%d state=%d\n", pTask, waitQ,
-		 pTask->taskState);
+	CMDQ_MSG("WAIT: task 0x%p waitq=%d state=%d\n",
+		pTask, waitQ, pTask->taskState);
 	CMDQ_PROF_END(current->pid, "wait_for_task_done");
 
-	status = (false == pTask->secData.is_secure)
-			 ? cmdq_core_handle_wait_task_result_impl(pTask, thread,
-								  waitQ)
-			 : cmdq_core_handle_wait_task_result_secure_impl(
-				   pTask, thread, waitQ);
+	status = (pTask->secData.is_secure == false) ?
+	    cmdq_core_handle_wait_task_result_impl(pTask, thread, waitQ) :
+	    cmdq_core_handle_wait_task_result_secure_impl(pTask, thread, waitQ);
 
 	CMDQ_MSG("<--WAIT: task 0x%p on thread %d end\n", pTask, thread);
 
 	return status;
 }
 
-static int32_t cmdq_core_exec_task_async_secure_impl(struct TaskStruct *pTask,
-						     int32_t thread)
+static int32_t cmdq_core_exec_task_async_secure_impl(
+	struct TaskStruct *pTask,
+	int32_t thread)
 {
 	int32_t status;
 	struct ThreadStruct *pThread;
@@ -7677,19 +7692,17 @@ static int32_t cmdq_core_exec_task_async_secure_impl(struct TaskStruct *pTask,
 	int32_t msgMAXSize;
 	uint32_t *pVABase = NULL;
 	dma_addr_t MVABase = 0;
-	unsigned long flags;
+	unsigned long flags = 0L;
 
 	cmdq_core_longstring_init(longMsg, &msgOffset, &msgMAXSize);
 	cmdq_core_get_task_first_buffer(pTask, &pVABase, &MVABase);
-	cmdqCoreLongString(
-		false, longMsg, &msgOffset, &msgMAXSize,
-		"-->EXEC: task 0x%p on thread %d begin, VABase: 0x%p,", pTask,
-		thread, pVABase);
-	cmdqCoreLongString(
-		false, longMsg, &msgOffset, &msgMAXSize,
-		" MVABase: 0x%pa, Size: %d, bufferSize: %d, scenario: %d, flag: 0x%llx\n",
-		&(MVABase), pTask->commandSize, pTask->bufferSize,
-		pTask->scenario, pTask->engineFlag);
+	cmdqCoreLongString(false, longMsg, &msgOffset, &msgMAXSize,
+		   "-->EXEC: task: 0x%p on thread: %d begin, VABase: 0x%p,",
+		   pTask, thread, pVABase);
+	cmdqCoreLongString(false, longMsg, &msgOffset, &msgMAXSize,
+		   " MVABase: 0x%pa, command size: %d, bufferSize: %d, scenario: %d, flag: 0x%llx\n",
+		   &(MVABase), pTask->commandSize, pTask->bufferSize,
+		   pTask->scenario, pTask->engineFlag);
 	if (msgOffset > 0) {
 		/* print message */
 		CMDQ_MSG("%s", longMsg);
@@ -7700,15 +7713,10 @@ static int32_t cmdq_core_exec_task_async_secure_impl(struct TaskStruct *pTask,
 
 	cmdq_sec_lock_secure_path();
 
-
 	/* setup whole patah */
 	status = cmdq_sec_allocate_path_resource_unlocked(true);
-	if (status < 0) {
-		cmdq_sec_unlock_secure_path();
+	if (status < 0)
 		return status;
-	}
-
-	spin_lock_irqsave(&gCmdqExecLock, flags);
 
 	/* update task's thread info */
 	pTask->thread = thread;
@@ -7717,17 +7725,20 @@ static int32_t cmdq_core_exec_task_async_secure_impl(struct TaskStruct *pTask,
 
 	/* insert task to pThread's task lsit, and */
 	/* delay HW config when entry SWd */
+	spin_lock_irqsave(&gCmdqExecLock, flags);
 	if (pThread->taskCount <= 0) {
 		cookie = 1;
-		cmdq_core_insert_task_from_thread_array_by_cookie(
-			pTask, pThread, cookie, true);
+		cmdq_core_insert_task_from_thread_array_by_cookie(pTask,
+			pThread, cookie,
+			true);
 	} else {
 		/* append directly */
 		cookie = pThread->nextCookie;
 		cmdq_core_insert_task_from_thread_array_by_cookie(
-			pTask, pThread, cookie, false);
+			pTask,
+			pThread, cookie,
+			false);
 	}
-
 	spin_unlock_irqrestore(&gCmdqExecLock, flags);
 
 	pTask->trigger = sched_clock();
@@ -7739,21 +7750,19 @@ static int32_t cmdq_core_exec_task_async_secure_impl(struct TaskStruct *pTask,
 		/* config failed case, dump for more detail */
 		cmdq_core_attach_error_task(pTask, thread, NULL);
 		cmdq_core_turnoff_first_dump();
-		spin_lock_irqsave(&gCmdqExecLock, flags);
 		cmdq_core_remove_task_from_thread_array_when_secure_submit_fail(
 			pThread, cookie);
-		spin_unlock_irqrestore(&gCmdqExecLock, flags);
 	}
+
 
 	cmdq_sec_unlock_secure_path();
 
 	return status;
 }
 
-static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
-						    struct TaskStruct *pTask,
-						    int32_t thread,
-						    int32_t loop)
+static inline int32_t cmdq_core_exec_find_task_slot(
+	struct TaskStruct **pLast, struct TaskStruct *pTask,
+	int32_t thread, int32_t loop)
 {
 	int32_t status = 0;
 	struct ThreadStruct *pThread;
@@ -7766,10 +7775,10 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 	pThread = &(gCmdqContext.thread[thread]);
 	cookie = pThread->nextCookie;
 
-	/* Traverse forward to adjust tasks' order according to their priorities
-	 */
-	for (prev = (cookie % cmdq_core_max_task_in_thread(thread)); loop > 0;
-	     loop--) {
+	/* Traverse forward to adjust tasks' order */
+	/* according to their priorities */
+	for (prev = (cookie % cmdq_core_max_task_in_thread(thread));
+		loop > 0; loop--) {
 		index = prev;
 		if (index < 0)
 			index = cmdq_core_max_task_in_thread(thread) - 1;
@@ -7782,8 +7791,8 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 
 		/* Maybe the job is killed, search a new one */
 		while ((pPrev == NULL) && (loop > 1)) {
-			CMDQ_MSG("pPrev is NULL, prev:%d, loop:%d, index:%d\n",
-				 prev, loop, index);
+			CMDQ_LOG("pPrev is NULL, prev:%d, loop:%d, index:%d\n",
+				prev, loop, index);
 			prev = prev - 1;
 			if (prev < 0)
 				prev = cmdq_core_max_task_in_thread(thread) - 1;
@@ -7795,7 +7804,7 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 		if (pPrev == NULL) {
 			cmdq_core_attach_error_task(pTask, thread, NULL);
 			CMDQ_ERR("Invalid task state for reorder %d %d\n",
-				 index, loop);
+				index, loop);
 			status = -EFAULT;
 			break;
 		}
@@ -7804,9 +7813,11 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 			task_pa = cmdq_core_task_get_first_pa(pPrev);
 			CMDQ_MSG(
 				"Set current(%d) order for new task, org PC(0x%p): %pa, size: %d inst: 0x%08x:%08x line: %d\n",
-				index, pPrev, &task_pa, pTask->commandSize,
+				index, pPrev,
+				&task_pa, pTask->commandSize,
 				pPrev->pCMDEnd[0], pPrev->pCMDEnd[-1],
 				__LINE__);
+
 			pThread->pCurTask[index] = pTask;
 			/* Jump: Absolute */
 			pPrev->pCMDEnd[0] = ((CMDQ_CODE_JUMP << 24) | 0x1);
@@ -7814,7 +7825,7 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 			task_pa = cmdq_core_task_get_first_pa(pTask);
 			pPrev->pCMDEnd[-1] = task_pa;
 			CMDQ_VERBOSE("EXEC: modify jump to 0x%pa, line: %d\n",
-				     &(task_pa), __LINE__);
+				&(task_pa), __LINE__);
 
 #ifndef CMDQ_APPEND_WITHOUT_SUSPEND
 			/* re-fetch command buffer again. */
@@ -7824,10 +7835,8 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 		}
 
 		if (pPrev->priority < pTask->priority) {
-			CMDQ_MSG(
-				"Switch prev(%d, 0x%p, size: %u) and curr(%d, 0x%p, size: %u) order\n",
-				prev, pPrev, pPrev->bufferSize, index, pTask,
-				pTask->bufferSize);
+			CMDQ_LOG("Switch prev(%d, 0x%p) and curr(%d, 0x%p)\n",
+				 prev, pPrev, index, pTask);
 
 			pThread->pCurTask[index] = pPrev;
 			pPrev->pCMDEnd[0] = pTask->pCMDEnd[0];
@@ -7844,24 +7853,26 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 			task_pa = cmdq_core_task_get_first_pa(pPrev);
 			pTask->pCMDEnd[-1] = task_pa;
 			CMDQ_VERBOSE("EXEC: modify jump to 0x%pa, line:%d\n",
-				     &(task_pa), __LINE__);
+				&(task_pa), __LINE__);
 
 #ifndef CMDQ_APPEND_WITHOUT_SUSPEND
 			/* re-fetch command buffer again. */
 			cmdq_core_invalidate_hw_fetched_buffer(thread);
 #endif
 			if (*pLast == pTask) {
-				CMDQ_MSG("update pLast from 0x%p to 0x%p\n",
-					 pTask, pPrev);
+				CMDQ_LOG("update pLast from 0x%p to 0x%p\n",
+					pTask, pPrev);
 				*pLast = pPrev;
 			}
 		} else {
 			task_pa = cmdq_core_task_get_first_pa(pPrev);
-			CMDQ_MSG(
-				"Set current(%d) order for new task, org PC(0x%p): %pa, size: %d inst: 0x%08x:%08x line: %d\n",
-				index, pPrev, &task_pa, pPrev->commandSize,
-				pPrev->pCMDEnd[0], pPrev->pCMDEnd[-1],
-				__LINE__);
+			CMDQ_MSG("Set current(%d) order for new task\n",
+				index);
+			CMDQ_MSG("org PC(0x%p):%pa,size:%d inst:0x%08x:%08x\n",
+				pPrev,
+				&task_pa, pPrev->commandSize,
+				pPrev->pCMDEnd[0], pPrev->pCMDEnd[-1]);
+
 			pThread->pCurTask[index] = pTask;
 			/* Jump: Absolute */
 			pPrev->pCMDEnd[0] = (CMDQ_CODE_JUMP << 24 | 0x1);
@@ -7869,7 +7880,7 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 			task_pa = cmdq_core_task_get_first_pa(pTask);
 			pPrev->pCMDEnd[-1] = task_pa;
 			CMDQ_VERBOSE("EXEC: modify jump to %pa, line:%d\n",
-				     &task_pa, __LINE__);
+				&task_pa, __LINE__);
 
 #ifndef CMDQ_APPEND_WITHOUT_SUSPEND
 			/* re-fetch command buffer again. */
@@ -7879,14 +7890,14 @@ static inline int32_t cmdq_core_exec_find_task_slot(struct TaskStruct **pLast,
 		}
 	}
 
-	CMDQ_MSG("Reorder %d tasks for performance end, pLast:0x%p\n", loop,
-		 *pLast);
+	CMDQ_MSG("Reorder %d tasks for performance end, pLast:0x%p\n",
+		loop, *pLast);
 
 	return status;
 }
 
-static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
-	int32_t thread)
+static int32_t cmdq_core_exec_task_async_impl(
+	struct TaskStruct *pTask, int32_t thread)
 {
 	int32_t status;
 	struct ThreadStruct *pThread;
@@ -7905,12 +7916,10 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 
 	cmdq_core_longstring_init(longMsg, &msgOffset, &msgMAXSize);
 	cmdq_core_get_task_first_buffer(pTask, &pVABase, &MVABase);
-	cmdqCoreLongString(
-		false, longMsg, &msgOffset, &msgMAXSize,
-		"-->EXEC: task 0x%p on thread %d begin, VABase: 0x%p, MVABase: %pa,",
-		pTask, thread, pVABase, &(MVABase));
-	cmdqCoreLongString(
-		false, longMsg, &msgOffset, &msgMAXSize,
+	cmdqCoreLongString(false, longMsg, &msgOffset, &msgMAXSize,
+		"-->EXEC:task 0x%p on thread %d begin,VABase:0x%p,MVABase:%p,",
+			   pTask, thread, pVABase, &(MVABase));
+	cmdqCoreLongString(false, longMsg, &msgOffset, &msgMAXSize,
 		" Size: %d, bufferSize: %d, scenario:%d, flag:0x%llx\n",
 		pTask->commandSize, pTask->bufferSize, pTask->scenario,
 		pTask->engineFlag);
@@ -7935,7 +7944,7 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 	/* update task end address by with thread */
 	if (CMDQ_IS_END_ADDR(pTask->pCMDEnd[-1])) {
 		pTask->pCMDEnd[-1] = CMDQ_THR_FIX_END_ADDR(thread);
-		/* add comment for smp_mb() coding style*/
+		/* make sure address change to DRAM before start HW thread */
 		smp_mb();
 	}
 
@@ -7954,38 +7963,39 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 		enablePrefetch = cmdq_core_thread_prefetch_size(thread) > 0;
 		if (enablePrefetch) {
 			CMDQ_MSG(
-				"EXEC: set HW thread(%d) enable prefetch, size(%d)!\n",
-				thread, cmdq_core_thread_prefetch_size(thread));
+			"EXEC: set HW thread(%d) enable prefetch, size(%d)!\n",
+			thread, cmdq_core_thread_prefetch_size(thread));
 			CMDQ_REG_SET32(CMDQ_THR_PREFETCH(thread), 0x1);
 		}
 #endif
 		threadPrio = cmdq_get_func()->priority(pTask->scenario);
 		MVABase = cmdq_core_task_get_first_pa(pTask);
-		CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-			       CMDQ_PHYS_TO_AREG(MVABase));
 		EndAddr = CMDQ_PHYS_TO_AREG(CMDQ_THR_FIX_END_ADDR(thread));
-		CMDQ_MSG(
-			"EXEC: set HW thread(%d) pc: 0x%pa, qos: %d set end addr: 0x%08x\n",
-			thread, &MVABase, threadPrio, EndAddr);
-
+		CMDQ_MSG("set thread(%d) pc: 0x%pa, qos:%d end_addr:0x%08x\n",
+			 thread, &MVABase, threadPrio, EndAddr);
 		CMDQ_REG_SET32(CMDQ_THR_END_ADDR(thread), EndAddr);
-		CMDQ_REG_SET32(CMDQ_THR_CFG(thread),
-			       threadPrio &
-				       0x7); /* bit 0-2 for priority level; */
+		CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
+			CMDQ_PHYS_TO_AREG(MVABase));
+
+		/* bit 0-2 for priority level; */
+		CMDQ_REG_SET32(CMDQ_THR_CFG(thread), threadPrio & 0x7);
 
 		/* For loop thread, do not enable timeout */
 		CMDQ_REG_SET32(CMDQ_THR_IRQ_ENABLE(thread),
-			       pThread->loopCallback ? 0x011 : 0x013);
+			pThread->loopCallback ? 0x011 : 0x013);
 
 		if (pThread->loopCallback) {
 			CMDQ_MSG("EXEC: HW thread(%d) in loop func 0x%p\n",
-				 thread, pThread->loopCallback);
+				thread,
+				pThread->loopCallback);
 		}
 
 		/* attach task to thread */
 		minimum = CMDQ_GET_COOKIE_CNT(thread);
-		cmdq_core_insert_task_from_thread_array_by_cookie(
-			pTask, pThread, (minimum + 1), true);
+		cmdq_core_insert_task_from_thread_array_by_cookie(pTask,
+			pThread,
+			(minimum + 1),
+								  true);
 
 		/* verify that we don't corrupt EOC + JUMP pattern */
 		cmdq_core_verfiy_command_end(pTask);
@@ -7994,34 +8004,34 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 		CMDQ_MSG("enable HW thread(%d)\n", thread);
 
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_en,
-			      MMProfileFlagPulse, thread,
+			      MMPROFILE_FLAG_PULSE, thread,
 			      pThread->nextCookie - 1);
-
-		cmdq_thread_check_status_resume(thread);
 
 		CMDQ_REG_SET32(CMDQ_THR_ENABLE_TASK(thread), 0x01);
 #ifdef CMDQ_MDP_MET_STATUS
 		/* MET MMSYS : Primary Trigger start */
-		if (1 /* met_mmsys_event_gce_thread_begin */) {
-			cmdq_core_get_task_first_buffer(pTask, &pVABase,
-							&MVABase);
-			met_mmsys_event_gce_thread_begin(
-				thread, (uintptr_t)pTask, pTask->engineFlag,
+		if (met_mmsys_event_gce_thread_begin) {
+			cmdq_core_get_task_first_buffer(pTask,
+				&pVABase, &MVABase);
+			met_mmsys_event_gce_thread_begin(thread,
+				(uintptr_t) pTask, pTask->engineFlag,
 				(void *)pVABase, pTask->commandSize);
 		}
-#endif
+#endif	/* end of CMDQ_MDP_MET_STATUS */
 	} else {
 		uint32_t last_cookie;
 		uint32_t last_inst_pa = 0;
 		uint32_t thread_pc = 0;
 		uint32_t end_addr = 0;
 
-		CMDQ_MSG("EXEC: reuse HW thread(%d), taskCount:%d\n", thread,
-			 pThread->taskCount);
+		CMDQ_MSG("EXEC: reuse HW thread(%d), taskCount:%d\n",
+			thread, pThread->taskCount);
 
 #ifdef CMDQ_APPEND_WITHOUT_SUSPEND
 		cmdqCoreClearEvent(CMDQ_SYNC_TOKEN_APPEND_THR(thread));
 #else
+		if (CMDQ_TASK_IS_INTERNAL(pTask) && gStressContext.exec_suspend)
+			gStressContext.exec_suspend(pTask, thread);
 
 		status = cmdq_core_suspend_HW_thread(thread, __LINE__);
 		if (status < 0) {
@@ -8035,28 +8045,23 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 
 		cookie = pThread->nextCookie;
 
-		/* Boundary case tested: EOC have been executed, but JUMP is not
-		 * executed
-		 */
-		/* Thread PC: 0x9edc0dd8, End: 0x9edc0de0, Curr Cookie: 1, Next
-		 * Cookie: 2
-		 */
+		/* Boundary case tested: EOC have been */
+		/* executed, but JUMP is not executed */
+		/* Thread PC: 0x9edc0dd8, End: 0x9edc0de0, */
+		/* Curr Cookie: 1, Next Cookie: 2 */
 
 		/*
 		 * Check if pc stay at last jump since GCE may not execute it,
 		 * even if we change jump instruction before resume.
 		 */
-		last_cookie =
-			pThread->nextCookie <= 0
-				? (cmdq_core_max_task_in_thread(thread) - 1)
-				: (pThread->nextCookie - 1) %
-					  cmdq_core_max_task_in_thread(thread);
-		last_inst_pa =
-			pThread->pCurTask[last_cookie]
-				? cmdq_core_task_get_eoc_pa(
-					  pThread->pCurTask[last_cookie]) +
-					  CMDQ_INST_SIZE
-				: 0;
+		last_cookie = pThread->nextCookie <= 0 ?
+			(cmdq_core_max_task_in_thread(thread) - 1) :
+			(pThread->nextCookie - 1) %
+				cmdq_core_max_task_in_thread(thread);
+		last_inst_pa = pThread->pCurTask[last_cookie] ?
+			cmdq_core_task_get_eoc_pa(
+			pThread->pCurTask[last_cookie]) + CMDQ_INST_SIZE :
+			0;
 		thread_pc = CMDQ_AREG_TO_PHYS(
 			CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
 		end_addr = CMDQ_AREG_TO_PHYS(
@@ -8067,34 +8072,36 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 		 * PC = END - 0, All CMDs are executed
 		 */
 		if ((thread_pc == end_addr) || (thread_pc == last_inst_pa)) {
-			cmdq_core_longstring_init(longMsg, &msgOffset,
-						  &msgMAXSize);
-
+			cmdq_core_longstring_init(longMsg,
+				&msgOffset,
+				&msgMAXSize);
 			MVABase = cmdq_core_task_get_first_pa(pTask);
-			cmdqCoreLongString(
-				true, longMsg, &msgOffset, &msgMAXSize,
+			cmdqCoreLongString(true, longMsg,
+				&msgOffset, &msgMAXSize,
 				"EXEC: Task: 0x%p Set HW thread(%d) pc from 0x%08x(end:0x%08x) to 0x%pa,",
 				pTask, thread, thread_pc, end_addr, &MVABase);
-			cmdqCoreLongString(
-				true, longMsg, &msgOffset, &msgMAXSize,
-				" oriNextCookie:%d, oriTaskCount:%d\n", cookie,
-				pThread->taskCount);
+			cmdqCoreLongString(true, longMsg,
+				&msgOffset, &msgMAXSize,
+				" oriNextCookie:%d, oriTaskCount:%d\n",
+					   cookie, pThread->taskCount);
 			if (msgOffset > 0) {
 				/* print message */
 				CMDQ_LOG("%s", longMsg);
 			}
 
 			/* set to pTask directly */
-			CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
-				       CMDQ_PHYS_TO_AREG(MVABase));
 			EndAddr = CMDQ_PHYS_TO_AREG(
 				CMDQ_THR_FIX_END_ADDR(thread));
 			CMDQ_MSG("EXEC: set end addr: 0x%08x for task: 0x%p\n",
-				 EndAddr, pTask);
+				EndAddr,
+				pTask);
 			CMDQ_REG_SET32(CMDQ_THR_END_ADDR(thread), EndAddr);
+			CMDQ_REG_SET32(CMDQ_THR_CURR_ADDR(thread),
+				CMDQ_PHYS_TO_AREG(MVABase));
 
-			pThread->pCurTask[cookie % cmdq_core_max_task_in_thread(
-							   thread)] = pTask;
+			pThread->pCurTask[
+				cookie % cmdq_core_max_task_in_thread(thread)] =
+					pTask;
 			pThread->taskCount++;
 			pThread->allowDispatching = 1;
 		} else {
@@ -8111,46 +8118,53 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 			} else {
 				/* Counter wrapped */
 				loop = (CMDQ_MAX_COOKIE_VALUE - minimum + 1) +
-				       cookie;
+					cookie;
 			}
 
-			CMDQ_MSG(
-				"Reorder task: 0x%p in range [%d, %d] with count %d thread %d\n",
-				pTask, minimum, cookie, loop, thread);
+			CMDQ_MSG("Reorder task: 0x%p in range [%d, %d]\n",
+				pTask, minimum, cookie);
+			CMDQ_MSG("with count %d thread %d\n",
+				loop, thread);
 
 			/* ALPS01672377 */
-			/* .note pThread->taskCount-- when remove task from
-			 * pThread in ISR
-			 */
+			/* .note pThread->taskCount-- when */
+			/* remove task from pThread in ISR */
 			/* .In mutlple SW clients or async case, */
-			/*  clients may continue submit tasks with overlap
-			 * engines
-			 */
-			/*  it's okey 0 = abs(pThread->nextCookie, THR_CNT+1)
-			 * when...
-			 */
-			/*      .submit task_1, trigger GCE */
-			/*      .submit task_2: */
-			/*          .GCE exec task1 done */
-			/*          .task_2 lock execLock when insert task to
-			 * thread
-			 */
-			/*          .task 1's IRQ */
+			/*  clients may continue submit */
+			/* tasks with overlap engines */
+			/*  it's okey 0 = abs(pThread->nextCookie, */
+			/* THR_CNT+1) when... */
+			/*  .submit task_1, trigger GCE */
+			/*  .submit task_2: */
+			/*  .GCE exec task1 done */
+			/*  .task_2 lock execLock when insert task to thread */
+			/*  .task 1's IRQ */
 
 			if (loop < 0) {
-				cmdq_core_dump_task_in_thread(thread, true,
-							      true, false);
+				cmdq_core_dump_task_in_thread(thread,
+					true, true, false);
 
-				cmdq_core_longstring_init(longMsg, &msgOffset,
-							  &msgMAXSize);
-				cmdqCoreLongString(
-					true, longMsg, &msgOffset, &msgMAXSize,
-					"Invalid task count(%d) in thread %d for reorder,",
-					loop, thread);
-				cmdqCoreLongString(
-					true, longMsg, &msgOffset, &msgMAXSize,
-					" nextCookie:%d, nextCookieHW:%d, pTask:%p\n",
-					pThread->nextCookie, minimum, pTask);
+				cmdq_core_longstring_init(longMsg,
+					&msgOffset, &msgMAXSize);
+				cmdqCoreLongString(true, longMsg,
+					&msgOffset,
+					&msgMAXSize,
+					"Invalid task cnt(%d) ",
+					loop);
+				cmdqCoreLongString(true, longMsg,
+					&msgOffset,
+					&msgMAXSize,
+					" in thr:%d for reorder,",
+					thread);
+				cmdqCoreLongString(true, longMsg,
+					&msgOffset, &msgMAXSize,
+					" nextCookie:%d, nextCookieHW:%d,",
+					pThread->nextCookie,
+					minimum);
+				cmdqCoreLongString(true, longMsg,
+					&msgOffset, &msgMAXSize,
+					" pTask:%p\n",
+					pTask);
 				if (msgOffset > 0) {
 					/* print message */
 					CMDQ_AEE("CMDQ", "%s", longMsg);
@@ -8164,21 +8178,19 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 			}
 
 			if (loop > cmdq_core_max_task_in_thread(thread)) {
-				CMDQ_LOG(
-					"loop = %d, execeed max task in thread",
+				CMDQ_LOG("loop:%d, execeed max task in thread",
 					loop);
 				loop = loop %
-				       cmdq_core_max_task_in_thread(thread);
+					cmdq_core_max_task_in_thread(thread);
 			}
 			CMDQ_MSG("Reorder %d tasks for performance begin\n",
-				 loop);
-			/* By default, pTask is the last task, and insert
-			 * [cookie % CMDQ_MAX_TASK_IN_THREAD]
-			 */
+				loop);
+			/* By default, pTask is the last task, */
+			/* and insert [cookie % CMDQ_MAX_TASK_IN_THREAD] */
 			pLast = pTask;
 
-			status = cmdq_core_exec_find_task_slot(&pLast, pTask,
-							       thread, loop);
+			status = cmdq_core_exec_find_task_slot(&pLast,
+				pTask, thread, loop);
 			if (status < 0) {
 #ifdef CMDQ_APPEND_WITHOUT_SUSPEND
 				cmdqCoreSetEvent(
@@ -8186,13 +8198,12 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 #endif
 				spin_unlock_irqrestore(&gCmdqExecLock, flags);
 				CMDQ_AEE("CMDQ",
-					 "Invalid task state for reorder.\n");
+					"Invalid task state for reorder.\n");
 				return status;
 			}
 
-			/* We must set memory barrier here to make sure we
-			 * modify jump before enable thread
-			 */
+			/* We must set memory barrier here */
+			/*to make sure we modify jump before enable thread */
 			smp_mb();
 
 			pThread->taskCount++;
@@ -8210,7 +8221,8 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 
 		/* resume HW thread */
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->thread_en,
-			      MMProfileFlagPulse, thread,
+			      MMPROFILE_FLAG_PULSE,
+			      thread,
 			      pThread->nextCookie - 1);
 #ifdef CMDQ_APPEND_WITHOUT_SUSPEND
 		cmdqCoreSetEvent(CMDQ_SYNC_TOKEN_APPEND_THR(thread));
@@ -8228,11 +8240,21 @@ static int32_t cmdq_core_exec_task_async_impl(struct TaskStruct *pTask,
 
 #ifdef CMDQ_PROFILE
 static const char *gCmdqThreadLabel[CMDQ_MAX_THREAD_COUNT] = {
-	"CMDQ_IRQ_THR_0",  "CMDQ_IRQ_THR_1",  "CMDQ_IRQ_THR_2",
-	"CMDQ_IRQ_THR_3",  "CMDQ_IRQ_THR_4",  "CMDQ_IRQ_THR_5",
-	"CMDQ_IRQ_THR_6",  "CMDQ_IRQ_THR_7",  "CMDQ_IRQ_THR_8",
-	"CMDQ_IRQ_THR_9",  "CMDQ_IRQ_THR_10", "CMDQ_IRQ_THR_11",
-	"CMDQ_IRQ_THR_12", "CMDQ_IRQ_THR_13", "CMDQ_IRQ_THR_14",
+	"CMDQ_IRQ_THR_0",
+	"CMDQ_IRQ_THR_1",
+	"CMDQ_IRQ_THR_2",
+	"CMDQ_IRQ_THR_3",
+	"CMDQ_IRQ_THR_4",
+	"CMDQ_IRQ_THR_5",
+	"CMDQ_IRQ_THR_6",
+	"CMDQ_IRQ_THR_7",
+	"CMDQ_IRQ_THR_8",
+	"CMDQ_IRQ_THR_9",
+	"CMDQ_IRQ_THR_10",
+	"CMDQ_IRQ_THR_11",
+	"CMDQ_IRQ_THR_12",
+	"CMDQ_IRQ_THR_13",
+	"CMDQ_IRQ_THR_14",
 	"CMDQ_IRQ_THR_15",
 };
 #endif
@@ -8253,17 +8275,19 @@ int32_t cmdqCoreSuspend(void)
 
 	pEngine = gCmdqContext.engine;
 
-	execThreads = CMDQ_REG_GET32(CMDQ_CURR_LOADED_THR);
 	refCount = atomic_read(&gCmdqThreadUsage);
+	if (refCount)
+		execThreads = CMDQ_REG_GET32(CMDQ_CURR_LOADED_THR);
 
 	if (cmdq_get_func()->moduleEntrySuspend(pEngine) < 0) {
-		CMDQ_ERR(
-			"[SUSPEND] MDP running, kill tasks. threads:0x%08x, ref:%d\n",
-			execThreads, refCount);
+		CMDQ_ERR("[SUSPEND] MDP running, kill tasks\n");
+		CMDQ_ERR("threads:0x%08x, ref:%d\n",
+			execThreads,
+			refCount);
 		killTasks = true;
 	} else if ((refCount > 0) || (0x80000000 & execThreads)) {
-		CMDQ_ERR(
-			"[SUSPEND] other running, kill tasks. threads:0x%08x, ref:%d\n",
+		CMDQ_ERR("[SUSPEND] other running, kill tasks.\n");
+		CMDQ_ERR("threads:0x%08x, ref:%d\n",
 			execThreads, refCount);
 		killTasks = true;
 	}
@@ -8276,34 +8300,31 @@ int32_t cmdqCoreSuspend(void)
 	if (killTasks) {
 		/* print active tasks */
 		CMDQ_ERR("[SUSPEND] active tasks during suspend:\n");
-		list_for_each(p, &gCmdqContext.taskActiveList)
-		{
+		list_for_each(p, &gCmdqContext.taskActiveList) {
 			pTask = list_entry(p, struct TaskStruct, listEntry);
-			if (true == cmdq_core_is_valid_in_active_list(pTask))
+			if (cmdq_core_is_valid_in_active_list(pTask) == true)
 				cmdq_core_dump_task(pTask);
 		}
 
 		/* remove all active task from thread */
 		CMDQ_ERR("[SUSPEND] remove all active tasks\n");
-		list_for_each(p, &gCmdqContext.taskActiveList)
-		{
+		list_for_each(p, &gCmdqContext.taskActiveList) {
 			pTask = list_entry(p, struct TaskStruct, listEntry);
 
 			if (pTask->thread != CMDQ_INVALID_THREAD) {
 				spin_lock_irqsave(&gCmdqExecLock, flags);
 
-				cmdq_core_force_remove_task_from_thread(
-					pTask, pTask->thread);
+				cmdq_core_force_remove_task_from_thread(pTask,
+					pTask->thread);
 				pTask->taskState = TASK_STATE_KILLED;
 
 				spin_unlock_irqrestore(&gCmdqExecLock, flags);
 
-				/* release all thread and mark all active tasks
-				 * as "KILLED"
-				 */
+				/* release all thread and mark all */
+				/* active tasks as "KILLED" */
 				/* (so that thread won't release again) */
-				CMDQ_ERR(
-					"[SUSPEND] release all threads and HW clocks\n");
+				/* release all Threads & HW Clocks */
+				CMDQ_ERR("[SUSPEND] release all HW\n");
 				cmdq_core_release_thread(pTask);
 			}
 		}
@@ -8331,6 +8352,7 @@ int32_t cmdqCoreSuspend(void)
 	return 0;
 }
 
+
 int32_t cmdq_core_reume_impl(const char *tag)
 {
 	unsigned long flags = 0L;
@@ -8349,9 +8371,9 @@ int32_t cmdq_core_reume_impl(const char *tag)
 		CMDQ_MSG("[%s] there are undone task, process them\n", tag);
 		/* we use system global work queue (kernel thread kworker/n) */
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_add,
-			      MMProfileFlagPulse, 0, 0);
+			MMPROFILE_FLAG_PULSE, 0, 0);
 		queue_work(gCmdqContext.taskConsumeWQ,
-			   &gCmdqContext.taskConsumeWaitQueueItem);
+			&gCmdqContext.taskConsumeWaitQueueItem);
 	}
 
 	spin_unlock_irqrestore(&gCmdqThreadLock, flags);
@@ -8376,12 +8398,13 @@ int32_t cmdqCoreResumedNotifier(void)
 	 * Delay resume timing until process-unfreeze done in order to
 	 * ensure M4U driver had restore M4U port security setting
 	 */
-	CMDQ_VERBOSE("[RESUME] cmdqCoreResumedNotifier\n");
+	CMDQ_VERBOSE("[RESUME] %s\n", __func__);
 	return cmdq_core_reume_impl("RESUME_NOTIFIER");
 }
 
-static int32_t cmdq_core_exec_task_async_with_retry(struct TaskStruct *pTask,
-						    int32_t thread)
+static int32_t cmdq_core_exec_task_async_with_retry(
+	struct TaskStruct *pTask,
+	int32_t thread)
 {
 	int32_t retry = 0;
 	int32_t status = 0;
@@ -8403,22 +8426,28 @@ static int32_t cmdq_core_exec_task_async_with_retry(struct TaskStruct *pTask,
 		/* Update original JUMP to wait event */
 		/* Sync: Op and sync event */
 		pTask->pCMDEnd[-4] = (CMDQ_CODE_WFE << 24) |
-				     CMDQ_SYNC_TOKEN_APPEND_THR(thread);
+			CMDQ_SYNC_TOKEN_APPEND_THR(thread);
 		/* Sync: Wait and no clear */
 		pTask->pCMDEnd[-5] = ((0 << 31) | (1 << 15) | 1);
 		pTask->commandSize += CMDQ_INST_SIZE;
 		/* make sure instructions are synced in DRAM */
 		smp_mb();
-		CMDQ_MSG(
-			"After insert wait: pTask 0x%p last 3 instr (%08x:%08x, %08x:%08x, %08x:%08x)\n",
-			pTask, pTask->pCMDEnd[-5], pTask->pCMDEnd[-4],
-			pTask->pCMDEnd[-3], pTask->pCMDEnd[-2],
-			pTask->pCMDEnd[-1], pTask->pCMDEnd[0]);
+		CMDQ_MSG
+		    ("After insert wait: pTask 0x%p\n",
+		     pTask);
+		CMDQ_MSG
+		    ("last 3 instr (%08x:%08x, %08x:%08x, %08x:%08x)\n",
+		     pTask->pCMDEnd[-5],
+		     pTask->pCMDEnd[-4],
+		     pTask->pCMDEnd[-3],
+		     pTask->pCMDEnd[-2],
+		     pTask->pCMDEnd[-1],
+		     pTask->pCMDEnd[0]);
 #endif
 	}
 
 	do {
-		if (false == cmdq_core_verfiy_command_end(pTask)) {
+		if (cmdq_core_verfiy_command_end(pTask) == false) {
 			status = -EFAULT;
 			break;
 		}
@@ -8427,11 +8456,9 @@ static int32_t cmdq_core_exec_task_async_with_retry(struct TaskStruct *pTask,
 		if (retry == 0)
 			cmdq_core_save_command_buffer_dump(pTask);
 
-		status = (false == pTask->secData.is_secure)
-				 ? (cmdq_core_exec_task_async_impl(pTask,
-								   thread))
-				 : (cmdq_core_exec_task_async_secure_impl(
-					   pTask, thread));
+		status = (pTask->secData.is_secure == false) ?
+		    (cmdq_core_exec_task_async_impl(pTask, thread)) :
+		    (cmdq_core_exec_task_async_secure_impl(pTask, thread));
 
 		if (status >= 0)
 			break;
@@ -8468,14 +8495,15 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 	uint32_t user_list_count = 0;
 	uint32_t index = 0;
 
-	/* when we're suspending, do not execute any tasks. delay & hold them.
-	 */
+	/* when we're suspending, do not execute */
+	/* any tasks. delay & hold them. */
 	if (gCmdqSuspended)
 		return status;
 
 	CMDQ_PROF_START(current->pid, __func__);
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_done, MMProfileFlagStart,
-		      current->pid, 0);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_done,
+		MMPROFILE_FLAG_START,
+		current->pid, 0);
 	consumeTime = sched_clock();
 
 	mutex_lock(&gCmdqTaskMutex);
@@ -8488,20 +8516,21 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 
 		thread_prio = cmdq_get_func()->priority(pTask->scenario);
 
-		CMDQ_MSG(
-			"-->THREAD: try acquire thread for task: 0x%p, thread_prio: %d\n",
-			pTask, thread_prio);
-		CMDQ_MSG(
-			"-->THREAD: task_prio: %d, flag: 0x%llx, scenario:%d begin\n",
-			pTask->priority, pTask->engineFlag, pTask->scenario);
+		CMDQ_MSG("-->THREAD:try acquire thr for task:0x%p, prio: %d\n",
+			pTask,
+			thread_prio);
+		CMDQ_MSG("-->THREAD:prio:%d, flag:0x%llx, scenario:%d begin\n",
+			pTask->priority,
+			pTask->engineFlag,
+			pTask->scenario);
 
 		CMDQ_GET_TIME_IN_MS(pTask->submit, consumeTime, waitingTimeMS);
 		timeout_flag = waitingTimeMS >= CMDQ_PREDUMP_TIMEOUT_MS;
 		needLog = timeout_flag;
 
-		if (true == timeout_flag) {
-			if (true ==
-			    cmdq_get_func()->isDispScenario(pTask->scenario)) {
+		if (timeout_flag == true) {
+			if (cmdq_get_func()->isDispScenario(
+					pTask->scenario) == true) {
 				if (disp_list_count > 0)
 					needLog = false;
 				disp_list_count++;
@@ -8513,24 +8542,26 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 		}
 
 		/* Allocate hw thread */
-		thread = cmdq_core_acquire_thread(
-			pTask->engineFlag, thread_prio, pTask->scenario,
-			needLog, pTask->secData.is_secure);
+		thread = cmdq_core_acquire_thread(pTask->engineFlag,
+			thread_prio, pTask->scenario, needLog,
+			pTask->secData.is_secure);
 
 		if (thread == CMDQ_INVALID_THREAD) {
 			/* have to wait, remain in wait list */
-			CMDQ_MSG(
-				"<--THREAD: acquire thread fail, need to wait\n");
-			if (true == needLog) {
+			CMDQ_MSG("<--THREAD: acquire thread fail,wait\n");
+			if (needLog == true) {
 				/* task wait too long */
-				CMDQ_ERR(
-					"acquire thread fail, task(0x%p), thread_prio(%d), flag(0x%llx)\n",
-					pTask, thread_prio, pTask->engineFlag);
+				CMDQ_ERR("acquire thread fail, task(0x%p)\n",
+					pTask);
 
-				dumpTriggerLoop = (CMDQ_SCENARIO_PRIMARY_DISP ==
-						   pTask->scenario)
-							  ? (true)
-							  : (dumpTriggerLoop);
+				CMDQ_ERR("thread_prio(%d), flag(0x%llx)\n",
+					thread_prio,
+					pTask->engineFlag);
+
+				dumpTriggerLoop =
+				    (pTask->scenario ==
+					CMDQ_SCENARIO_PRIMARY_DISP) ?
+				    (true) : (dumpTriggerLoop);
 			}
 			continue;
 		}
@@ -8548,24 +8579,22 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 		/* remove from wait list and put into active list */
 		list_del_init(&(pTask->listEntry));
 		list_add_tail(&(pTask->listEntry),
-			      &gCmdqContext.taskActiveList);
+			&gCmdqContext.taskActiveList);
 
-		CMDQ_MSG(
-			"<--THREAD: acquire thread w/flag: 0x%llx on thread(%d): 0x%p end\n",
-			pTask->engineFlag, thread, pThread);
+		CMDQ_MSG("acquire thread w/flag: 0x%llx on thr(%d):0x%p end\n",
+			 pTask->engineFlag, thread, pThread);
 
 		/* callback task for tracked group */
 		for (index = 0; index < CMDQ_MAX_GROUP_COUNT; ++index) {
 			if (gCmdqGroupCallback[index].trackTask) {
-				CMDQ_MSG(
-					"Track: track task group %d with task: %p\n",
+				CMDQ_MSG("task group %d with task: %p\n",
 					index, pTask);
 				if (cmdq_core_is_group_flag(
-					    (enum CMDQ_GROUP_ENUM)index,
-					    pTask->engineFlag)) {
-					CMDQ_MSG(
-						"Track: track task group %d flag=0x%llx\n",
-						index, pTask->engineFlag);
+					(enum CMDQ_GROUP_ENUM) index,
+					pTask->engineFlag)) {
+					CMDQ_MSG("task group %d flag=0x%llx\n",
+						index,
+						pTask->engineFlag);
 					gCmdqGroupCallback[index].trackTask(
 						pTask);
 				}
@@ -8575,9 +8604,9 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 		/* Run task on thread */
 		status = cmdq_core_exec_task_async_with_retry(pTask, thread);
 		if (status < 0) {
-			CMDQ_ERR(
-				"<--THREAD: cmdq_core_exec_task_async_with_retry fail, release task 0x%p\n",
-				pTask);
+			CMDQ_ERR
+			    ("<--THREAD: exec_async fail, release task 0x%p\n",
+			     pTask);
 			cmdq_core_track_task_record(pTask, thread);
 			cmdq_core_release_thread(pTask);
 			cmdq_core_release_task_unlocked(pTask);
@@ -8587,21 +8616,18 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 
 	if ((disp_list_count > 0) && (disp_list_count >= user_list_count)) {
 		/* print error message */
-		CMDQ_ERR(
-			"There too many DISP (%d) tasks cannot acquire thread\n",
+		CMDQ_ERR("Too many DISP (%d) tasks cannot acquire thread\n",
 			disp_list_count);
 	} else if ((user_list_count > 0) &&
-		   (user_list_count >= disp_list_count)) {
+		(user_list_count >= disp_list_count)) {
 		/* print error message */
-		CMDQ_ERR(
-			"There too many user space (%d) tasks cannot acquire thread\n",
+		CMDQ_ERR("Too many userspace(%d)tasks cannot acquire thread\n",
 			user_list_count);
 	}
 
 	if (dumpTriggerLoop) {
-		/* HACK: observe trigger loop status when acquire config thread
-		 * failed.
-		 */
+		/* HACK: observe trigger loop */
+		/* status when acquire config thread failed. */
 		int32_t dumpThread =
 			cmdq_get_func()->dispThread(CMDQ_SCENARIO_PRIMARY_DISP);
 
@@ -8610,10 +8636,10 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 	}
 
 	if (threadAcquired) {
-		/* notify some task's SW thread to change their waiting state.
-		 */
-		/* (if they already called cmdqCoreWaitResultAndReleaseTask())
-		 */
+		/* notify some task's SW thread */
+		/* to change their waiting state. */
+		/* (if they already called */
+		/* cmdqCoreWaitResultAndReleaseTask()) */
 		wake_up_all(&gCmdqThreadDispatchQueue);
 	}
 
@@ -8621,8 +8647,8 @@ static int32_t cmdq_core_consume_waiting_list(struct work_struct *_ignore)
 
 	CMDQ_PROF_END(current->pid, __func__);
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_done, MMProfileFlagEnd,
-		      current->pid, 0);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->consume_done,
+		MMPROFILE_FLAG_END, current->pid, 0);
 
 	return status;
 }
@@ -8646,18 +8672,18 @@ int32_t cmdqCoreSubmitTaskAsyncImpl(struct cmdqCommandStruct *pCommandDesc,
 		cmdq_core_verfiy_command_desc_end(pCommandDesc);
 
 	CMDQ_MSG("-->SUBMIT_ASYNC: cmd 0x%p begin\n",
-		 CMDQ_U32_PTR(pCommandDesc->pVABase));
+		CMDQ_U32_PTR(pCommandDesc->pVABase));
 	CMDQ_PROF_START(current->pid, __func__);
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->alloc_task, MMProfileFlagStart,
-		      current->pid, 0);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->alloc_task,
+		MMPROFILE_FLAG_START, current->pid, 0);
 
 	/* Allocate Task. This creates a new task */
 	/* and put into tail of waiting list */
 	pTask = cmdq_core_acquire_task(pCommandDesc, loopCB, loopData);
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->alloc_task, MMProfileFlagEnd,
-		      current->pid, 0);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->alloc_task,
+		MMPROFILE_FLAG_END, current->pid, 0);
 
 	if (pTask == NULL) {
 		CMDQ_PROF_END(current->pid, __func__);
@@ -8676,26 +8702,27 @@ int32_t cmdqCoreSubmitTaskAsyncImpl(struct cmdqCommandStruct *pCommandDesc,
 	status = cmdq_core_consume_waiting_list(NULL);
 
 	CMDQ_MSG("<--SUBMIT_ASYNC: task: 0x%p end\n",
-		 CMDQ_U32_PTR(pCommandDesc->pVABase));
+		CMDQ_U32_PTR(pCommandDesc->pVABase));
 	CMDQ_PROF_END(current->pid, __func__);
 	return status;
 }
 
 int32_t cmdqCoreSubmitTaskAsync(struct cmdqCommandStruct *pCommandDesc,
-				CmdqInterruptCB loopCB, unsigned long loopData,
+				CmdqInterruptCB loopCB,
+				unsigned long loopData,
 				struct TaskStruct **ppTaskOut)
 {
 	int32_t status = 0;
 	struct TaskStruct *pTask = NULL;
 
-	if (true == pCommandDesc->secData.is_secure) {
+	if (pCommandDesc->secData.is_secure == true) {
 		status = cmdq_core_start_secure_path_notify_thread();
 		if (status < 0)
 			return status;
 	}
 
-	status = cmdqCoreSubmitTaskAsyncImpl(pCommandDesc, loopCB, loopData,
-					     &pTask);
+	status = cmdqCoreSubmitTaskAsyncImpl(pCommandDesc,
+		loopCB, loopData, &pTask);
 	if (ppTaskOut != NULL)
 		*ppTaskOut = pTask;
 
@@ -8709,11 +8736,10 @@ int32_t cmdqCoreReleaseTask(struct TaskStruct *pTask)
 	int32_t thread = pTask->thread;
 	struct ThreadStruct *pThread = NULL;
 
-	CMDQ_MSG("<--TASK: cmdqCoreReleaseTask 0x%p\n", pTask);
+	CMDQ_MSG("<--TASK: %s 0x%p\n", __func__, pTask);
 
 	if (thread == CMDQ_INVALID_THREAD) {
-		CMDQ_ERR("cmdqCoreReleaseTask, thread is invalid (%d)\n",
-			 thread);
+		CMDQ_ERR("%s, thread is invalid (%d)\n", __func__, thread);
 		return -EFAULT;
 	}
 
@@ -8731,20 +8757,25 @@ int32_t cmdqCoreReleaseTask(struct TaskStruct *pTask)
 			/* a loop thread has only 1 task involved */
 			/* so we can release thread directly */
 			/* otherwise we need to connect remaining tasks */
-			WARN_ON(pThread->taskCount > 1);
+			if (pThread->taskCount > 1)
+				CMDQ_AEE("CMDQ",
+					"task count more than 1:%u\n",
+					pThread->taskCount);
 
 			/* suspend and reset the thread */
 			status = cmdq_core_suspend_HW_thread(thread, __LINE__);
-			WARN_ON(status < 0);
+			if (status < 0)
+				CMDQ_AEE("CMDQ",
+					"suspend HW thread failed status:%d\n",
+					status);
 
 			pThread->taskCount = 0;
 			cmdq_core_disable_HW_thread(thread);
 		} else {
-			/* TODO: we should check thread enabled or not before
-			 * resume it.
-			 */
-			status = cmdq_core_force_remove_task_from_thread(
-				pTask, thread);
+			/* TODO: we should check thread */
+			/* enabled or not before resume it. */
+			status = cmdq_core_force_remove_task_from_thread(pTask,
+				thread);
 			if (pThread->taskCount > 0)
 				cmdq_core_resume_HW_thread(thread);
 		}
@@ -8756,7 +8787,7 @@ int32_t cmdqCoreReleaseTask(struct TaskStruct *pTask)
 	cmdq_core_track_task_record(pTask, thread);
 	cmdq_core_release_thread(pTask);
 	cmdq_core_auto_release_task(pTask);
-	CMDQ_MSG("-->TASK: cmdqCoreReleaseTask 0x%p end\n", pTask);
+	CMDQ_MSG("-->TASK: %s 0x%p end\n", __func__, pTask);
 	return 0;
 }
 
@@ -8767,21 +8798,22 @@ int32_t cmdqCoreWaitAndReleaseTask(struct TaskStruct *pTask,
 }
 
 int32_t cmdqCoreWaitResultAndReleaseTask(struct TaskStruct *pTask,
-					 struct cmdqRegValueStruct *pResult,
-					 long timeout_jiffies)
+	struct cmdqRegValueStruct *pResult,
+	long timeout_jiffies)
 {
 	int32_t status;
 	int32_t thread;
 	int i;
 
 	if (pTask == NULL) {
-		CMDQ_ERR("cmdqCoreWaitAndReleaseTask err ptr=0x%p\n", pTask);
+		CMDQ_ERR("cmdqCoreWaitAndReleaseTask err ptr=0x%p\n",
+			pTask);
 		return -EFAULT;
 	}
 
 	if (pTask->taskState == TASK_STATE_IDLE) {
 		CMDQ_ERR("cmdqCoreWaitAndReleaseTask task=0x%p is IDLE\n",
-			 pTask);
+			pTask);
 		return -EFAULT;
 	}
 
@@ -8794,17 +8826,18 @@ int32_t cmdqCoreWaitResultAndReleaseTask(struct TaskStruct *pTask,
 
 	/*  */
 	/* retrieve result */
-	if (pResult && pResult->count) {
+	if (pResult && pResult->count &&
+		pResult->count <= CMDQ_MAX_DUMP_REG_COUNT) {
 		/* clear results */
 		memset(CMDQ_U32_PTR(pResult->regValues), 0,
 		       pResult->count *
-			       sizeof(CMDQ_U32_PTR(pResult->regValues)[0]));
+		       sizeof(CMDQ_U32_PTR(pResult->regValues)[0]));
 
 		mutex_lock(&gCmdqTaskMutex);
 		for (i = 0; i < pResult->count && i < pTask->regCount; ++i) {
 			/* fill results */
-			CMDQ_U32_PTR(pResult->regValues)
-			[i] = pTask->regResults[i];
+			CMDQ_U32_PTR(pResult->regValues)[i] =
+				pTask->regResults[i];
 		}
 		mutex_unlock(&gCmdqTaskMutex);
 	}
@@ -8812,7 +8845,7 @@ int32_t cmdqCoreWaitResultAndReleaseTask(struct TaskStruct *pTask,
 	cmdq_core_track_task_record(pTask, thread);
 	cmdq_core_release_thread(pTask);
 	cmdq_core_auto_release_task(pTask);
-	if (true == g_cmdq_consume_again) {
+	if (g_cmdq_consume_again == true) {
 		cmdq_core_add_consume_task();
 		g_cmdq_consume_again = false;
 	}
@@ -8840,50 +8873,54 @@ static void cmdq_core_auto_release_work(struct work_struct *workItem)
 		commandSize = pTask->commandSize;
 		pCmd = kzalloc(commandSize, GFP_KERNEL);
 		if (pCmd == NULL) {
-			/* allocate command backup buffer failed wil make dump
-			 * incomplete
-			 */
+			/* allocate command backup buffer */
+			/* failed wil make dump incomplete */
 			CMDQ_ERR("failed to alloc command buffer, size: %d\n",
-				 commandSize);
+				commandSize);
 		} else {
 			copy_ptr = pCmd;
-			list_for_each_entry(cmd_buffer, &pTask->cmd_buffer_list,
-					    listEntry) {
+			list_for_each_entry(cmd_buffer,
+				&pTask->cmd_buffer_list,
+				listEntry) {
 				memcpy(copy_ptr, cmd_buffer->pVABase,
-				       commandSize > CMDQ_CMD_BUFFER_SIZE
-					       ? CMDQ_CMD_BUFFER_SIZE
-					       : commandSize);
+					commandSize > CMDQ_CMD_BUFFER_SIZE ?
+					CMDQ_CMD_BUFFER_SIZE :
+					commandSize);
 				commandSize -= CMDQ_CMD_BUFFER_SIZE;
-				copy_ptr += (CMDQ_CMD_BUFFER_SIZE /
-					     sizeof(uint32_t));
+				copy_ptr +=
+					(CMDQ_CMD_BUFFER_SIZE /
+						sizeof(uint32_t));
 			}
 			commandSize = pTask->commandSize;
 		}
 
-		status = cmdqCoreWaitResultAndReleaseTask(
-			pTask, NULL, msecs_to_jiffies(CMDQ_DEFAULT_TIMEOUT_MS));
+		status = cmdqCoreWaitResultAndReleaseTask(pTask,
+					NULL,
+					msecs_to_jiffies
+					(CMDQ_DEFAULT_TIMEOUT_MS));
 
 		CMDQ_VERBOSE("[Auto Release] released pTask=%p, status=%d\n",
-			     pTask, status);
+			pTask, status);
 		CMDQ_PROF_MMP(cmdq_mmp_get_event()->autoRelease_done,
-			      MMProfileFlagPulse, ((unsigned long)pTask),
+			      MMPROFILE_FLAG_PULSE,
+			      ((unsigned long)pTask),
 			      current->pid);
 
 		/* Notify user */
 		if (finishCallback) {
-			CMDQ_VERBOSE(
-				"[Auto Release] call user callback %p with data 0x%08x\n",
-				finishCallback, userData);
+			CMDQ_VERBOSE("[Auto Release]callback %p data 0x%08x\n",
+				     finishCallback, userData);
 			if (finishCallback(userData) < 0) {
-				CMDQ_LOG(
-					"[DEBUG]user complains execution abnormal, dump command...\n");
-				CMDQ_LOG("======TASK 0x%p command (%d) START\n",
-					 pTask, commandSize);
+				CMDQ_LOG
+				    ("[DEBUG]user ret abnormal, dump cmd\n");
+				CMDQ_LOG("======TASK 0x%p command(%d) START\n",
+					pTask,
+					commandSize);
 				if (pCmd != NULL)
 					cmdqCoreDumpCommandMem(pCmd,
-							       commandSize);
+						commandSize);
 				CMDQ_LOG("======TASK 0x%p command END\n",
-					 pTask);
+					pTask);
 			}
 		}
 
@@ -8904,19 +8941,19 @@ int32_t cmdqCoreAutoReleaseTask(struct TaskStruct *pTask)
 		CMDQ_ERR("[Double INIT WORK] pTask is NULL");
 		return 0;
 	}
+
 	if (pTask->pCMDEnd == NULL || list_empty(&pTask->cmd_buffer_list)) {
 		/* Error occurs when Double INIT_WORK */
 		CMDQ_ERR("[Double INIT WORK] pTask(0x%p) is already released",
-			 pTask);
+			pTask);
 		return 0;
 	}
 
-	/* the work item is embeded in pTask already */
+	/* the work item is embedded in pTask already */
 	/* but we need to initialized it */
 	if (unlikely(atomic_inc_return(&pTask->useWorkQueue) != 1)) {
 		/* Error occurs when Double INIT_WORK */
-		CMDQ_ERR(
-			"[Double INIT WORK] useWorkQueue is already TRUE, pTask(%p)",
+		CMDQ_ERR("useWorkQueue is already TRUE, pTask(%p)",
 			pTask);
 		return -EFAULT;
 	}
@@ -8924,28 +8961,28 @@ int32_t cmdqCoreAutoReleaseTask(struct TaskStruct *pTask)
 	/* use work queue to release task */
 	INIT_WORK(&pTask->autoReleaseWork, cmdq_core_auto_release_work);
 
-	CMDQ_PROF_MMP(cmdq_mmp_get_event()->autoRelease_add, MMProfileFlagPulse,
-		      ((unsigned long)pTask), pTask->thread);
+	CMDQ_PROF_MMP(cmdq_mmp_get_event()->autoRelease_add,
+		MMPROFILE_FLAG_PULSE,
+		((unsigned long)pTask), pTask->thread);
 
 	/* Put auto release task to corresponded thread */
 	if (pTask->thread != CMDQ_INVALID_THREAD) {
 		queue_work(gCmdqContext.taskThreadAutoReleaseWQ[pTask->thread],
 			   &pTask->autoReleaseWork);
 	} else {
-		/* if task does not belong thread, use static dispatch thread at
-		 * first,
-		 */
+		/* if task does not belong thread, */
+		/* use static dispatch thread at first, */
 		/* otherwise, use global context workqueue */
 		is_secure = pTask->secData.is_secure;
 		threadNo = cmdq_get_func()->getThreadID(pTask->scenario,
-							is_secure);
+			is_secure);
 		if (threadNo != CMDQ_INVALID_THREAD) {
 			queue_work(
 				gCmdqContext.taskThreadAutoReleaseWQ[threadNo],
 				&pTask->autoReleaseWork);
 		} else {
 			queue_work(gCmdqContext.taskAutoReleaseWQ,
-				   &pTask->autoReleaseWork);
+				&pTask->autoReleaseWork);
 		}
 	}
 	return 0;
@@ -8957,13 +8994,14 @@ int32_t cmdqCoreSubmitTask(struct cmdqCommandStruct *pCommandDesc)
 	struct TaskStruct *pTask = NULL;
 
 	CMDQ_MSG("-->SUBMIT: SYNC cmd 0x%p begin\n",
-		 CMDQ_U32_PTR(pCommandDesc->pVABase));
+		CMDQ_U32_PTR(pCommandDesc->pVABase));
 	status = cmdqCoreSubmitTaskAsync(pCommandDesc, NULL, 0, &pTask);
 
 	if (status >= 0) {
-		status = cmdqCoreWaitResultAndReleaseTask(
-			pTask, &pCommandDesc->regValue,
-			msecs_to_jiffies(CMDQ_DEFAULT_TIMEOUT_MS));
+		status = cmdqCoreWaitResultAndReleaseTask(pTask,
+			&pCommandDesc->regValue,
+			msecs_to_jiffies
+			(CMDQ_DEFAULT_TIMEOUT_MS));
 		if (status < 0) {
 			/* error status print */
 			CMDQ_ERR("Task 0x%p wait fails\n", pTask);
@@ -8973,7 +9011,7 @@ int32_t cmdqCoreSubmitTask(struct cmdqCommandStruct *pCommandDesc)
 	}
 
 	CMDQ_MSG("<--SUBMIT: SYNC cmd 0x%p end\n",
-		 CMDQ_U32_PTR(pCommandDesc->pVABase));
+		CMDQ_U32_PTR(pCommandDesc->pVABase));
 	return status;
 }
 
@@ -9008,16 +9046,16 @@ void cmdq_core_release_task_by_file_node(void *file_node)
 	/* walk through active and waiting lists and release them */
 	mutex_lock(&gCmdqTaskMutex);
 
-	list_for_each(p, &gCmdqContext.taskActiveList)
-	{
+	list_for_each(p, &gCmdqContext.taskActiveList) {
 		pTask = list_entry(p, struct TaskStruct, listEntry);
 		if (pTask->taskState != TASK_STATE_IDLE &&
-		    pTask->privateData == file_node &&
-		    (cmdq_core_is_request_from_user_space(pTask->scenario))) {
-
-			CMDQ_LOG(
-				"[WARNING] ACTIVE task 0x%p release because file node 0x%p closed\n",
-				pTask, file_node);
+			pTask->privateData &&
+			CMDQ_TASK_PRIVATE(pTask)->node_private_data
+				== file_node &&
+			(cmdq_core_is_request_from_user_space(
+				pTask->scenario))) {
+			CMDQ_LOG("task 0x%p release asnode 0x%p closed\n",
+			     pTask, file_node);
 			cmdq_core_dump_task(pTask);
 
 			/* since we already inside mutex, */
@@ -9025,38 +9063,36 @@ void cmdq_core_release_task_by_file_node(void *file_node)
 			/* instead we change state to "KILLED" */
 			/* and arrange a auto-release. */
 			/* Note that these tasks may already issued to HW */
-			/* so there is a chance that following MPU/M4U violation
-			 */
-			/* may occur, if the user space process has destroyed.
-			 */
-			/* The ideal solution is to stop / cancel HW operation
-			 */
-			/* immediately, but we cannot do so due to SMI hang
-			 * risk.
-			 */
+			/* so there is a chance that */
+			/* following MPU/M4U violation */
+			/* may occur, if the user space */
+			/* process has destroyed. */
+			/* The ideal solution is to */
+			/*stop / cancel HW operation */
+			/* immediately, but we cannot do */
+			/* so due to SMI hang risk. */
 			cmdqCoreAutoReleaseTask(pTask);
 		}
 	}
-	list_for_each(p, &gCmdqContext.taskWaitList)
-	{
+	list_for_each(p, &gCmdqContext.taskWaitList) {
 		pTask = list_entry(p, struct TaskStruct, listEntry);
 		if (pTask->taskState == TASK_STATE_WAITING &&
-		    pTask->privateData == file_node &&
-		    (cmdq_core_is_request_from_user_space(pTask->scenario))) {
+			pTask->privateData &&
+			CMDQ_TASK_PRIVATE(pTask)->node_private_data
+				== file_node &&
+			(cmdq_core_is_request_from_user_space(
+				pTask->scenario))) {
 
-			CMDQ_LOG(
-				"[WARNING] WAITING task 0x%p release because file node 0x%p closed\n",
-				pTask, file_node);
+			CMDQ_LOG("task 0x%p release as node 0x%p closed\n",
+			     pTask, file_node);
 			cmdq_core_dump_task(pTask);
 
 			/* since we already inside mutex, */
-			/* and these WAITING tasks will not be consumed (acquire
-			 * thread / exec)
-			 */
+			/* and these WAITING tasks will not be */
+			/* consumed (acquire thread / exec) */
 			/* we can release them directly. */
-			/* note that we use unlocked version since we already
-			 * hold gCmdqTaskMutex.
-			 */
+			/* note that we use unlocked version since */
+			/* we already hold gCmdqTaskMutex. */
 			cmdq_core_release_task_unlocked(pTask);
 		}
 	}
@@ -9072,7 +9108,7 @@ unsigned long long cmdq_core_get_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID)
 	unsigned long long value2;
 	const uint32_t x = regID & 0x0F;
 
-	if (0 < (regID & 0x10)) {
+	if ((regID & 0x10) > 0) {
 		/* query address GPR(64bit), Px */
 		value1 = 0LL | CMDQ_REG_GET32(CMDQ_GPR_R32((2 * x)));
 		value2 = 0LL | CMDQ_REG_GET32(CMDQ_GPR_R32((2 * x + 1)));
@@ -9083,8 +9119,8 @@ unsigned long long cmdq_core_get_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID)
 	}
 
 	value = (0LL) | (value2 << 32) | (value1);
-	CMDQ_VERBOSE("get_GPR64(%x): 0x%llx(0x%llx, 0x%llx)\n", regID, value,
-		     value2, value1);
+	CMDQ_VERBOSE("get_GPR64(%x): 0x%llx(0x%llx, 0x%llx)\n",
+		regID, value, value2, value1);
 
 	return value;
 
@@ -9095,7 +9131,7 @@ unsigned long long cmdq_core_get_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID)
 }
 
 void cmdq_core_set_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID,
-			 const unsigned long long value)
+	const unsigned long long value)
 {
 #ifdef CMDQ_GPR_SUPPORT
 
@@ -9104,7 +9140,7 @@ void cmdq_core_set_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID,
 	const uint32_t x = regID & 0x0F;
 	unsigned long long result;
 
-	if (0 < (regID & 0x10)) {
+	if ((regID & 0x10) > 0) {
 		/* set address GPR(64bit), Px */
 		CMDQ_REG_SET32(CMDQ_GPR_R32((2 * x)), value1);
 		CMDQ_REG_SET32(CMDQ_GPR_R32((2 * x + 1)), value2);
@@ -9115,9 +9151,10 @@ void cmdq_core_set_GPR64(const enum CMDQ_DATA_REGISTER_ENUM regID,
 
 	result = 0LL | cmdq_core_get_GPR64(regID);
 	if (value != result) {
-		CMDQ_ERR(
-			"set_GPR64(%x) failed, value is 0x%llx, not value 0x%llx\n",
-			regID, result, value);
+		CMDQ_ERR("set_GPR64(%x) failed, value 0x%llx, not 0x%llx\n",
+			regID,
+			result,
+			value);
 	}
 #else
 	CMDQ_ERR("func:%s failed since CMDQ doesn't support GPR\n", __func__);
@@ -9149,19 +9186,21 @@ void cmdq_core_dump_dts_setting(void)
 	struct list_head *p = NULL;
 
 	CMDQ_LOG("[DTS] Prefetch Thread Count:%d\n",
-		 g_dts_setting.prefetch_thread_count);
+		g_dts_setting.prefetch_thread_count);
 	CMDQ_LOG("[DTS] Prefetch Size of Thread:\n");
-	for (index = 0; index < g_dts_setting.prefetch_thread_count &&
-			index < CMDQ_MAX_THREAD_COUNT;
-	     index++)
-		CMDQ_LOG("	Thread[%d]=%d\n", index,
-			 g_dts_setting.prefetch_size[index]);
+	for (index = 0;
+		index < g_dts_setting.prefetch_thread_count &&
+		index < CMDQ_MAX_THREAD_COUNT;
+		index++)
+		CMDQ_LOG("	Thread[%d]=%d\n",
+			index,
+			g_dts_setting.prefetch_size[index]);
 	CMDQ_LOG("[DTS] SRAM Sharing Config:\n");
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		CMDQ_LOG("	Engine=0x%016llx,, event=%d\n",
-			 pResource->engine, pResource->lockEvent);
+			pResource->engine,
+			pResource->lockEvent);
 	}
 }
 
@@ -9192,116 +9231,17 @@ int32_t cmdq_core_get_running_task_by_engine_unlock(uint64_t engineFlag,
 	if (thread != CMDQ_INVALID_THREAD) {
 		struct TaskStruct *pTask;
 		uint32_t insts[4];
-		uint32_t currPC =
-		  CMDQ_AREG_TO_PHYS(
-				CMDQ_REG_GET32(
-					CMDQ_THR_CURR_ADDR(thread)));
-
-		currPC =
-		  CMDQ_AREG_TO_PHYS(
-				CMDQ_REG_GET32(
-					CMDQ_THR_CURR_ADDR(thread)));
-		for (index = 0; index < cmdq_core_max_task_in_thread(thread);
-			index++) {
-			pTask = pThread[thread].pCurTask[index];
-			if (pTask == NULL
-				|| list_empty(&pTask->cmd_buffer_list))
-				continue;
-			if (cmdq_core_get_pc(pTask, thread, insts)) {
-				pTargetTask = pTask;
-				break;
-			}
-		}
-		if (!pTargetTask) {
-			uint32_t currPC =
-					CMDQ_AREG_TO_PHYS(
-					CMDQ_REG_GET32(
-					CMDQ_THR_CURR_ADDR(thread)));
-
-		CMDQ_LOG("cannot find pc (0x%08x) at thread (%d)\n"
-			, currPC, thread);
-			cmdq_core_dump_task_in_thread(thread,
-							false,
-							true,
-							false);
-		}
-	}
-
-	if (pTargetTask) {
-		uint32_t current_debug_str_len =
-					pTargetTask->userDebugStr ?
-			(uint32_t)strlen(pTargetTask->userDebugStr) : 0;
-		uint32_t debug_str_len =
-			userDebugStrLen < current_debug_str_len ?
-			userDebugStrLen : current_debug_str_len;
-		char *debug_str_buffer = p_out_task->userDebugStr;
-
-		/* copy content except pointers */
-		memcpy(p_out_task, pTargetTask,
-			sizeof(struct TaskStruct));
-		p_out_task->pCMDEnd = NULL;
-		p_out_task->regResults = NULL;
-		p_out_task->secStatus = NULL;
-		p_out_task->profileData = NULL;
-
-		if (debug_str_buffer) {
-			p_out_task->userDebugStr = debug_str_buffer;
-			if (debug_str_len)
-				strncpy(debug_str_buffer,
-					pTargetTask->userDebugStr,
-					debug_str_len);
-		}
-
-		/* mark success */
-		status = 0;
-	}
-
-	return status;
-}
-
-int32_t cmdq_core_get_running_task_by_engine(uint64_t engineFlag,
-					     uint32_t userDebugStrLen,
-					     struct TaskStruct *p_out_task)
-{
-	struct EngineStruct *pEngine;
-	struct ThreadStruct *pThread;
-	int32_t index;
-	int32_t thread = CMDQ_INVALID_THREAD;
-	unsigned long flags = 0;
-	int32_t status = -EFAULT;
-	struct TaskStruct *pTargetTask = NULL;
-
-	if (p_out_task == NULL)
-		return -EINVAL;
-
-	/* make sure context does not change during get and copy */
-	mutex_lock(&gCmdqTaskMutex);
-	spin_lock_irqsave(&gCmdqThreadLock, flags);
-
-	pEngine = gCmdqContext.engine;
-	pThread = gCmdqContext.thread;
-	for (index = 0; index < CMDQ_MAX_ENGINE_COUNT; index++) {
-		if (engineFlag & (1LL << index)) {
-			if (pEngine[index].userCount > 0) {
-				thread = pEngine[index].currOwner;
-				break;
-			}
-		}
-	}
-
-	if (thread != CMDQ_INVALID_THREAD) {
-		struct TaskStruct *pTask;
-		uint32_t insts[4];
 		uint32_t currPC = CMDQ_AREG_TO_PHYS(
 			CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
 
 		currPC = CMDQ_AREG_TO_PHYS(
 			CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
-		for (index = 0; index < cmdq_core_max_task_in_thread(thread);
-		     index++) {
+		for (index = 0;
+			index < cmdq_core_max_task_in_thread(thread);
+			index++) {
 			pTask = pThread[thread].pCurTask[index];
 			if (pTask == NULL ||
-			    list_empty(&pTask->cmd_buffer_list))
+				list_empty(&pTask->cmd_buffer_list))
 				continue;
 			if (cmdq_core_get_pc(pTask, thread, insts)) {
 				pTargetTask = pTask;
@@ -9309,29 +9249,23 @@ int32_t cmdq_core_get_running_task_by_engine(uint64_t engineFlag,
 			}
 		}
 		if (!pTargetTask) {
-			unsigned long flagsExec = 0;
 			uint32_t currPC = CMDQ_AREG_TO_PHYS(
 				CMDQ_REG_GET32(CMDQ_THR_CURR_ADDR(thread)));
 
 			CMDQ_LOG("cannot find pc (0x%08x) at thread (%d)\n",
-				 currPC, thread);
-			spin_lock_irqsave(&gCmdqExecLock, flagsExec);
-			cmdq_core_dump_task_in_thread(thread, false, true,
-						      false);
-			spin_unlock_irqrestore(&gCmdqExecLock, flagsExec);
+				currPC, thread);
+			cmdq_core_dump_task_in_thread(thread,
+				false, true, false);
 		}
 	}
 
-	spin_unlock_irqrestore(&gCmdqThreadLock, flags);
-
 	if (pTargetTask) {
-		uint32_t current_debug_str_len =
-			pTargetTask->userDebugStr
-				? (uint32_t)strlen(pTargetTask->userDebugStr)
-				: 0;
-		uint32_t debug_str_len = userDebugStrLen < current_debug_str_len
-						 ? userDebugStrLen
-						 : current_debug_str_len;
+		uint32_t current_debug_str_len = pTargetTask->userDebugStr ?
+			(uint32_t)strlen(pTargetTask->userDebugStr) : 0;
+		uint32_t debug_str_len =
+			userDebugStrLen < current_debug_str_len ?
+				userDebugStrLen :
+				current_debug_str_len;
 		char *debug_str_buffer = p_out_task->userDebugStr;
 
 		/* copy content except pointers */
@@ -9353,9 +9287,22 @@ int32_t cmdq_core_get_running_task_by_engine(uint64_t engineFlag,
 		status = 0;
 	}
 
-	mutex_unlock(&gCmdqTaskMutex);
-
 	return status;
+}
+
+int32_t cmdq_core_get_running_task_by_engine(uint64_t engineFlag,
+	uint32_t userDebugStrLen, struct TaskStruct *p_out_task)
+{
+	int32_t result = 0;
+	unsigned long flags = 0;
+
+	/* make sure context does not change during get and copy */
+	spin_lock_irqsave(&gCmdqExecLock, flags);
+	result = cmdq_core_get_running_task_by_engine_unlock(
+		engineFlag, userDebugStrLen, p_out_task);
+	spin_unlock_irqrestore(&gCmdqExecLock, flags);
+
+	return result;
 }
 
 int32_t cmdqCoreInitialize(void)
@@ -9366,9 +9313,6 @@ int32_t cmdqCoreInitialize(void)
 
 	atomic_set(&gCmdqThreadUsage, 0);
 	atomic_set(&gSMIThreadUsage, 0);
-
-	WARN_ON(atomic_read(&gCmdqThreadUsage) != 0);
-	WARN_ON(atomic_read(&gSMIThreadUsage) != 0);
 
 	for (index = 0; index < CMDQ_MAX_THREAD_COUNT; index++)
 		init_waitqueue_head(&gCmdWaitQueue[index]);
@@ -9383,7 +9327,8 @@ int32_t cmdqCoreInitialize(void)
 
 	/* Create task pool */
 	gCmdqContext.taskCache = kmem_cache_create(
-		CMDQ_DRIVER_DEVICE_NAME "_task", sizeof(struct TaskStruct),
+		CMDQ_DRIVER_DEVICE_NAME "_task",
+		sizeof(struct TaskStruct),
 		__alignof__(struct TaskStruct),
 		SLAB_POISON | SLAB_HWCACHE_ALIGN | SLAB_RED_ZONE,
 		&cmdq_core_task_ctor);
@@ -9393,7 +9338,7 @@ int32_t cmdqCoreInitialize(void)
 	INIT_LIST_HEAD(&gCmdqContext.taskWaitList);
 	INIT_LIST_HEAD(&gCmdqContext.resourceList);
 	INIT_WORK(&gCmdqContext.taskConsumeWaitQueueItem,
-		  cmdqCoreConsumeWaitQueueItem);
+		cmdqCoreConsumeWaitQueueItem);
 
 	/* Initialize writable address */
 	INIT_LIST_HEAD(&gCmdqContext.writeAddrList);
@@ -9401,7 +9346,8 @@ int32_t cmdqCoreInitialize(void)
 	/* Initialize work queue */
 	gCmdqContext.taskAutoReleaseWQ =
 		create_singlethread_workqueue("cmdq_auto_release");
-	gCmdqContext.taskConsumeWQ = create_singlethread_workqueue("cmdq_task");
+	gCmdqContext.taskConsumeWQ =
+		create_singlethread_workqueue("cmdq_task");
 	gCmdqContext.resourceCheckWQ =
 		create_singlethread_workqueue("cmdq_resource");
 	cmdq_core_init_thread_work_queue();
@@ -9411,8 +9357,7 @@ int32_t cmdqCoreInitialize(void)
 
 #ifdef CMDQ_DUMP_FIRSTERROR
 	/* Reset overall first error dump */
-	memset(&gCmdqFirstError, 0x0, sizeof(struct DumpFirstErrorStruct));
-	gCmdqFirstError.cmdqMaxSize = CMDQ_MAX_FIRSTERROR;
+	cmdq_core_reset_first_dump();
 #endif
 
 	/* pre-allocate free tasks */
@@ -9421,7 +9366,7 @@ int32_t cmdqCoreInitialize(void)
 		if (pTask) {
 			mutex_lock(&gCmdqTaskMutex);
 			list_add_tail(&(pTask->listEntry),
-				      &gCmdqContext.taskFreeList);
+				&gCmdqContext.taskFreeList);
 			mutex_unlock(&gCmdqTaskMutex);
 		}
 	}
@@ -9432,11 +9377,6 @@ int32_t cmdqCoreInitialize(void)
 	cmdq_sec_create_shared_memory(&(gCmdqContext.hSecSharedMem), PAGE_SIZE);
 #endif
 
-#if 0
-	/* cmdqCoreRegisterDebugRegDumpCB(testcase_regdump_begin,
-	 *		testcase_regdump_end);
-	 */
-#endif
 
 	/* Initialize MET for statistics */
 	/* note that we don't need to uninit it. */
@@ -9472,9 +9412,9 @@ int32_t cmdqCoreInitialize(void)
 		last_size_ragne *= 2;
 		g_cmdq_mem_records[index].alloc_range = last_size_ragne;
 	}
-	/* always assign last one to a large buffer size */
-	g_cmdq_mem_records[ARRAY_SIZE(g_cmdq_mem_records) - 1].alloc_range =
-		256 * 1024;
+	/* always assign last one as large buffer size */
+	g_cmdq_mem_records[
+		ARRAY_SIZE(g_cmdq_mem_records)-1].alloc_range = 256 * 1024;
 
 	return 0;
 }
@@ -9485,10 +9425,11 @@ int32_t cmdqCoreLateInitialize(void)
 	int32_t status = 0;
 	struct task_struct *open_th =
 #ifndef CONFIG_MTK_CMDQ_TAB
-		kthread_run(cmdq_sec_init_allocate_resource_thread, NULL,
-			    "cmdq_WSM_init");
+	kthread_run(cmdq_sec_init_allocate_resource_thread,
+		NULL,
+		"cmdq_WSM_init");
 #else
-		kthread_run(cmdq_sec_init_secure_path, NULL, "cmdq_WSM_init");
+	kthread_run(cmdq_sec_init_secure_path, NULL, "cmdq_WSM_init");
 #endif
 	if (IS_ERR(open_th)) {
 		CMDQ_LOG("%s, init kthread_run failed!\n", __func__);
@@ -9503,13 +9444,14 @@ void cmdqCoreDeInitialize(void)
 	struct TaskStruct *pTask = NULL;
 	struct list_head *p;
 	int index;
-	struct list_head *lists[] = {&gCmdqContext.taskFreeList,
-				     &gCmdqContext.taskActiveList,
-				     &gCmdqContext.taskWaitList};
+	struct list_head *lists[] = {
+		&gCmdqContext.taskFreeList,
+		&gCmdqContext.taskActiveList,
+		&gCmdqContext.taskWaitList
+	};
 
-	/* directly destroy the auto release WQ since we're going to release
-	 * tasks anyway.
-	 */
+	/* directly destroy the auto release */
+	/* WQ since we're going to release tasks anyway. */
 	destroy_workqueue(gCmdqContext.taskAutoReleaseWQ);
 	gCmdqContext.taskAutoReleaseWQ = NULL;
 
@@ -9522,9 +9464,8 @@ void cmdqCoreDeInitialize(void)
 	cmdq_core_destroy_thread_work_queue();
 
 	/* release all tasks in both list */
-	for (index = 0; index < (ARRAY_SIZE(lists)); ++index) {
-		list_for_each(p, lists[index])
-		{
+	for (index = 0; index < ARRAY_SIZE(lists); ++index) {
+		list_for_each(p, lists[index]) {
 			mutex_lock(&gCmdqTaskMutex);
 
 			pTask = list_entry(p, struct TaskStruct, listEntry);
@@ -9567,12 +9508,19 @@ int cmdqCoreAllocWriteAddress(uint32_t count, dma_addr_t *paStart)
 		}
 		*paStart = 0;
 
+		if (!count || count > CMDQ_MAX_WRITE_ADDR_COUNT) {
+			CMDQ_ERR("invalid alloc write addr count:%u max:%u\n",
+				count, (u32)CMDQ_MAX_WRITE_ADDR_COUNT);
+			status = -EINVAL;
+			break;
+		}
+
 		CMDQ_VERBOSE("ALLOC: line %d\n", __LINE__);
 
 		pWriteAddr = kzalloc(sizeof(struct WriteAddrStruct),
 			GFP_KERNEL);
 		if (pWriteAddr == NULL) {
-			CMDQ_ERR("failed to alloc struct WriteAddrStruct\n");
+			CMDQ_ERR("failed to alloc WriteAddrStruct\n");
 			status = -ENOMEM;
 			break;
 		}
@@ -9581,9 +9529,10 @@ int cmdqCoreAllocWriteAddress(uint32_t count, dma_addr_t *paStart)
 		CMDQ_VERBOSE("ALLOC: line %d\n", __LINE__);
 
 		pWriteAddr->count = count;
-		pWriteAddr->va = cmdq_core_alloc_hw_buffer(
-			cmdq_dev_get(), count * sizeof(uint32_t),
-			&(pWriteAddr->pa), GFP_KERNEL);
+		pWriteAddr->va = cmdq_core_alloc_hw_buffer(cmdq_dev_get(),
+			count * sizeof(uint32_t),
+			&(pWriteAddr->pa),
+			GFP_KERNEL);
 		if (current)
 			pWriteAddr->user = current->pid;
 
@@ -9599,12 +9548,12 @@ int cmdqCoreAllocWriteAddress(uint32_t count, dma_addr_t *paStart)
 
 		/* clear buffer content */
 		do {
-			uint32_t *pInt = (uint32_t *)pWriteAddr->va;
+			uint32_t *pInt = (uint32_t *) pWriteAddr->va;
 			int i = 0;
 
 			for (i = 0; i < count; ++i) {
 				*(pInt + i) = 0xcdcdabab;
-				/* add comment for smp_mb() coding style*/
+				/* make sure instructions are really in DRAM */
 				mb();
 				/* make sure instructions are really in DRAM */
 				smp_mb();
@@ -9616,7 +9565,7 @@ int cmdqCoreAllocWriteAddress(uint32_t count, dma_addr_t *paStart)
 
 		spin_lock_irqsave(&gCmdqWriteAddrLock, flagsWriteAddr);
 		list_add_tail(&(pWriteAddr->list_node),
-			      &gCmdqContext.writeAddrList);
+			&gCmdqContext.writeAddrList);
 		spin_unlock_irqrestore(&gCmdqWriteAddrLock, flagsWriteAddr);
 
 		status = 0;
@@ -9626,8 +9575,7 @@ int cmdqCoreAllocWriteAddress(uint32_t count, dma_addr_t *paStart)
 	if (status != 0) {
 		/* release resources */
 		if (pWriteAddr && pWriteAddr->va) {
-			cmdq_core_free_hw_buffer(
-				cmdq_dev_get(),
+			cmdq_core_free_hw_buffer(cmdq_dev_get(),
 				sizeof(uint32_t) * pWriteAddr->count,
 				pWriteAddr->va, pWriteAddr->pa);
 			memset(pWriteAddr, 0, sizeof(struct WriteAddrStruct));
@@ -9652,8 +9600,7 @@ uint32_t cmdqCoreReadWriteAddress(dma_addr_t pa)
 
 	/* search for the entry */
 	spin_lock_irqsave(&gCmdqWriteAddrLock, flagsWriteAddr);
-	list_for_each(p, &gCmdqContext.writeAddrList)
-	{
+	list_for_each(p, &gCmdqContext.writeAddrList) {
 		pWriteAddr = list_entry(p, struct WriteAddrStruct, list_node);
 		if (pWriteAddr == NULL)
 			continue;
@@ -9661,16 +9608,18 @@ uint32_t cmdqCoreReadWriteAddress(dma_addr_t pa)
 		offset = pa - pWriteAddr->pa;
 
 		if (offset >= 0 &&
-		    (offset / sizeof(uint32_t)) < pWriteAddr->count) {
-			CMDQ_VERBOSE(
-				"cmdqCoreReadWriteAddress() input:%pa, got offset=%d va=%p pa_start=%pa\n",
-				&pa, offset, (pWriteAddr->va + offset),
-				&(pWriteAddr->pa));
-			value = *(
-				(uint32_t *)(pWriteAddr->va + offset));
-			CMDQ_VERBOSE(
-				"cmdqCoreReadWriteAddress() found offset=%d va=%p value=0x%08x\n",
-				offset, (pWriteAddr->va + offset), value);
+			(offset / sizeof(uint32_t)) < pWriteAddr->count) {
+			CMDQ_VERBOSE
+			("%s() input:%p, offset=%d va=%p pa_start=%pa\n",
+			    __func__,
+			    &pa, offset,
+			    (pWriteAddr->va + offset),
+			    &(pWriteAddr->pa));
+			value = *((uint32_t *)(pWriteAddr->va + offset));
+			CMDQ_VERBOSE
+			    ("%s() found offset=%d va=%p value=0x%08x\n",
+			    __func__,
+			     offset, (pWriteAddr->va + offset), value);
 			break;
 		}
 	}
@@ -9691,28 +9640,23 @@ uint32_t cmdqCoreWriteWriteAddress(dma_addr_t pa, uint32_t value)
 
 	/* search for the entry */
 	spin_lock_irqsave(&gCmdqWriteAddrLock, flagsWriteAddr);
-	list_for_each(p, &gCmdqContext.writeAddrList)
-	{
+	list_for_each(p, &gCmdqContext.writeAddrList) {
 		pWriteAddr = list_entry(p, struct WriteAddrStruct, list_node);
 		if (pWriteAddr == NULL)
 			continue;
 
 		offset = pa - pWriteAddr->pa;
 
-		/* note it is 64 bit length for uint32_t variable in 64 bit
-		 * kernel
-		 */
-		/* use sizeof(u_log) to check valid offset range */
 		if (offset >= 0 &&
-		    (offset / sizeof(unsigned long)) < pWriteAddr->count) {
-			cmdq_core_longstring_init(longMsg, &msgOffset,
-						  &msgMAXSize);
-			cmdqCoreLongString(
-				false, longMsg, &msgOffset, &msgMAXSize,
-				"cmdqCoreWriteWriteAddress() input:0x%pa,",
-				&pa);
-			cmdqCoreLongString(
-				false, longMsg, &msgOffset, &msgMAXSize,
+			(offset / sizeof(uint32_t)) < pWriteAddr->count) {
+			cmdq_core_longstring_init(longMsg,
+				&msgOffset, &msgMAXSize);
+			cmdqCoreLongString(false, longMsg,
+				&msgOffset, &msgMAXSize,
+				"%s() input:0x%pa,",
+				__func__, &pa);
+			cmdqCoreLongString(false, longMsg,
+				&msgOffset, &msgMAXSize,
 				" got offset=%d va=%p pa_start=0x%pa, value=0x%08x\n",
 				offset, (pWriteAddr->va + offset),
 				&pWriteAddr->pa, value);
@@ -9721,8 +9665,7 @@ uint32_t cmdqCoreWriteWriteAddress(dma_addr_t pa, uint32_t value)
 				CMDQ_VERBOSE("%s", longMsg);
 			}
 
-			*((uint32_t *)(pWriteAddr->va + offset)) =
-				value;
+			*((uint32_t *)(pWriteAddr->va + offset)) = value;
 			break;
 		}
 	}
@@ -9730,6 +9673,7 @@ uint32_t cmdqCoreWriteWriteAddress(dma_addr_t pa, uint32_t value)
 
 	return value;
 }
+
 
 int cmdqCoreFreeWriteAddress(dma_addr_t paStart)
 {
@@ -9752,14 +9696,12 @@ int cmdqCoreFreeWriteAddress(dma_addr_t paStart)
 	}
 	spin_unlock_irqrestore(&gCmdqWriteAddrLock, flagsWriteAddr);
 
-	/* when list is not empty, we always get a entry even we don't found a
-	 * valid entry
-	 */
+	/* when list is not empty, we always get a entry */
+	/* even we don't found a valid entry */
 	/* use foundEntry to confirm search result */
-	if (false == foundEntry) {
-		CMDQ_ERR(
-			"cmdqCoreFreeWriteAddress() no matching entry, paStart:%pa\n",
-			&paStart);
+	if (foundEntry == false) {
+		CMDQ_ERR("%s() no matching entry, paStart:%pa\n",
+			__func__, &paStart);
 		return -EINVAL;
 	}
 
@@ -9777,20 +9719,20 @@ int cmdqCoreFreeWriteAddress(dma_addr_t paStart)
 	return 0;
 }
 
-int32_t cmdqCoreDebugRegDumpBegin(uint32_t taskID, uint32_t *regCount,
-				  uint32_t **regAddress)
+int32_t cmdqCoreDebugRegDumpBegin(uint32_t taskID,
+	uint32_t *regCount, uint32_t **regAddress)
 {
 	if (gCmdqDebugCallback.beginDebugRegDump == NULL) {
 		CMDQ_ERR("beginDebugRegDump not registered\n");
 		return -EFAULT;
 	}
 
-	return gCmdqDebugCallback.beginDebugRegDump(taskID, regCount,
-						    regAddress);
+	return gCmdqDebugCallback.beginDebugRegDump(taskID,
+		regCount, regAddress);
 }
 
-int32_t cmdqCoreDebugRegDumpEnd(uint32_t taskID, uint32_t regCount,
-				uint32_t *regValues)
+int32_t cmdqCoreDebugRegDumpEnd(uint32_t taskID,
+	uint32_t regCount, uint32_t *regValues)
 {
 	if (gCmdqDebugCallback.endDebugRegDump == NULL) {
 		CMDQ_ERR("endDebugRegDump not registered\n");
@@ -9818,17 +9760,15 @@ int32_t cmdq_core_get_log_level(void)
 
 bool cmdq_core_should_print_msg(void)
 {
-	bool logLevel =
-		(gCmdqContext.logLevel & (1 << CMDQ_LOG_LEVEL_MSG)) ? (1) : (0);
+	bool logLevel = (gCmdqContext.logLevel &
+		(1 << CMDQ_LOG_LEVEL_MSG)) ? (1) : (0);
 	return logLevel;
 }
 
 bool cmdq_core_should_full_error(void)
 {
-	bool logLevel =
-		(gCmdqContext.logLevel & (1 << CMDQ_LOG_LEVEL_FULL_ERROR))
-			? (1)
-			: (0);
+	bool logLevel = (gCmdqContext.logLevel &
+		(1 << CMDQ_LOG_LEVEL_FULL_ERROR)) ? (1) : (0);
 	return logLevel;
 }
 
@@ -9844,15 +9784,19 @@ void cmdq_core_longstring_init(char *buf, uint32_t *offset, int32_t *maxSize)
 	*maxSize = CMDQ_LONGSTRING_MAX - 1;
 }
 
-void cmdqCoreLongString(bool forceLog, char *buf, uint32_t *offset,
-			int32_t *maxSize, const char *string, ...)
+void cmdqCoreLongString(bool forceLog,
+	char *buf,
+	uint32_t *offset,
+	int32_t *maxSize,
+	const char *string, ...)
 {
 	int msgLen;
 	va_list argptr;
 	char *pBuffer;
 
-	if ((false == forceLog) && (false == cmdq_core_should_print_msg()) &&
-	    (*maxSize <= 0))
+	if ((forceLog == false) &&
+		(cmdq_core_should_print_msg() == false) &&
+		(*maxSize <= 0))
 		return;
 
 	va_start(argptr, string);
@@ -9868,14 +9812,16 @@ void cmdqCoreLongString(bool forceLog, char *buf, uint32_t *offset,
 void cmdq_core_turnon_first_dump(const struct TaskStruct *pTask)
 {
 #ifdef CMDQ_DUMP_FIRSTERROR
-	if (gCmdqFirstError.cmdqCount != 0 || NULL == pTask)
+	if (gCmdqFirstError.cmdqCount != 0 || pTask == NULL)
 		return;
 
 	gCmdqFirstError.flag = true;
 	/* save kernel time, pid, and caller name */
 	gCmdqFirstError.callerPid = pTask->callerPid;
-	snprintf(gCmdqFirstError.callerName, TASK_COMM_LEN, "%s",
-		 pTask->callerName);
+	snprintf(gCmdqFirstError.callerName,
+		TASK_COMM_LEN,
+		"%s",
+		pTask->callerName);
 	gCmdqFirstError.savetime = sched_clock();
 	do_gettimeofday(&gCmdqFirstError.savetv);
 #endif
@@ -9888,6 +9834,15 @@ void cmdq_core_turnoff_first_dump(void)
 #endif
 }
 
+void cmdq_core_reset_first_dump(void)
+{
+#ifdef CMDQ_DUMP_FIRSTERROR
+	memset(&gCmdqFirstError, 0, sizeof(gCmdqFirstError));
+	gCmdqFirstError.cmdqMaxSize = CMDQ_MAX_FIRSTERROR;
+	gCmdqContext.errNum = 0;
+#endif
+}
+
 int32_t cmdq_core_save_first_dump(const char *string, ...)
 {
 #ifdef CMDQ_DUMP_FIRSTERROR
@@ -9895,19 +9850,21 @@ int32_t cmdq_core_save_first_dump(const char *string, ...)
 	va_list argptr;
 	char *pBuffer;
 
-	if (false == gCmdqFirstError.flag)
+	if (gCmdqFirstError.flag == false)
 		return -EFAULT;
 
 	va_start(argptr, string);
 	pBuffer = gCmdqFirstError.cmdqString + gCmdqFirstError.cmdqCount;
-	logLen =
-		vsnprintf(pBuffer, gCmdqFirstError.cmdqMaxSize, string, argptr);
+	logLen = vsnprintf(pBuffer,
+		gCmdqFirstError.cmdqMaxSize,
+		string,
+		argptr);
 	gCmdqFirstError.cmdqMaxSize -= logLen;
 	gCmdqFirstError.cmdqCount += logLen;
 
 	if (gCmdqFirstError.cmdqMaxSize <= 0) {
 		gCmdqFirstError.flag = false;
-		pr_debug("[CMDQ][ERR] Error0 dump saving buffer is full\n");
+		CMDQ_ERR("[CMDQ][ERR] Error0 dump saving buffer is full\n");
 	}
 	va_end(argptr);
 	return 0;
@@ -9918,8 +9875,9 @@ int32_t cmdq_core_save_first_dump(const char *string, ...)
 
 #ifdef CMDQ_DUMP_FIRSTERROR
 void cmdq_core_hex_dump_to_buffer(const void *buf, size_t len, int rowsize,
-				  int groupsize, char *linebuf,
-				  size_t linebuflen)
+	int groupsize,
+	char *linebuf,
+	size_t linebuflen)
 {
 	const u8 *ptr = buf;
 	u8 ch;
@@ -9930,13 +9888,13 @@ void cmdq_core_hex_dump_to_buffer(const void *buf, size_t len, int rowsize,
 
 	if (!len)
 		goto nil;
-	if (len > rowsize) /* limit to one line at a time */
+	if (len > rowsize)	/* limit to one line at a time */
 		len = rowsize;
-	if ((len % groupsize) != 0) /* no mixed size output */
+	if ((len % groupsize) != 0)	/* no mixed size output */
 		groupsize = 1;
 
 	switch (groupsize) {
-	case 8: {
+	case 8:{
 		const u64 *ptr8 = buf;
 		int ngroups = len / groupsize;
 
@@ -9947,23 +9905,26 @@ void cmdq_core_hex_dump_to_buffer(const void *buf, size_t len, int rowsize,
 		break;
 	}
 
-	case 4: {
+	case 4:{
 		const u32 *ptr4 = buf;
 		int ngroups = len / groupsize;
 
 		for (j = 0; j < ngroups; j++)
 			lx += scnprintf(linebuf + lx, linebuflen - lx,
-					"%s%8.8x", j ? " " : "", *(ptr4 + j));
+					"%s%8.8x", j ? " " : "",
+					*(ptr4 + j));
 		break;
 	}
 
-	case 2: {
+	case 2:{
 		const u16 *ptr2 = buf;
 		int ngroups = len / groupsize;
 
 		for (j = 0; j < ngroups; j++)
 			lx += scnprintf(linebuf + lx, linebuflen - lx,
-					"%s%4.4x", j ? " " : "", *(ptr2 + j));
+					"%s%4.4x",
+					j ? " " : "",
+					*(ptr2 + j));
 		break;
 	}
 
@@ -9983,8 +9944,11 @@ nil:
 }
 #endif
 
-void cmdq_core_save_hex_first_dump(const char *prefix_str, int rowsize,
-				   int groupsize, const void *buf, size_t len)
+void cmdq_core_save_hex_first_dump(const char *prefix_str,
+	int rowsize,
+	int groupsize,
+	const void *buf,
+	size_t len)
 {
 #ifdef CMDQ_DUMP_FIRSTERROR
 	const u8 *ptr = buf;
@@ -9993,7 +9957,7 @@ void cmdq_core_save_hex_first_dump(const char *prefix_str, int rowsize,
 	int logLen;
 	char *pBuffer;
 
-	if (false == gCmdqFirstError.flag)
+	if (gCmdqFirstError.flag == false)
 		return;
 
 	if (rowsize != 16 && rowsize != 32)
@@ -10003,20 +9967,22 @@ void cmdq_core_save_hex_first_dump(const char *prefix_str, int rowsize,
 		linelen = min(remaining, rowsize);
 		remaining -= rowsize;
 
-		cmdq_core_hex_dump_to_buffer(ptr + i, linelen, rowsize,
-					     groupsize, linebuf,
-					     sizeof(linebuf));
+		cmdq_core_hex_dump_to_buffer(ptr + i,
+			linelen, rowsize, groupsize,
+			linebuf, sizeof(linebuf));
 
-		pBuffer =
-			gCmdqFirstError.cmdqString + gCmdqFirstError.cmdqCount;
-		logLen = snprintf(pBuffer, gCmdqFirstError.cmdqMaxSize,
-				  "%s%p: %s\n", prefix_str, ptr + i, linebuf);
+		pBuffer = gCmdqFirstError.cmdqString +
+			gCmdqFirstError.cmdqCount;
+		logLen = snprintf(pBuffer,
+			gCmdqFirstError.cmdqMaxSize,
+			"%s%p: %s\n",
+			prefix_str, ptr + i, linebuf);
 		gCmdqFirstError.cmdqMaxSize -= logLen;
 		gCmdqFirstError.cmdqCount += logLen;
 
 		if (gCmdqFirstError.cmdqMaxSize <= 0) {
 			gCmdqFirstError.flag = false;
-			pr_debug("[CMDQ][ERR] Error0 dump saving buffer is full\n");
+			CMDQ_ERR("Error0 dump saving buffer is full\n");
 		}
 	}
 #endif
@@ -10031,56 +9997,54 @@ void cmdqCoreLockResource(uint64_t engineFlag, bool fromNotify)
 	if (cmdq_core_is_feature_off(CMDQ_FEATURE_SRAM_SHARE))
 		return;
 
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
-		if (engineFlag & pResource->engine) {
-			mutex_lock(&gCmdqResourceMutex);
-			/* find matched engine */
-			if (fromNotify)
-				pResource->notify = sched_clock();
-			else
-				pResource->lock = sched_clock();
+		if (!(engineFlag & pResource->engine))
+			continue;
 
-			if (!pResource->used) {
-				/* First time used */
-				int32_t status;
+		mutex_lock(&gCmdqResourceMutex);
+		/* find matched engine */
+		if (fromNotify)
+			pResource->notify = sched_clock();
+		else
+			pResource->lock = sched_clock();
 
-				CMDQ_MSG(
-					"[Res] Lock resource with engine: 0x%016llx, fromNotify:%d\n",
-					engineFlag, fromNotify);
+		if (!pResource->used) {
+			/* First time used */
+			int32_t status;
 
-				pResource->used = true;
-				CMDQ_MSG("[Res] Callback to release\n");
-				if (pResource->releaseCB == NULL) {
-					CMDQ_LOG(
-						"[Res]: release CB func is NULL, event:%d\n",
-						pResource->lockEvent);
-				} else {
-					/* release mutex before callback */
-					mutex_unlock(&gCmdqResourceMutex);
-					status = pResource->releaseCB(
-						pResource->lockEvent);
-					mutex_lock(&gCmdqResourceMutex);
+			CMDQ_MSG("[Res]Lock eng: 0x%016llx, fromNotify:%d\n",
+				engineFlag, fromNotify);
 
-					if (status < 0) {
-						/* Error status print */
-						CMDQ_ERR(
-							"[Res]: release CB (%d) return fail:%d\n",
-							pResource->lockEvent,
-							status);
-					}
-				}
+			pResource->used = true;
+			CMDQ_MSG("[Res] Callback to release\n");
+			if (pResource->releaseCB == NULL) {
+				CMDQ_LOG("[Res]: release CB NULL, event:%d\n",
+					pResource->lockEvent);
 			} else {
-				/* Cancel previous delay task if existed */
-				if (pResource->delaying) {
-					pResource->delaying = false;
-					cancel_delayed_work(
-						&pResource->delayCheckWork);
+				CmdqResourceReleaseCB cb_func =
+					pResource->releaseCB;
+
+				/* release mutex before callback */
+				mutex_unlock(&gCmdqResourceMutex);
+				status = cb_func(pResource->lockEvent);
+				mutex_lock(&gCmdqResourceMutex);
+
+				if (status < 0) {
+					/* Error status print */
+					CMDQ_ERR("release CB (%d) fail:%d\n",
+						pResource->lockEvent, status);
 				}
 			}
-			mutex_unlock(&gCmdqResourceMutex);
+		} else {
+			/* Cancel previous delay task if existed */
+			if (pResource->delaying) {
+				pResource->delaying = false;
+				cancel_delayed_work(
+					&pResource->delayCheckWork);
+			}
 		}
+		mutex_unlock(&gCmdqResourceMutex);
 	}
 }
 
@@ -10094,16 +10058,14 @@ bool cmdqCoreAcquireResource(enum CMDQ_EVENT_ENUM resourceEvent)
 		return result;
 
 	CMDQ_MSG("[Res] Acquire resource with event: %d\n", resourceEvent);
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		if (resourceEvent == pResource->lockEvent) {
 			mutex_lock(&gCmdqResourceMutex);
 			/* find matched resource */
 			result = !pResource->used;
 			if (result) {
-				CMDQ_MSG(
-					"[Res] Acquire successfully, event: %d\n",
+				CMDQ_MSG("[Res] Acquire success, event: %d\n",
 					resourceEvent);
 				cmdqCoreClearEvent(resourceEvent);
 				pResource->acquire = sched_clock();
@@ -10125,8 +10087,7 @@ void cmdqCoreReleaseResource(enum CMDQ_EVENT_ENUM resourceEvent)
 		return;
 
 	CMDQ_MSG("[Res] Release resource with event: %d\n", resourceEvent);
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		if (resourceEvent == pResource->lockEvent) {
 			mutex_lock(&gCmdqResourceMutex);
@@ -10140,15 +10101,14 @@ void cmdqCoreReleaseResource(enum CMDQ_EVENT_ENUM resourceEvent)
 }
 
 void cmdqCoreSetResourceCallback(enum CMDQ_EVENT_ENUM resourceEvent,
-				 CmdqResourceAvailableCB resourceAvailable,
-				 CmdqResourceReleaseCB resourceRelease)
+	CmdqResourceAvailableCB resourceAvailable,
+	CmdqResourceReleaseCB resourceRelease)
 {
 	struct ResourceUnitStruct *pResource = NULL;
 	struct list_head *p = NULL;
 
 	CMDQ_MSG("[Res] Set resource callback with event: %d\n", resourceEvent);
-	list_for_each(p, &gCmdqContext.resourceList)
-	{
+	list_for_each(p, &gCmdqContext.resourceList) {
 		pResource = list_entry(p, struct ResourceUnitStruct, listEntry);
 		if (resourceEvent == pResource->lockEvent) {
 			CMDQ_MSG("[Res] Set resource callback ok!\n");
@@ -10167,27 +10127,29 @@ void cmdq_core_dump_feature(void)
 {
 	int index;
 	static const char *const FEATURE_STRING[] = {
-		FOREACH_FEATURE(GENERATE_STRING)};
+		FOREACH_FEATURE(GENERATE_STRING)
+	};
 
 	/* dump all feature status */
 	for (index = 0; index < CMDQ_FEATURE_TYPE_MAX; index++) {
-		CMDQ_LOG("[Feature] %02d	%s\t\t%d\n", index,
-			 FEATURE_STRING[index], cmdq_core_get_feature(index));
+		CMDQ_LOG("[Feature] %02d	%s\t\t%d\n",
+			index, FEATURE_STRING[index],
+			cmdq_core_get_feature(index));
 	}
 }
 
 void cmdq_core_set_feature(enum CMDQ_FEATURE_TYPE_ENUM featureOption,
-	uint32_t value)
+		uint32_t value)
 {
 	if (atomic_read(&gCmdqThreadUsage) == 0)
 		CMDQ_ERR("[FO] Try to set feature (%d) while running!\n",
-			 featureOption);
+			featureOption);
 
 	if (featureOption >= CMDQ_FEATURE_TYPE_MAX) {
 		CMDQ_ERR("[FO] Set feature invalid: %d\n", featureOption);
 	} else {
-		CMDQ_LOG("[FO] Set feature: %d, with value:%d\n", featureOption,
-			 value);
+		CMDQ_LOG("[FO] Set feature: %d, with value:%d\n",
+			featureOption, value);
 		gCmdqContext.features[featureOption] = value;
 	}
 }
@@ -10210,3 +10172,14 @@ struct ContextStruct *cmdq_core_get_cmdqcontext(void)
 {
 	return &gCmdqContext;
 }
+
+struct StressContextStruct *cmdq_core_get_stress_context(void)
+{
+	return &gStressContext;
+}
+
+void cmdq_core_clean_stress_context(void)
+{
+	memset(&gStressContext, 0, sizeof(gStressContext));
+}
+

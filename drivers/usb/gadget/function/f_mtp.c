@@ -1,18 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Gadget Function Driver for MTP
- *
- * Copyright (C) 2010 Google, Inc.
- * Author: Mike Lockwood <lockwood@android.com>
- *
- * This software is licensed under the terms of the GNU General Public
- * License version 2, as published by the Free Software Foundation, and
- * may be copied, distributed, and modified under those terms.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 /* #define DEBUG */
@@ -35,15 +23,13 @@
 #include <linux/usb.h>
 #include <linux/usb_usual.h>
 #include <linux/usb/ch9.h>
-#include <linux/usb/f_mtp.h>
+#include "f_mtp.h"
 #include <linux/configfs.h>
 #include <linux/usb/composite.h>
 
 #include "configfs.h"
-#ifdef CONFIG_MEDIATEK_SOLUTION
 #include "usb_boost.h"
-//#include "aee.h"
-#endif
+
 
 #define MTP_BULK_BUFFER_SIZE       16384
 #define INTR_BUFFER_SIZE           28
@@ -62,7 +48,7 @@
 
 /* number of tx and rx requests to allocate */
 #define TX_REQ_MAX 4
-#define RX_REQ_MAX 2
+#define RX_REQ_MAX 4
 #define INTR_REQ_MAX 5
 
 /* ID for Microsoft MTP OS String */
@@ -245,7 +231,7 @@ struct mtp_dev {
 	struct file *xfer_file;
 	loff_t xfer_file_offset;
 	int64_t xfer_file_length;
-	unsigned xfer_send_header;
+	unsigned int xfer_send_header;
 	uint16_t xfer_command;
 	uint32_t xfer_transaction_id;
 	int xfer_result;
@@ -258,9 +244,9 @@ static struct usb_interface_descriptor mtp_interface_desc = {
 	.bDescriptorType        = USB_DT_INTERFACE,
 	.bInterfaceNumber       = 0,
 	.bNumEndpoints          = 3,
-	.bInterfaceClass        = USB_CLASS_VENDOR_SPEC,
-	.bInterfaceSubClass     = USB_SUBCLASS_VENDOR_SPEC,
-	.bInterfaceProtocol     = 0,
+	.bInterfaceClass        = USB_CLASS_STILL_IMAGE,
+	.bInterfaceSubClass     = 1,
+	.bInterfaceProtocol     = 1,
 };
 
 static struct usb_interface_descriptor ptp_interface_desc = {
@@ -278,7 +264,7 @@ static struct usb_endpoint_descriptor mtp_ss_in_desc = {
 	.bDescriptorType        = USB_DT_ENDPOINT,
 	.bEndpointAddress       = USB_DIR_IN,
 	.bmAttributes           = USB_ENDPOINT_XFER_BULK,
-	.wMaxPacketSize         = __constant_cpu_to_le16(1024),
+	.wMaxPacketSize         = cpu_to_le16(1024),
 };
 
 static struct usb_ss_ep_comp_descriptor mtp_ss_in_comp_desc = {
@@ -292,7 +278,7 @@ static struct usb_endpoint_descriptor mtp_ss_out_desc = {
 	.bDescriptorType        = USB_DT_ENDPOINT,
 	.bEndpointAddress       = USB_DIR_OUT,
 	.bmAttributes           = USB_ENDPOINT_XFER_BULK,
-	.wMaxPacketSize         = __constant_cpu_to_le16(1024),
+	.wMaxPacketSize         = cpu_to_le16(1024),
 };
 
 static struct usb_ss_ep_comp_descriptor mtp_ss_out_comp_desc = {
@@ -306,7 +292,7 @@ static struct usb_endpoint_descriptor mtp_highspeed_in_desc = {
 	.bDescriptorType        = USB_DT_ENDPOINT,
 	.bEndpointAddress       = USB_DIR_IN,
 	.bmAttributes           = USB_ENDPOINT_XFER_BULK,
-	.wMaxPacketSize         = __constant_cpu_to_le16(512),
+	.wMaxPacketSize         = cpu_to_le16(512),
 };
 
 static struct usb_endpoint_descriptor mtp_highspeed_out_desc = {
@@ -314,7 +300,7 @@ static struct usb_endpoint_descriptor mtp_highspeed_out_desc = {
 	.bDescriptorType        = USB_DT_ENDPOINT,
 	.bEndpointAddress       = USB_DIR_OUT,
 	.bmAttributes           = USB_ENDPOINT_XFER_BULK,
-	.wMaxPacketSize         = __constant_cpu_to_le16(512),
+	.wMaxPacketSize         = cpu_to_le16(512),
 };
 
 static struct usb_endpoint_descriptor mtp_fullspeed_in_desc = {
@@ -336,7 +322,7 @@ static struct usb_endpoint_descriptor mtp_intr_desc = {
 	.bDescriptorType        = USB_DT_ENDPOINT,
 	.bEndpointAddress       = USB_DIR_IN,
 	.bmAttributes           = USB_ENDPOINT_XFER_INT,
-	.wMaxPacketSize         = __constant_cpu_to_le16(INTR_BUFFER_SIZE),
+	.wMaxPacketSize         = cpu_to_le16(INTR_BUFFER_SIZE),
 	.bInterval              = 6,
 };
 
@@ -452,9 +438,9 @@ struct {
 	struct mtp_ext_config_desc_function    function;
 } mtp_ext_config_desc = {
 	.header = {
-		.dwLength = __constant_cpu_to_le32(sizeof(mtp_ext_config_desc)),
-		.bcdVersion = __constant_cpu_to_le16(0x0100),
-		.wIndex = __constant_cpu_to_le16(4),
+		.dwLength = cpu_to_le32(sizeof(mtp_ext_config_desc)),
+		.bcdVersion = cpu_to_le16(0x0100),
+		.wIndex = cpu_to_le16(4),
 		.bCount = 1,
 	},
 	.function = {
@@ -530,12 +516,11 @@ static void mtp_request_free(struct usb_request *req, struct usb_ep *ep)
 
 static inline int mtp_lock(atomic_t *excl)
 {
-	if (atomic_inc_return(excl) == 1) {
+	if (atomic_inc_return(excl) == 1)
 		return 0;
-	} else {
-		atomic_dec(excl);
-		return -1;
-	}
+
+	atomic_dec(excl);
+	return -1;
 }
 
 static inline void mtp_unlock(atomic_t *excl)
@@ -586,6 +571,7 @@ static void mtp_complete_in(struct usb_ep *ep, struct usb_request *req)
 	wake_up(&dev->write_wq);
 }
 
+static struct completion usb_read_completion;
 static atomic_t usb_rdone;
 static int64_t usb_rcnt;
 static int64_t vfs_wcnt;
@@ -609,6 +595,7 @@ static void mtp_complete_out(struct usb_ep *ep, struct usb_request *req)
 
 	wake_up(&dev->read_wq);
 	atomic_inc(&usb_rdone);
+	complete(&usb_read_completion);
 }
 
 static void mtp_complete_intr(struct usb_ep *ep, struct usb_request *req)
@@ -717,7 +704,7 @@ retry_rx_alloc:
 	return 0;
 
 fail:
-	pr_err("mtp_bind() could not allocate requests\n");
+	pr_info("mtp_bind() could not allocate requests\n");
 	return -1;
 }
 
@@ -766,9 +753,12 @@ int mtp_get_mtp_server(void)
 void mtp_dbg_dump(void)
 {
 	static char string[MTP_QUEUE_DBG_STR_SZ];
+	int ret;
 
-	sprintf(string, "NOT MtpServer, task info<%d,%s>\n", current->pid,
+	ret = sprintf(string, "NOT MtpServer, task info<%d,%s>\n", current->pid,
 			 current->comm);
+	if (ret < 0)
+		MTP_QUEUE_DBG("%s-%d, sprintf fail\n", __func__, __LINE__);
 	MTP_QUEUE_DBG("%s\n", string);
 
 #ifdef CONFIG_MEDIATEK_SOLUTION
@@ -790,11 +780,11 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 	struct usb_composite_dev *cdev;
 	struct usb_request *req;
 	ssize_t r = count;
-	unsigned xfer;
+	unsigned int xfer;
 	int ret = 0;
 	size_t len = 0;
 
-	pr_debug("mtp_read(%zu)\n", count);
+	pr_debug("%s(%zu)\n", __func__, count);
 
 	MTP_DBG_LIMIT(5, "in\n");
 
@@ -807,7 +797,7 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 		return -EINVAL;
 
 	/* we will block until we're online */
-	pr_debug("mtp_read: waiting for online state\n");
+	pr_debug("%s: waiting for online state\n", __func__);
 	monitor_in(MTP_WAIT_EVENT_R1);
 	ret = wait_event_interruptible(dev->read_wq,
 		dev->state != STATE_OFFLINE);
@@ -817,11 +807,21 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 		goto done;
 	}
 
+	spin_lock_irq(&dev->lock);
+
 	/* update cdev after online */
 	cdev = dev->cdev;
 
-	spin_lock_irq(&dev->lock);
+	if (dev->state == STATE_OFFLINE) {
+		spin_unlock_irq(&dev->lock);
+		return -ENODEV;
+	}
 	if (dev->ep_out->desc) {
+		if (!cdev) {
+			spin_unlock_irq(&dev->lock);
+			return -ENODEV;
+		}
+
 		len = usb_ep_align_maybe(cdev->gadget, dev->ep_out, count);
 		if (len > MTP_BULK_BUFFER_SIZE) {
 			spin_unlock_irq(&dev->lock);
@@ -830,7 +830,7 @@ static ssize_t mtp_read(struct file *fp, char __user *buf,
 	}
 
 	if (dev->state == STATE_CANCELED) {
-		/* report cancelation to userspace */
+		/* report cancellation to userspace */
 		dev->state = STATE_READY;
 		spin_unlock_irq(&dev->lock);
 		return -ECANCELED;
@@ -902,7 +902,7 @@ done:
 		dev->state = STATE_READY;
 	spin_unlock_irq(&dev->lock);
 
-	pr_debug("mtp_read returning %zd\n", r);
+	pr_debug("%s %zd\n", __func__, r);
 	return r;
 }
 
@@ -913,15 +913,15 @@ static ssize_t mtp_write(struct file *fp, const char __user *buf,
 	struct usb_composite_dev *cdev = dev->cdev;
 	struct usb_request *req = 0;
 	ssize_t r = count;
-	unsigned xfer;
+	unsigned int xfer;
 	int sendZLP = 0;
 	int ret;
 
-	DBG(cdev, "mtp_write(%zu)\n", count);
+	DBG(cdev, "%s(%zu)\n", __func__, count);
 
 	spin_lock_irq(&dev->lock);
 	if (dev->state == STATE_CANCELED) {
-		/* report cancelation to userspace */
+		/* report cancellation to userspace */
 		dev->state = STATE_READY;
 		spin_unlock_irq(&dev->lock);
 		return -ECANCELED;
@@ -945,7 +945,7 @@ static ssize_t mtp_write(struct file *fp, const char __user *buf,
 			sendZLP = 0;
 
 		if (dev->state != STATE_BUSY) {
-			DBG(cdev, "mtp_write dev->error\n");
+			DBG(cdev, "%s dev->error\n", __func__);
 			r = -EIO;
 			break;
 		}
@@ -987,7 +987,7 @@ static ssize_t mtp_write(struct file *fp, const char __user *buf,
 		req->length = xfer;
 		ret = usb_ep_queue(dev->ep_in, req, GFP_KERNEL);
 		if (ret < 0) {
-			DBG(cdev, "mtp_write: xfer error %d\n", ret);
+			DBG(cdev, "%s: xfer error %d\n", __func__, ret);
 			r = -EIO;
 			break;
 		}
@@ -1009,7 +1009,7 @@ static ssize_t mtp_write(struct file *fp, const char __user *buf,
 		dev->state = STATE_READY;
 	spin_unlock_irq(&dev->lock);
 
-	DBG(cdev, "mtp_write returning %zd\n", r);
+	DBG(cdev, "%s returning %zd\n", __func__, r);
 	return r;
 }
 
@@ -1039,7 +1039,7 @@ static void send_file_work(struct work_struct *data)
 		return;
 	}
 
-	DBG(cdev, "send_file_work(%lld %lld)\n", offset, count);
+	DBG(cdev, "%s(%lld %lld)\n", __func__, offset, count);
 
 	if (dev->xfer_send_header) {
 		hdr_size = sizeof(struct mtp_data_header);
@@ -1084,9 +1084,9 @@ static void send_file_work(struct work_struct *data)
 			/* prepend MTP data header */
 			header = (struct mtp_data_header *)req->buf;
 			/*
-                         * set file size with header according to
-                         * MTP Specification v1.0
-                         */
+			 * set file size with header according to
+			 * MTP Specification v1.0
+			 */
 			header->length = (count > MTP_MAX_FILE_SIZE) ?
 				MTP_MAX_FILE_SIZE : __cpu_to_le32(count);
 			header->type = __cpu_to_le16(2); /* data packet */
@@ -1094,16 +1094,16 @@ static void send_file_work(struct work_struct *data)
 			header->transaction_id =
 					__cpu_to_le32(dev->xfer_transaction_id);
 		}
-#ifdef CONFIG_MEDIATEK_SOLUTION
 		usb_boost();
-#endif
+
 		monitor_in(MTP_VFS_R);
 		if (mtp_skip_vfs_read) {
 			ret = (xfer - hdr_size);
 			offset += ret;
 		} else
-		ret = vfs_read(filp, req->buf + hdr_size, xfer - hdr_size,
-								&offset);
+			ret = vfs_read(filp,
+					req->buf + hdr_size, xfer - hdr_size,
+					&offset);
 		monitor_out(MTP_VFS_R);
 
 		if (ret < 0) {
@@ -1116,7 +1116,7 @@ static void send_file_work(struct work_struct *data)
 		req->length = xfer;
 		ret = usb_ep_queue(dev->ep_in, req, GFP_KERNEL);
 		if (ret < 0) {
-			DBG(cdev, "send_file_work: xfer error %d\n", ret);
+			DBG(cdev, "%s: xfer error %d\n", __func__, ret);
 			dev->state = STATE_ERROR;
 			r = -EIO;
 			break;
@@ -1131,7 +1131,7 @@ static void send_file_work(struct work_struct *data)
 	if (req)
 		mtp_req_put(dev, &dev->tx_idle, req);
 
-	DBG(cdev, "send_file_work returning %d\n", r);
+	DBG(cdev, "%s %d\n", __func__, r);
 	/* write the result */
 	dev->xfer_result = r;
 	smp_wmb(); /* avoid context switch and race condiction */
@@ -1163,7 +1163,7 @@ static void receive_file_work(struct work_struct *data)
 		return;
 	}
 
-	DBG(cdev, "receive_file_work(%lld)\n", count);
+	DBG(cdev, "%s(%lld)\n", __func__, count);
 
 	while (count > 0 || write_req) {
 		if (count > 0) {
@@ -1194,17 +1194,18 @@ static void receive_file_work(struct work_struct *data)
 		}
 
 		if (write_req) {
-#ifdef CONFIG_MEDIATEK_SOLUTION
 			usb_boost();
-#endif
+
 			DBG(cdev, "rx %p %d\n", write_req, write_req->actual);
 			monitor_in(MTP_VFS_W);
 			if (mtp_skip_vfs_write) {
 				ret = write_req->actual;
 				offset += ret;
 			} else
-			ret = vfs_write(filp, write_req->buf, write_req->actual,
-				&offset);
+				ret = vfs_write(filp,
+						write_req->buf,
+						write_req->actual,
+						&offset);
 			monitor_out(MTP_VFS_W);
 			DBG(cdev, "vfs_write %d\n", ret);
 			if (ret != write_req->actual) {
@@ -1263,7 +1264,7 @@ static void receive_file_work(struct work_struct *data)
 			read_req->short_not_ok = 0;
 	}
 
-	DBG(cdev, "receive_file_work returning %d\n", r);
+	DBG(cdev, "%s returning %d\n", __func__, r);
 	/* write the result */
 	dev->xfer_result = r;
 	smp_wmb(); /* avoid context switch and race condiction */
@@ -1288,13 +1289,21 @@ static void vfs_write_work(struct work_struct *data)
 	MTP_RX_DBG("write_cnt<%lld>, read_cnt<%lld>, req_cnt<%lld>\n",
 			vfs_wcnt, usb_rcnt, req_cnt);
 
-	while (!rx_cont_abort && (vfs_wcnt != req_cnt)) {
+	for (;;) {
+		wait_for_completion_interruptible(&usb_read_completion);
+
+		/* unbind case */
+		if (rx_cont_abort)
+			goto exit;
+
+		/* cancel case */
 		if (dev->state != STATE_BUSY) {
 			rx_cont_abort = true;
 			MTP_RX_DBG("state<%d>\n", dev->state);
-			break;
+			goto exit;
 		}
-		if (atomic_read(&usb_rdone) > 0) {
+		/* deal with what we have */
+		while (atomic_read(&usb_rdone) > 0) {
 			int rc;
 
 			write_req = dev->rx_req[index];
@@ -1337,7 +1346,7 @@ static void vfs_write_work(struct work_struct *data)
 				if (unlikely(rc)) {
 					rx_cont_abort = true;
 					MTP_RX_DBG("rc<%d>\n", rc);
-					break;
+					goto exit;
 				}
 				usb_rcnt += read_req->length;
 				MTP_RX_DBG("v_wcnt%lld,u_rcnt%lld,req%lld\n",
@@ -1345,7 +1354,12 @@ static void vfs_write_work(struct work_struct *data)
 						req_cnt);
 			}
 		}
-	};
+		/* check done or not */
+		if (vfs_wcnt == req_cnt)
+			goto exit;
+
+	} /* for (;;) */
+exit:
 	MTP_RX_DBG("write_cnt<%lld>, read_cnt<%lld>, req_cnt<%lld>\n",
 			vfs_wcnt, usb_rcnt, req_cnt);
 }
@@ -1367,6 +1381,7 @@ void trigger_rx_cont(void)
 	atomic_set(&usb_rdone, 0);
 	usb_rcnt = vfs_wcnt = 0;
 	rx_cont_abort = false;
+	init_completion(&usb_read_completion);
 
 	mb(); /* make all related status reset and sync */
 
@@ -1424,7 +1439,7 @@ static int mtp_send_event(struct mtp_dev *dev, struct mtp_event *event)
 	int ret;
 	int length = event->length;
 
-	DBG(dev->cdev, "mtp_send_event(%zu)\n", event->length);
+	DBG(dev->cdev, "%s(%zu)\n", __func__, event->length);
 
 	if (length < 0 || length > INTR_BUFFER_SIZE)
 		return -EINVAL;
@@ -1471,7 +1486,7 @@ static int mtp_send_event(struct mtp_dev *dev, struct mtp_event *event)
 	return ret;
 }
 
-static long mtp_ioctl(struct file *fp, unsigned code, unsigned long value)
+static long mtp_ioctl(struct file *fp, unsigned int code, unsigned long value)
 {
 	struct mtp_dev *dev = fp->private_data;
 	struct file *filp = NULL;
@@ -1492,7 +1507,7 @@ static long mtp_ioctl(struct file *fp, unsigned code, unsigned long value)
 
 		spin_lock_irq(&dev->lock);
 		if (dev->state == STATE_CANCELED) {
-			/* report cancelation to userspace */
+			/* report cancellation to userspace */
 			dev->state = STATE_READY;
 			spin_unlock_irq(&dev->lock);
 			ret = -ECANCELED;
@@ -1715,7 +1730,7 @@ static int mtp_open(struct inode *ip, struct file *fp)
 {
 	static bool inited;
 
-	pr_info("mtp_open\n");
+	pr_info("%s\n", __func__);
 	if (mtp_lock(&_mtp_dev->open_excl)) {
 		MTP_DBG("BUSY\n");
 		return -EBUSY;
@@ -1738,7 +1753,7 @@ static int mtp_open(struct inode *ip, struct file *fp)
 
 static int mtp_release(struct inode *ip, struct file *fp)
 {
-	pr_info("mtp_release\n");
+	pr_info("%s\n", __func__);
 
 	cancel_delayed_work(&monitor_work);
 
@@ -1795,13 +1810,17 @@ static void do_monitor_work(struct work_struct *work)
 	char string_container[128];
 
 	r = sprintf(string_container, "IN <");
-	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-		r += sprintf(string_container + r, "%d ", monitor_in_cnt[i]);
+	if (r >= 0 && r < ARRAY_SIZE(string_container))
+		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+			r += sprintf(string_container + r, "%d ",
+				monitor_in_cnt[i]);
 	MTP_DBG("%s>\n", string_container);
 
 	r = sprintf(string_container, "OUT <");
-	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-		r += sprintf(string_container + r, "%d ", monitor_out_cnt[i]);
+	if (r >= 0 && r < ARRAY_SIZE(string_container))
+		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+			r += sprintf(string_container + r, "%d ",
+				monitor_out_cnt[i]);
 	MTP_DBG("%s>\n", string_container);
 
 	if (likely(!monitor_time))
@@ -1809,8 +1828,10 @@ static void do_monitor_work(struct work_struct *work)
 
 	/* TIME PROFILING */
 	r = sprintf(string_container, "TIME <");
-	for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
-		r += sprintf(string_container + r, "%lld ", ktime_ns[i]);
+	if (r >= 0 && r < ARRAY_SIZE(string_container))
+		for (i = 0; i < MTP_MAX_MONITOR_TYPE; i++)
+			r += sprintf(string_container + r, "%lld ",
+				ktime_ns[i]);
 	MTP_DBG("%s>\n", string_container);
 
 monitor_work_exit:
@@ -1847,9 +1868,8 @@ static int mtp_ctrlrequest(struct usb_composite_dev *cdev,
 	u16	w_length = le16_to_cpu(ctrl->wLength);
 	unsigned long	flags;
 
-	VDBG(cdev, "mtp_ctrlrequest "
-			"%02x.%02x v%04x i%04x l%u\n",
-			ctrl->bRequestType, ctrl->bRequest,
+	VDBG(cdev, "%s %x.%x v%x i%x l%u\n",
+			__func__, ctrl->bRequestType, ctrl->bRequest,
 			w_value, w_index, w_length);
 
 	/* Handle MTP OS string */
@@ -1886,6 +1906,7 @@ static int mtp_ctrlrequest(struct usb_composite_dev *cdev,
 				dev->state = STATE_CANCELED;
 				wake_up(&dev->read_wq);
 				wake_up(&dev->write_wq);
+				complete(&usb_read_completion);
 			}
 			spin_unlock_irqrestore(&dev->lock, flags);
 
@@ -1899,12 +1920,12 @@ static int mtp_ctrlrequest(struct usb_composite_dev *cdev,
 			struct mtp_device_status *status = cdev->req->buf;
 
 			status->wLength =
-				__constant_cpu_to_le16(sizeof(*status));
+				cpu_to_le16(sizeof(*status));
 
 			DBG(cdev, "MTP_REQ_GET_DEVICE_STATUS\n");
 			spin_lock_irqsave(&dev->lock, flags);
 			/* device status is "busy" until we report
-			 * the cancelation to userspace
+			 * the cancellation to userspace
 			 */
 			if (dev->state == STATE_CANCELED)
 				status->wCode =
@@ -1940,7 +1961,7 @@ mtp_function_bind(struct usb_configuration *c, struct usb_function *f)
 	struct mtp_instance *fi_mtp;
 
 	dev->cdev = cdev;
-	DBG(cdev, "mtp_function_bind dev: %p\n", dev);
+	DBG(cdev, "%s dev: %p\n", __func__, dev);
 
 	/* allocate interface ID(s) */
 	id = usb_interface_id(c, f);
@@ -1984,10 +2005,11 @@ mtp_function_bind(struct usb_configuration *c, struct usb_function *f)
 	}
 	/* support super speed hardware */
 	if (gadget_is_superspeed(c->cdev->gadget)) {
-		unsigned max_burst;
+		unsigned int max_burst;
 
 		/* Calculate bMaxBurst, we know packet size is 1024 */
-		max_burst = min_t(unsigned, MTP_BULK_BUFFER_SIZE / 1024, 15);
+		max_burst = min_t(unsigned int,
+				MTP_BULK_BUFFER_SIZE / 1024, 15);
 		mtp_ss_in_desc.bEndpointAddress =
 			mtp_fullspeed_in_desc.bEndpointAddress;
 		mtp_ss_in_comp_desc.bMaxBurst = max_burst;
@@ -2010,6 +2032,10 @@ mtp_function_unbind(struct usb_configuration *c, struct usb_function *f)
 	struct usb_request *req;
 	int i;
 
+	pr_info("%s before flush\n", __func__);
+	flush_workqueue(dev->wq);
+	pr_info("%s after flush\n", __func__);
+
 	mtp_string_defs[INTERFACE_STRING_INDEX].id = 0;
 	while ((req = mtp_req_get(dev, &dev->tx_idle)))
 		mtp_request_free(req, dev->ep_in);
@@ -2017,19 +2043,23 @@ mtp_function_unbind(struct usb_configuration *c, struct usb_function *f)
 		mtp_request_free(dev->rx_req[i], dev->ep_out);
 	while ((req = mtp_req_get(dev, &dev->intr_idle)))
 		mtp_request_free(req, dev->ep_intr);
+
+	spin_lock_irq(&dev->lock);
 	dev->state = STATE_OFFLINE;
+	dev->cdev = NULL;
+	spin_unlock_irq(&dev->lock);
 	kfree(f->os_desc_table);
 	f->os_desc_n = 0;
 }
 
 static int mtp_function_set_alt(struct usb_function *f,
-		unsigned intf, unsigned alt)
+		unsigned int intf, unsigned int alt)
 {
 	struct mtp_dev	*dev = func_to_mtp(f);
 	struct usb_composite_dev *cdev = f->config->cdev;
 	int ret;
 
-	DBG(cdev, "mtp_function_set_alt intf: %d alt: %d\n", intf, alt);
+	DBG(cdev, "%s: %d alt: %d\n", __func__, intf, alt);
 
 	ret = config_ep_by_speed(cdev->gadget, f, dev->ep_in);
 	if (ret)
@@ -2071,7 +2101,7 @@ static void mtp_function_disable(struct usb_function *f)
 	struct mtp_dev	*dev = func_to_mtp(f);
 	struct usb_composite_dev	*cdev = dev->cdev;
 
-	DBG(cdev, "mtp_function_disable\n");
+	DBG(cdev, "%s\n", __func__);
 	dev->state = STATE_OFFLINE;
 	usb_ep_disable(dev->ep_in);
 	usb_ep_disable(dev->ep_out);
@@ -2082,45 +2112,6 @@ static void mtp_function_disable(struct usb_function *f)
 
 	VDBG(cdev, "%s disabled\n", dev->function.name);
 }
-
-#ifdef CONFIG_USB_G_ANDROID
-static int mtp_bind_config(struct usb_configuration *c,
-					  bool ptp_config)
-{
-	struct mtp_dev *dev = _mtp_dev;
-	int ret = 0;
-
-	pr_info("mtp_bind_config\n");
-
-	/* allocate a string ID for our interface */
-	if (mtp_string_defs[INTERFACE_STRING_INDEX].id == 0) {
-		ret = usb_string_id(c->cdev);
-		if (ret < 0)
-			return ret;
-		mtp_string_defs[INTERFACE_STRING_INDEX].id = ret;
-		mtp_interface_desc.iInterface = ret;
-	}
-
-	dev->cdev = c->cdev;
-	dev->function.name = DRIVER_NAME;
-	dev->function.strings = mtp_strings;
-	if (ptp_config) {
-		dev->function.fs_descriptors = fs_ptp_descs;
-		dev->function.hs_descriptors = hs_ptp_descs;
-		dev->function.ss_descriptors = ss_ptp_descs;
-	} else {
-		dev->function.fs_descriptors = fs_mtp_descs;
-		dev->function.hs_descriptors = hs_mtp_descs;
-		dev->function.ss_descriptors = ss_mtp_descs;
-	}
-	dev->function.bind = mtp_function_bind;
-	dev->function.unbind = mtp_function_unbind;
-	dev->function.set_alt = mtp_function_set_alt;
-	dev->function.disable = mtp_function_disable;
-
-	return usb_add_function(c, &dev->function);
-}
-#endif
 
 static int __mtp_setup(struct mtp_instance *fi_mtp)
 {
@@ -2143,6 +2134,8 @@ static int __mtp_setup(struct mtp_instance *fi_mtp)
 	atomic_set(&dev->ioctl_excl, 0);
 	INIT_LIST_HEAD(&dev->tx_idle);
 	INIT_LIST_HEAD(&dev->intr_idle);
+
+	init_completion(&usb_read_completion);
 
 	dev->wq = create_singlethread_workqueue("f_mtp");
 	if (!dev->wq) {
@@ -2171,13 +2164,6 @@ err1:
 	pr_info("mtp gadget driver failed to initialize\n");
 	return ret;
 }
-
-#ifdef CONFIG_USB_G_ANDROID
-static int mtp_setup(void)
-{
-	return __mtp_setup(NULL);
-}
-#endif
 
 static int mtp_setup_configfs(struct mtp_instance *fi_mtp)
 {
@@ -2258,8 +2244,7 @@ static ssize_t cpu_mask_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR(cpu_mask, 0644, cpu_mask_show,
-					       cpu_mask_store);
+static DEVICE_ATTR_RW(cpu_mask);
 
 static ssize_t mtp_server_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -2267,8 +2252,7 @@ static ssize_t mtp_server_show(struct device *dev,
 	return sprintf(buf, "%d\n", mtp_get_mtp_server());
 }
 
-static DEVICE_ATTR(mtp_server, 0444, mtp_server_show,
-					       NULL);
+static DEVICE_ATTR_RO(mtp_server);
 
 static struct device_attribute *mtp_function_attributes[] = {
 	&dev_attr_cpu_mask,
@@ -2316,7 +2300,9 @@ static void mtp_free_inst(struct usb_function_instance *fi)
 	//kfree(fi_mtp->mtp_os_desc.group.default_groups);
 	kfree(fi_mtp);
 }
-
+#ifdef CONFIG_USB_CONFIGFS_UEVENT
+extern struct device *create_function_device(char *name);
+#endif
 struct usb_function_instance *alloc_inst_mtp_ptp(bool mtp_config)
 {
 	struct mtp_instance *fi_mtp;
@@ -2345,7 +2331,7 @@ struct usb_function_instance *alloc_inst_mtp_ptp(bool mtp_config)
 		ret = mtp_setup_configfs(fi_mtp);
 		if (ret) {
 			kfree(fi_mtp);
-			pr_err("Error setting MTP\n");
+			pr_info("Error setting MTP\n");
 			return ERR_PTR(ret);
 		}
 	} else
@@ -2414,12 +2400,7 @@ struct usb_function *function_alloc_mtp_ptp(struct usb_function_instance *fi,
 	 * function with a gadget configuration.
 	 */
 	if (fi_mtp->dev == NULL) {
-		pr_err("Error: Create MTP function before linking"
-				" PTP function with a gadget configuration\n");
-		pr_err("\t1: Delete existing PTP function if any\n");
-		pr_err("\t2: Create MTP function\n");
-		pr_err("\t3: Create and symlink PTP function"
-				" with a gadget configuration\n");
+		pr_info("fi_mtp->dev == NULL\n");
 		return ERR_PTR(-EINVAL); /* Invalid Configuration */
 	}
 

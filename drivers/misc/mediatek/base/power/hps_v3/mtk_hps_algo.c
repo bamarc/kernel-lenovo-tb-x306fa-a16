@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -21,7 +13,9 @@
 #include <asm-generic/bug.h>
 
 #include "mtk_hps_internal.h"
-#include <trace/events/mtk_events.h>
+/*
+ *#include <trace/events/mtk_events.h>
+ */
 
 #ifdef CONFIG_MTK_ICCS_SUPPORT
 #include <mtk_iccs.h>
@@ -141,196 +135,6 @@ BIG_TASK_DET:
 }
 #endif /* CONFIG_HPS */
 
-#if 0
-static int hps_algo_heavytsk_det(void)
-{
-	int i, hvy_tsk_remain;
-	int ret = 0;
-	int big_task  = 0;
-	/*int big_thr, big_num;*/
-	for (i = 0; i < hps_sys.cluster_num; i++) {
-		if (hps_sys.cluster_info[i].hvyTsk_value) {
-			big_task += hps_sys.cluster_info[i].hvyTsk_value;
-			ret = 1;
-		}
-
-	}
-	if (!ret)
-		return 0;
-#if 0
-hps_warn("func ID 0x%x\n", hps_sys.action_id);
-for (i = 0 ; i <= hps_sys.cluster_num - 1 ; i++)
-	hps_warn("Org: Cluster[%d]==>%d\n",
-	i, hps_sys.cluster_info[i].target_core_num);
-#endif
-	mutex_lock(&hps_ctxt.para_lock);
-	hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num = 0;
-	/*Process heavy task from Big cluster*/
-	for (i = 0 ; i <= hps_sys.cluster_num - 1 ; i++) {
-		hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num +=
-		hps_sys.cluster_info[i].hvyTsk_value;
-		if (i == (hps_sys.cluster_num - 1))
-			break;
-	}
-	if (hps_sys.cluster_info[hps_sys.cluster_num - 1].loading >=
-	(hps_sys.cluster_info[hps_sys.cluster_num - 1].up_threshold *
-	hps_sys.cluster_info[hps_sys.cluster_num - 1].core_num)) {
-		if (hps_sys.cluster_info[0].target_core_num <
-		hps_sys.cluster_info[0].core_num)
-			hps_sys.cluster_info[0].target_core_num++;
-		else
-	hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num++;
-	}
-	if (hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num <
-	big_task)
-		hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num =
-		big_task;
-
-	hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num =
-	max(hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num,
-		hps_sys.cluster_info[hps_sys.cluster_num - 1].base_value);
-
-	hvy_tsk_remain =
-	hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num -
-		 hps_sys.cluster_info[hps_sys.cluster_num - 1].limit_value;
-#if 0
-hps_warn("hvy_tsk_remain %d\n", hvy_tsk_remain);
-for (i = 0 ; i <= hps_sys.cluster_num - 1 ; i++)
-	hps_warn("Step 00: Cluster[%d]==>%d\n",
-		i, hps_sys.cluster_info[i].target_core_num);
-#endif
-	if (hvy_tsk_remain > 0) {
-		hps_sys.cluster_info[hps_sys.cluster_num - 1].target_core_num -=
-		hvy_tsk_remain;
-		/*Process LL and L cluster*/
-		for (i = hps_sys.cluster_num - 1 ; i >= 0 ; i--) {
-			while (hvy_tsk_remain  > 0) {
-				if (hps_sys.cluster_info[i].target_core_num <
-				hps_sys.cluster_info[i].limit_value) {
-				hps_sys.cluster_info[i].target_core_num++;
-					hvy_tsk_remain--;
-				} else
-					break;
-			}
-#if 0
-hps_warn("11hvy_tsk_remain %d\n", hvy_tsk_remain);
-hps_warn("[%d]: target %d, base %d\n", i,
-hps_sys.cluster_info[i].target_core_num,
-hps_sys.cluster_info[i].base_value);
-#endif
-			hps_sys.cluster_info[i].target_core_num =
-			max(hps_sys.cluster_info[i].target_core_num,
-				hps_sys.cluster_info[i].base_value);
-		}
-	}
-	mutex_unlock(&hps_ctxt.para_lock);
-#if 0
-for (i = 0 ; i <= hps_sys.cluster_num - 1 ; i++)
-	hps_warn("Result: Cluster[%d]==>%d\n", i,
-	hps_sys.cluster_info[i].target_core_num);
-#endif
-	return ret;
-}
-#endif
-#if 1
-#else
-static int hps_algo_heavytsk_det(void)
-{
-	int i, j, ret, sys_cores, hvy_cores, target_cores_limit;
-	unsigned int hvy_tmp;
-
-	i = j = ret = sys_cores = hvy_cores = target_cores_limit = hvy_tmp = 0;
-	for (i = 0; i < hps_sys.cluster_num; i++)
-		if (hps_sys.cluster_info[i].hvyTsk_value)
-			ret = 1;
-	if (!ret)
-		return 0;
-	/*Calculate system cores */
-	mutex_lock(&hps_ctxt.para_lock);
-	target_cores_limit = hps_current_core();
-
-	for (i = hps_sys.cluster_num - 1; i > 0; i--) {
-		if (hps_sys.cluster_info[i - 1].hvyTsk_value)
-			ret = 1;
-		hvy_cores += hps_sys.cluster_info[i].hvyTsk_value;
-
-		hvy_tmp = 0;
-		for (j = i-1; j >= 0; j--) {
-			if (hps_sys.cluster_info[j].limit_value) {
-				hvy_tmp = hps_sys.cluster_info[j].hvyTsk_value;
-				break;
-			}
-		}
-		if (i == hps_sys.cluster_num - 1)
-			hps_sys.cluster_info[i].target_core_num =
-			    max(hps_sys.cluster_info[i].target_core_num,
-				hvy_tmp) + hps_sys.cluster_info[i].hvyTsk_value;
-		else
-			hps_sys.cluster_info[i].target_core_num =
-			    max(hps_sys.cluster_info[i].target_core_num,
-				hvy_tmp);
-		if (hps_sys.cluster_info[i].target_core_num >
-		hps_sys.cluster_info[i].limit_value)
-			hps_sys.cluster_info[i].target_core_num =
-			    hps_sys.cluster_info[i].limit_value;
-		sys_cores += hps_sys.cluster_info[i].target_core_num;
-	}
-#if 1
-	hvy_cores += hps_sys.cluster_info[0].hvyTsk_value;
-	sys_cores += hps_sys.cluster_info[0].target_core_num;
-	if (sys_cores < hvy_cores) {
-		for (i = hps_sys.cluster_num - 1; i >= 0; i--) {
-			for (j = hps_sys.cluster_info[i].target_core_num;
-			     j < hps_sys.cluster_info[i].limit_value; j++) {
-				if (sys_cores >= hvy_cores)
-					break;
-				hps_sys.cluster_info[i].target_core_num++;
-				hvy_cores--;
-				ret = 1;
-			}
-		}
-	}
-	/*recalculate sys_core number */
-	sys_cores = 0;
-	for (i = 0; i < hps_sys.cluster_num; i++)
-		sys_cores += hps_sys.cluster_info[i].target_core_num;
-#endif
-	if (sys_cores > target_cores_limit) {
-		for (i = 0; i < hps_sys.cluster_num; i++) {
-			for (j = hps_sys.cluster_info[i].base_value;
-			     j <= hps_sys.cluster_info[i].limit_value; j++) {
-				if (sys_cores <= target_cores_limit)
-					break;
-				if (hps_sys.cluster_info[i].target_core_num >
-				0) {
-				hps_sys.cluster_info[i].target_core_num--;
-					sys_cores--;
-				} else {
-					ret = 1;
-					continue;
-				}
-			}
-		}
-	} else {
-		for (i = 0; i < hps_sys.cluster_num; i++) {
-			for (j = hps_sys.cluster_info[i].base_value;
-			     j <= hps_sys.cluster_info[i].limit_value; j++) {
-				if (sys_cores >= target_cores_limit)
-					break;
-				if (hps_sys.cluster_info[i].target_core_num <
-				    hps_sys.cluster_info[i].limit_value) {
-				hps_sys.cluster_info[i].target_core_num++;
-					sys_cores++;
-					ret = 1;
-				} else
-					continue;
-			}
-		}
-	}
-	mutex_unlock(&hps_ctxt.para_lock);
-	return ret;
-}
-#endif
 
 #ifdef CONFIG_HPS
 static int hps_algo_check_criteria(void)
@@ -460,6 +264,7 @@ void hps_check_base_limit(struct hps_sys_struct *hps_sys)
 	mutex_unlock(&hps_ctxt.para_lock);
 }
 
+#define TLDF (hps_sys->cluster_info[j].target_core_num++)
 int hps_cal_core_num(struct hps_sys_struct *hps_sys, int core_val,
 	int base_val)
 {
@@ -480,7 +285,7 @@ int hps_cal_core_num(struct hps_sys_struct *hps_sys, int core_val,
 					if (core_val <= 0)
 						goto out;
 					else {
-				hps_sys->cluster_info[j].target_core_num++;
+						TLDF;
 						core_val--;
 					}
 				}
@@ -504,17 +309,7 @@ void hps_define_root_cluster(struct hps_sys_struct *hps_sys)
 	int i;
 
 	mutex_lock(&hps_ctxt.para_lock);
-#if 1
 	hps_sys->root_cluster_id = hps_sys->ppm_root_cluster;
-#else
-	for (i = 0; i < hps_sys->cluster_num; i++) {
-		if (hps_sys->cluster_info[i].pwr_seq == 0) {
-			hps_sys->root_cluster_id = i;
-			break;
-		}
-	}
-#endif
-#if 1
 	/*Determine root cluster. */
 	if (hps_sys->cluster_info[hps_sys->root_cluster_id].limit_value > 0) {
 		mutex_unlock(&hps_ctxt.para_lock);
@@ -526,7 +321,6 @@ void hps_define_root_cluster(struct hps_sys_struct *hps_sys)
 			break;
 		}
 	}
-#endif
 	mutex_unlock(&hps_ctxt.para_lock);
 }
 
@@ -759,7 +553,11 @@ HPS_ALGO_END:
 	}
 #endif
 
-#if 1 /*Make sure that priority of power on action is higher than power down.*/
+	/*
+	 * Make sure that priority of power on action
+	 * is higher than power down.
+	 */
+
 	for (i = 0; i < hps_sys.cluster_num; i++) {
 		if (hps_sys.cluster_info[i].target_core_num >
 		    hps_sys.cluster_info[i].online_core_num) {
@@ -783,31 +581,6 @@ HPS_ALGO_END:
 			}
 		}
 	}
-#else
-	/*Process root cluster first */
-	if (hps_sys.cluster_info[hps_sys.root_cluster_id].target_core_num !=
-	    hps_sys.cluster_info[hps_sys.root_cluster_id].online_core_num) {
-		if (hps_algo_do_cluster_action(hps_sys.root_cluster_id) == 1)
-			action_break = 1;
-		else
-			action_break = 0;
-		action_print = 1;
-	}
-
-	for (i = 0; i < hps_sys.cluster_num; i++) {
-		if (i == hps_sys.root_cluster_id)
-			continue;
-		if (hps_sys.cluster_info[i].target_core_num !=
-		    hps_sys.cluster_info[i].online_core_num) {
-			if (hps_algo_do_cluster_action(i) == 1)
-				action_break = 1;
-			else
-				action_break = 0;
-			action_print = 1;
-		}
-	}
-
-#endif
 #ifdef CONFIG_MTK_ICCS_SUPPORT
 	for (i = 0; i < hps_sys.cluster_num; i++) {
 		if (hps_get_cluster_cpus(hps_sys.cluster_info[i].cluster_id) !=

@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
-
 
 #include <linux/debugfs.h>
 #include <linux/export.h>
@@ -25,14 +16,39 @@
 #include "mtk_sync.h"
 
 /* ---------------------------------------------------------------- */
+static inline struct sync_timeline *dma_fence_parent(struct dma_fence *fence)
+{
+	return container_of(fence->lock, struct sync_timeline, lock);
+}
 
-static const struct fence_ops timeline_fence_ops;
+static LIST_HEAD(sync_timeline_list_head);
+static DEFINE_SPINLOCK(sync_timeline_list_lock);
 
-static inline struct sync_pt *fence_to_sync_pt(struct fence *fence)
+static const struct dma_fence_ops timeline_fence_ops;
+
+static inline struct sync_pt *fence_to_sync_pt(struct dma_fence *fence)
 {
 	if (fence->ops != &timeline_fence_ops)
 		return NULL;
 	return container_of(fence, struct sync_pt, base);
+}
+
+static void mt_sync_timeline_debug_add(struct sync_timeline *obj)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&sync_timeline_list_lock, flags);
+	list_add_tail(&obj->sync_timeline_list, &sync_timeline_list_head);
+	spin_unlock_irqrestore(&sync_timeline_list_lock, flags);
+}
+
+static void mt_sync_timeline_debug_remove(struct sync_timeline *obj)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&sync_timeline_list_lock, flags);
+	list_del(&obj->sync_timeline_list);
+	spin_unlock_irqrestore(&sync_timeline_list_lock, flags);
 }
 
 static void sync_timeline_free(struct kref *kref)
@@ -40,7 +56,7 @@ static void sync_timeline_free(struct kref *kref)
 	struct sync_timeline *obj =
 		container_of(kref, struct sync_timeline, kref);
 
-	sync_timeline_debug_remove(obj);
+	mt_sync_timeline_debug_remove(obj);
 
 	kfree(obj);
 }
@@ -76,12 +92,12 @@ static struct sync_pt *sync_pt_create(struct sync_timeline *obj,
 		return NULL;
 
 	sync_timeline_get(obj);
-	fence_init(&pt->base, &timeline_fence_ops, &obj->lock,
+	dma_fence_init(&pt->base, &timeline_fence_ops, &obj->lock,
 		   obj->context, value);
 	INIT_LIST_HEAD(&pt->link);
 
 	spin_lock_irq(&obj->lock);
-	if (!fence_is_signaled_locked(&pt->base)) {
+	if (!dma_fence_is_signaled_locked(&pt->base)) {
 		struct rb_node **p = &obj->pt_tree.rb_node;
 		struct rb_node *parent = NULL;
 
@@ -97,8 +113,8 @@ static struct sync_pt *sync_pt_create(struct sync_timeline *obj,
 			} else if (cmp < 0) {
 				p = &parent->rb_left;
 			} else {
-				if (fence_get_rcu(&other->base)) {
-					fence_put(&pt->base);
+				if (dma_fence_get_rcu(&other->base)) {
+					dma_fence_put(&pt->base);
 					pt = other;
 					goto unlock;
 				}
@@ -120,22 +136,27 @@ unlock:
 
 }
 
-static const char *timeline_fence_get_driver_name(struct fence *fence)
+static const char *timeline_fence_get_driver_name(struct dma_fence *fence)
 {
 	return "mtk_sync";
 }
 
-static const char *timeline_fence_get_timeline_name(struct fence *fence)
+static const char *timeline_fence_get_timeline_name(struct dma_fence *fence)
 {
-	struct sync_timeline *parent = fence_parent(fence);
+	struct sync_timeline *parent = dma_fence_parent(fence);
 
 	return parent->name;
 }
 
-static void timeline_fence_release(struct fence *fence)
+static void timeline_fence_release(struct dma_fence *fence)
 {
 	struct sync_pt *pt = fence_to_sync_pt(fence);
-	struct sync_timeline *parent = fence_parent(fence);
+	struct sync_timeline *parent = dma_fence_parent(fence);
+
+	if (!pt) {
+		pr_info("%s:pt is null\n", __func__);
+		return;
+	}
 
 	if (!list_empty(&pt->link)) {
 		unsigned long flags;
@@ -149,41 +170,48 @@ static void timeline_fence_release(struct fence *fence)
 	}
 
 	sync_timeline_put(parent);
-	fence_free(fence);
+	dma_fence_free(fence);
 }
 
-static bool timeline_fence_signaled(struct fence *fence)
+static bool timeline_fence_signaled(struct dma_fence *fence)
 {
-	struct sync_timeline *parent = fence_parent(fence);
+	struct sync_timeline *parent = dma_fence_parent(fence);
 
-	return !__fence_is_later(fence->seqno, parent->value);
+	return !__dma_fence_is_later(fence->seqno, parent->value);
 }
 
-static bool timeline_fence_enable_signaling(struct fence *fence)
+static bool timeline_fence_enable_signaling(struct dma_fence *fence)
 {
 	return true;
 }
 
-static void timeline_fence_value_str(struct fence *fence,
+static void timeline_fence_value_str(struct dma_fence *fence,
 				    char *str, int size)
 {
-	snprintf(str, size, "%d", fence->seqno);
+	int n;
+
+	n = snprintf(str, size, "%d", fence->seqno);
+	if (n < 0 || n >= size)
+		pr_info("%s:overflow\n", __func__);
 }
 
-static void timeline_fence_timeline_value_str(struct fence *fence,
+static void timeline_fence_timeline_value_str(struct dma_fence *fence,
 					     char *str, int size)
 {
-	struct sync_timeline *parent = fence_parent(fence);
+	struct sync_timeline *parent = dma_fence_parent(fence);
+	int n;
 
-	snprintf(str, size, "%d", parent->value);
+	n = snprintf(str, size, "%d", parent->value);
+	if (n < 0 || n >= size)
+		pr_info("%s:overflow\n", __func__);
 }
 
-static const struct fence_ops timeline_fence_ops = {
+static const struct dma_fence_ops timeline_fence_ops = {
 	.get_driver_name = timeline_fence_get_driver_name,
 	.get_timeline_name = timeline_fence_get_timeline_name,
 	.enable_signaling = timeline_fence_enable_signaling,
 	.signaled = timeline_fence_signaled,
-	.wait = fence_default_wait,
+	.wait = dma_fence_default_wait,
 	.release = timeline_fence_release,
 	.fence_value_str = timeline_fence_value_str,
 	.timeline_value_str = timeline_fence_timeline_value_str,
@@ -222,10 +250,38 @@ static void sync_timeline_signal(struct sync_timeline *obj, unsigned int inc)
 		 * prevent deadlocking on timeline->lock inside
 		 * timeline_fence_release().
 		 */
-		fence_signal_locked(&pt->base);
+		dma_fence_signal_locked(&pt->base);
 	}
 
 	spin_unlock_irq(&obj->lock);
+}
+
+/**
+ * sync_timeline_create() - creates a sync object
+ * @name:	sync_timeline name
+ *
+ * Creates a new sync_timeline. Returns the sync_timeline object or NULL in
+ * case of error.
+ */
+static struct sync_timeline *sync_timeline_create(const char *name)
+{
+	struct sync_timeline *obj;
+
+	obj = kzalloc(sizeof(*obj), GFP_KERNEL);
+	if (!obj)
+		return NULL;
+
+	kref_init(&obj->kref);
+	obj->context = dma_fence_context_alloc(1);
+	strlcpy(obj->name, name, sizeof(obj->name));
+
+	obj->pt_tree = RB_ROOT;
+	INIT_LIST_HEAD(&obj->pt_list);
+	spin_lock_init(&obj->lock);
+
+	mt_sync_timeline_debug_add(obj);
+
+	return obj;
 }
 
 struct sync_timeline *timeline_create(const char *name)
@@ -243,7 +299,8 @@ void timeline_inc(struct sync_timeline *obj, u32 value)
 	sync_timeline_signal(obj, value);
 }
 
-int fence_create(struct sync_timeline *obj, struct fence_data *data)
+int fence_create(struct sync_timeline *obj,
+		 struct mtk_sync_create_fence_data *data)
 {
 	int fd = get_unused_fd_flags(O_CLOEXEC);
 	int err;
@@ -260,7 +317,7 @@ int fence_create(struct sync_timeline *obj, struct fence_data *data)
 	}
 
 	sync_file = sync_file_create(&pt->base);
-	fence_put(&pt->base);
+	dma_fence_put(&pt->base);
 	if (!sync_file) {
 		err = -ENOMEM;
 		goto err;

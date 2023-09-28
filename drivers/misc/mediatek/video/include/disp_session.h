@@ -1,14 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Joey Pan <joey.pan@mediatek.com>
  */
 
 #ifndef __DISP_SESSION_H
@@ -288,6 +281,7 @@ struct disp_ccorr_config {
 	bool is_dirty;
 	int mode;
 	int color_matrix[16];
+	bool featureFlag;
 };
 
 struct disp_session_input_config {
@@ -341,8 +335,8 @@ struct disp_frame_cfg_t {
 	unsigned int hrt_weight;
 	unsigned int hrt_idx;
 
+	/* for panel HBM (High Backlight Mode) control */
 	bool hbm_en;
-
 	/*DynFPS*/
 	int active_config;
 };
@@ -429,6 +423,7 @@ enum DISP_FEATURE {
 	DISP_FEATURE_RPO = 0x00000080,
 	DISP_FEATURE_FBDC = 0x00000100,
 	DISP_FEATURE_FORCE_DISABLE_AOD = 0x00000200,
+	DISP_FEATURE_ARR = 0x00000400,
 	DISP_FEATURE_DYNFPS = 0x00000800
 };
 
@@ -479,6 +474,8 @@ enum LAYERING_CAPS {
 	MDP_ROT_LAYER =		0x00000008,
 	MDP_HDR_LAYER =		0x00000010,
 	NO_FBDC =		0x00000020,
+	CLIENT_CLEAR_LAYER =    0x00000040,
+	DISP_CLIENT_CLEAR_LAYER =   0x00000080,
 };
 
 struct layer_config {
@@ -537,7 +534,10 @@ enum DISP_SELF_REFRESH_TYPE {
 	REFRESH_FOR_IDLE,
 	REFRESH_TYPE_NUM,
 };
-
+struct dynamic_fps_levels {
+	unsigned int fps_level_num;
+	unsigned int fps_levels[10];
+};
 
 /*DynFPS start*/
 #define MULTI_CONFIG_NUM 2
@@ -619,7 +619,7 @@ struct multi_configs {
 	DISP_IOW(226, unsigned int)
 #define DISP_IOCTL_WAIT_DISP_SELF_REFRESH	\
 	DISP_IOW(227, unsigned int)
-#define DISP_IOCTL_GET_MULTI_CONFIGS	\
+#define DISP_IOCTL_GET_MULTI_CONFIGS \
 	DISP_IOR(231, struct multi_configs)
 #ifdef __KERNEL__
 

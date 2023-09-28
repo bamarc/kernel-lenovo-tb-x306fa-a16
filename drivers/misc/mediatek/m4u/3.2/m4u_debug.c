@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
 
 #include <linux/vmalloc.h>
@@ -27,18 +19,16 @@
 #include "trustzone/kree/mem.h"
 #endif
 
-#if defined(CONFIG_MTK_LEGACY_SECMEM_SUPPORT)
-#include "secmem.h"
-#elif defined(CONFIG_MTK_SECURE_MEM_SUPPORT)
-#include "secmem_api.h"
+#ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
+#include "trusted_mem_api.h"
 #endif
-
-int m4u_test_domain;
-int test_mva;
 
 /* global variables */
 int gM4U_log_to_uart = 2;
 int gM4U_log_level = 2;
+
+#if IS_ENABLED(CONFIG_DEBUG_FS) || IS_ENABLED(CONFIG_PROC_FS)
+int m4u_test_domain;
 
 unsigned int gM4U_seed_mva;
 
@@ -57,8 +47,9 @@ int m4u_test_alloc_dealloc(int id, unsigned int size)
 	else if (id == 3) {
 		down_write(&current->mm->mmap_sem);
 		va = do_mmap_pgoff(NULL, 0, size,
-			PROT_READ | PROT_WRITE, MAP_SHARED | MAP_LOCKED,
-			0, &populate);
+				PROT_READ | PROT_WRITE,
+				MAP_SHARED | MAP_LOCKED,
+				0, &populate, NULL);
 		up_write(&current->mm->mmap_sem);
 	}
 
@@ -86,7 +77,7 @@ int m4u_test_alloc_dealloc(int id, unsigned int size)
 		vfree((void *)va);
 	else if (id == 3) {
 		down_read(&current->mm->mmap_sem);
-		ret = do_munmap(current->mm, va, size);
+		ret = do_munmap(current->mm, va, size, NULL);
 		up_read(&current->mm->mmap_sem);
 		if (ret)
 			M4UMSG("do_munmap failed\n");
@@ -172,8 +163,9 @@ static int m4u_test_map_kernel(void)
 
 	down_write(&current->mm->mmap_sem);
 	va = do_mmap_pgoff(NULL, 0, size,
-		PROT_READ | PROT_WRITE, MAP_SHARED | MAP_LOCKED,
-		0, &populate);
+			PROT_READ | PROT_WRITE,
+			MAP_SHARED | MAP_LOCKED,
+			0, &populate, NULL);
 	up_write(&current->mm->mmap_sem);
 
 	M4UINFO("test va=0x%lx,size=0x%x\n", va, size);
@@ -210,7 +202,7 @@ static int m4u_test_map_kernel(void)
 
 	ret = m4u_dealloc_mva(client, M4U_PORT_DISP_OVL0, mva);
 	down_read(&current->mm->mmap_sem);
-	ret = do_munmap(current->mm, va, size);
+	ret = do_munmap(current->mm, va, size, NULL);
 	up_read(&current->mm->mmap_sem);
 	if (ret)
 		M4UMSG("do_munmap failed\n");
@@ -333,7 +325,7 @@ int m4u_test_tf(unsigned int prot)
 	return 0;
 }
 
-#if 0
+#ifdef M4U_FPGAPORTING
 #include <mtk/ion_drv.h>
 
 void m4u_test_ion(void)
@@ -410,17 +402,22 @@ static int m4u_debug_set(void *data, u64 val)
 
 	switch (val) {
 	case 1:
-	{                   /* map4kpageonly */
+	{       /* map 4k page only */
 		struct sg_table table;
 		struct sg_table *sg_table = &table;
 		struct scatterlist *sg;
-		int i;
+		int i, ret;
 		struct page *page;
 		int page_num = 512;
 		unsigned int mva = 0x4000;
 
 		page = alloc_pages(GFP_KERNEL, get_order(page_num));
-		sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		ret = sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		if (ret) {
+			m4u_info("%s alloc_sgtable fail, ret:%d\n",
+				 __func__, ret);
+			return -ENOMEM;
+		}
 		for_each_sg(sg_table->sgl, sg, sg_table->nents, i)
 			sg_set_page(sg, page + i, PAGE_SIZE, 0);
 		m4u_map_sgtable(domain, mva,
@@ -435,16 +432,21 @@ static int m4u_debug_set(void *data, u64 val)
 	}
 	break;
 	case 2:
-	{                   /* map64kpageonly */
+	{       /* map 64k page only */
 		struct sg_table table;
 		struct sg_table *sg_table = &table;
 		struct scatterlist *sg;
-		int i;
+		int i, ret;
 		int page_num = 51;
 		unsigned int page_size = SZ_64K;
 		unsigned int mva = SZ_64K;
 
-		sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		ret = sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		if (ret) {
+			m4u_info("%s alloc_sgtable fail, ret:%d\n",
+				 __func__, ret);
+			return -ENOMEM;
+		}
 		for_each_sg(sg_table->sgl, sg, sg_table->nents, i) {
 			sg_dma_address(sg) = page_size * (i + 1);
 			sg_dma_len(sg) = page_size;
@@ -460,17 +462,21 @@ static int m4u_debug_set(void *data, u64 val)
 	}
 	break;
 	case 3:
-	{                   /* map1Mpageonly */
+	{       /* map 1M page only */
 		struct sg_table table;
 		struct sg_table *sg_table = &table;
 		struct scatterlist *sg;
-		int i;
+		int i, ret;
 		int page_num = 37;
 		unsigned int page_size = SZ_1M;
 		unsigned int mva = SZ_1M;
 
-		sg_alloc_table(sg_table, page_num, GFP_KERNEL);
-
+		ret = sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		if (ret) {
+			m4u_info("%s alloc_sgtable fail, ret:%d\n",
+				 __func__, ret);
+			return -ENOMEM;
+		}
 		for_each_sg(sg_table->sgl, sg, sg_table->nents, i) {
 			sg_dma_address(sg) = page_size * (i + 1);
 			sg_dma_len(sg) = page_size;
@@ -486,16 +492,21 @@ static int m4u_debug_set(void *data, u64 val)
 		}
 		break;
 	case 4:
-	{                   /* map16Mpageonly */
+	{       /* map 16M page only */
 		struct sg_table table;
 		struct sg_table *sg_table = &table;
 		struct scatterlist *sg;
-		int i;
+		int i, ret;
 		int page_num = 2;
 		unsigned int page_size = SZ_16M;
 		unsigned int mva = SZ_16M;
 
-		sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		ret = sg_alloc_table(sg_table, page_num, GFP_KERNEL);
+		if (ret) {
+			m4u_info("%s alloc_sgtable fail, ret:%d\n",
+				 __func__, ret);
+			return -ENOMEM;
+		}
 		for_each_sg(sg_table->sgl, sg, sg_table->nents, i) {
 			sg_dma_address(sg) = page_size * (i + 1);
 			sg_dma_len(sg) = page_size;
@@ -510,14 +521,20 @@ static int m4u_debug_set(void *data, u64 val)
 		}
 		break;
 	case 5:
-	{                   /* mapmiscpages */
+	{       /* map misc pages */
 		struct sg_table table;
 		struct sg_table *sg_table = &table;
 		struct scatterlist *sg;
 		unsigned int mva = 0x4000;
 		unsigned int size = SZ_16M * 2;
+		int ret;
 
-		sg_alloc_table(sg_table, 1, GFP_KERNEL);
+		ret = sg_alloc_table(sg_table, 1, GFP_KERNEL);
+		if (ret) {
+			m4u_info("%s alloc_sgtable fail, ret:%d\n",
+				 __func__, ret);
+			return -ENOMEM;
+		}
 		sg = sg_table->sgl;
 		sg_dma_address(sg) = 0x4000;
 		sg_dma_len(sg) = size;
@@ -636,25 +653,7 @@ static int m4u_debug_set(void *data, u64 val)
 	break;
 	case 22:
 	{
-		int i;
-		unsigned int *pSrc;
-
-		pSrc = vmalloc(128);
-		if (!pSrc) {
-			M4UMSG("vmalloc failed!\n");
-			return 0;
-		}
-		memset(pSrc, 55, 128);
-		m4u_cache_sync(NULL, 0, 0, 0, 0, M4U_CACHE_FLUSH_ALL);
-
-		for (i = 0; i < 128 / 32; i += 32) {
-			M4UMSG(
-				"+0x%x, 0x%x, 0x%x, 0x%x, 0x%x, 0x%x, 0x%x, 0x%x, 0x%x\n",
-			       8 * i, pSrc[i], pSrc[i + 1],
-			       pSrc[i + 2], pSrc[i + 3], pSrc[i + 4],
-			       pSrc[i + 5], pSrc[i + 6], pSrc[i + 7]);
-		}
-		vfree(pSrc);
+		m4u_info("[%s %d]Reserved entry\n", __func__, __LINE__);
 	}
 	break;
 	case 23:
@@ -699,73 +698,8 @@ static int m4u_debug_set(void *data, u64 val)
 		m4u_dump_reg_for_smi_hang_issue();
 		break;
 	case 28:
-	{
 		m4u_dump_reg_for_vpu_hang_issue();
-#if 0
-		unsigned char *pSrc;
-		unsigned char *pDst;
-		unsigned int mva_rd;
-		unsigned int mva_wr;
-		unsigned int allocated_size = 1024;
-		unsigned int i;
-		struct m4u_client_t *client = m4u_create_client();
-
-		m4u_monitor_start(0);
-
-		pSrc = vmalloc(allocated_size);
-		memset(pSrc, 0xFF, allocated_size);
-		M4UMSG("(0) vmalloc pSrc:0x%p\n", pSrc);
-		pDst =  vmalloc(allocated_size);
-		memset(pDst, 0xFF, allocated_size);
-		M4UMSG("(0) vmalloc pDst:0x%p\n", pDst);
-		M4UMSG("(1) pDst check 0x%x 0x%x 0x%x 0x%x  0x%x\n",
-			*pDst, *(pDst+1),
-			*(pDst+126), *(pDst+127), *(pDst+128));
-
-
-		m4u_alloc_mva(client, M4U_PORT_DISP_FAKE_LARB0,
-			(unsigned long)pSrc, NULL,
-			allocated_size, 0, 0, &mva_rd);
-		m4u_alloc_mva(client, M4U_PORT_DISP_FAKE_LARB0,
-			(unsigned long)pDst, NULL,
-			allocated_size, 0, 0, &mva_wr);
-
-		m4u_dump_pgtable(domain, NULL);
-
-		m4u_display_fake_engine_test(mva_rd, mva_wr);
-
-		M4UMSG("(2) mva_wr:0x%x\n", mva_wr);
-
-		m4u_dealloc_mva(client, M4U_PORT_DISP_FAKE_LARB0, mva_rd);
-		m4u_dealloc_mva(client, M4U_PORT_DISP_FAKE_LARB0, mva_wr);
-
-		m4u_cache_sync(NULL, 0, 0, 0, 0, M4U_CACHE_FLUSH_ALL);
-
-		m4u_destroy_client(client);
-
-		M4UMSG("(3) pDst check 0x%x 0x%x 0x%x 0x%x  0x%x\n",
-			*pDst, *(pDst+1), *(pDst+126), *(pDst+127),
-			*(pDst+128));
-
-		for (i = 0; i < 128; i++) {
-			if (*(pDst+i) != 0) {
-				M4UMSG("(4) [Error] pDst check fail VA\n");
-				M4UMSG("0x%p: 0x%x\n",
-					pDst+i*sizeof(unsigned char),
-					*(pDst+i));
-				break;
-			}
-		}
-		if (i == 128)
-			M4UMSG("(4) m4u_disp_fake_test R/W 128 bytes PASS\n ");
-
-		vfree(pSrc);
-		vfree(pDst);
-
-		m4u_monitor_stop(0);
-#endif
 		break;
-	}
 	case 29:
 	{
 		m4u_test_domain = 0;
@@ -782,15 +716,31 @@ static int m4u_debug_set(void *data, u64 val)
 	case 50:
 	{
 #if defined(CONFIG_TRUSTONIC_TEE_SUPPORT) &&   \
-		defined(CONFIG_MTK_TEE_GP_SUPPORT)
+		defined(CONFIG_TEE)
 		u32 sec_handle = 0;
+		int ret = 0;
+#ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
 		u32 refcount;
 
-		secmem_api_alloc(0, 0x1000, &refcount,
-			&sec_handle, "m4u_ut", 0);
+		ret = trusted_mem_api_alloc(TRUSTED_MEM_REQ_SVP, 0, 0x1000,
+					    &refcount, &sec_handle,
+					    "m4u_ut", 0);
+#endif
+		M4UMSG("m4u atf dump test\n");
+		m4u_call_atf_debug(M4U_ATF_DUMP_INFO);
+		if (ret == -ENOMEM) {
+			M4UMSG("%s[%d] UT FAIL: out of memory\n",
+			       __func__, __LINE__);
+			return ret;
+		}
+		if (sec_handle <= 0) {
+			M4UMSG("%s[%d] sec memory alloc error: handle %u\n",
+			       __func__, __LINE__, sec_handle);
+			return sec_handle;
+		}
+
 #elif defined(CONFIG_MTK_IN_HOUSE_TEE_SUPPORT)
 		u32 sec_handle = 0;
-		u32 refcount = 0;
 		int ret = 0;
 
 		ret = KREE_AllocSecurechunkmemWithTag(0,
@@ -803,8 +753,8 @@ static int m4u_debug_set(void *data, u64 val)
 		}
 #endif
 		m4u_sec_init();
-	break;
 	}
+	break;
 	case 51:
 	{
 		struct M4U_PORT_STRUCT port;
@@ -836,6 +786,26 @@ static int m4u_debug_set(void *data, u64 val)
 	}
 	break;
 #endif
+	case 52:
+	{
+		M4UMSG("---- 52. Physical MAU assert test. ----- Start!\n");
+		mau_start_monitor(
+				0, /* multimedia[0], vpu[1] */
+				0, /* Slave id, need try, can be 0 or 1*/
+				0, /* Force 0 for 6779, only has 1 set MAU */
+				0, /* Write[1] or Read[0] operaion*/
+				1, /* Address is mva[1] or pa[0] */
+				0, /* Input[0] to M4U or Output[1] to EMI */
+				0, /* bit[33:32] for start address */
+				0, /* bit[33:32] for start address */
+				0x100000,   /* start address */
+				0xffffffff, /* end   address */
+				0xffffffff, /* port select by mask */
+				0xffffffff  /* larb select by mask */
+				);
+		M4UMSG("---- 52. Physical MAU assert test. ------- End!\n");
+	}
+	break;
 	default:
 		M4UMSG("%s error,val=%llu\n", __func__, val);
 	}
@@ -849,26 +819,19 @@ static int m4u_debug_get(void *data, u64 *val)
 	return 0;
 }
 
-DEFINE_SIMPLE_ATTRIBUTE(m4u_debug_fops, m4u_debug_get, m4u_debug_set, "%llu\n");
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+DEFINE_SIMPLE_ATTRIBUTE(m4u_debug_fops,
+	m4u_debug_get,
+	m4u_debug_set,
+	"%llu\n");
+#endif
 
-static int m4u_mva_set(void *data, u64 val)
-{
-	int valid = 0;
-
-	test_mva = (int)val;
-	valid = m4u_mva_check(1, test_mva);
-	M4UMSG("debug m4u mva check, valid:%d, mva:0x%x\n", valid, test_mva);
-
-	return 0;
-}
-
-static int m4u_mva_get(void *data, u64 *val)
-{
-	*val = 0;
-	return 0;
-}
-
-DEFINE_SIMPLE_ATTRIBUTE(m4u_mva_debug, m4u_mva_get, m4u_mva_set, "%llu\n");
+#if IS_ENABLED(CONFIG_PROC_FS)
+DEFINE_PROC_ATTRIBUTE(m4u_proc_fops,
+	m4u_debug_get,
+	m4u_debug_set,
+	"%llu\n");
+#endif
 
 #if (M4U_DVT != 0)
 static void m4u_test_init(void)
@@ -1409,7 +1372,7 @@ static int m4u_test_set(void *data, u64 val)
 			m4u_test_start();
 			for (i = 0; i < 4; i++)
 				mau_start_monitor(0, 0, i,
-					0, 0, 0, 0,
+					0, 0, 0, 0, 0,
 					gM4U_seed_mva + i * 0x100000,
 					gM4U_seed_mva + (i + 1) * 0x100000 - 1,
 					0xffffffff, 0xffffffff);
@@ -1429,7 +1392,7 @@ static int m4u_test_set(void *data, u64 val)
 			m4u_test_start();
 			for (i = 0; i < 4; i++)
 				mau_start_monitor(0, 0,
-					i, 0, 1, 0, 0,
+					i, 0, 1, 0, 0, 0,
 					gM4U_seed_mva + i * 0x100000,
 					gM4U_seed_mva + (i + 1) * 0x100000 - 1,
 					0xffffffff, 0xffffffff);
@@ -1460,7 +1423,19 @@ static int m4u_test_get(void *data, u64 *val)
 	return 0;
 }
 
-DEFINE_SIMPLE_ATTRIBUTE(m4u_test_fops, m4u_test_get, m4u_test_set, "%llu\n");
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+DEFINE_SIMPLE_ATTRIBUTE(m4u_debug_test_fops,
+	m4u_test_get,
+	m4u_test_set,
+	"%llu\n");
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+DEFINE_PROC_ATTRIBUTE(m4u_proc_test_fops,
+	m4u_test_get,
+	m4u_test_set,
+	"%llu\n");
+#endif
 #endif
 
 static int m4u_log_level_set(void *data, u64 val)
@@ -1480,8 +1455,19 @@ static int m4u_log_level_get(void *data, u64 *val)
 	return 0;
 }
 
-DEFINE_SIMPLE_ATTRIBUTE(m4u_log_level_fops,
-	m4u_log_level_get, m4u_log_level_set, "%llu\n");
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+DEFINE_SIMPLE_ATTRIBUTE(m4u_debug_log_level_fops,
+	m4u_log_level_get,
+	m4u_log_level_set,
+	"%llu\n");
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+DEFINE_PROC_ATTRIBUTE(m4u_proc_log_level_fops,
+	m4u_log_level_get,
+	m4u_log_level_set,
+	"%llu\n");
+#endif
 
 static int m4u_debug_freemva_set(void *data, u64 val)
 {
@@ -1503,8 +1489,20 @@ static int m4u_debug_freemva_get(void *data, u64 *val)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 DEFINE_SIMPLE_ATTRIBUTE(m4u_debug_freemva_fops,
-	m4u_debug_freemva_get, m4u_debug_freemva_set, "%llu\n");
+	m4u_debug_freemva_get,
+	m4u_debug_freemva_set,
+	"%llu\n");
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+DEFINE_PROC_ATTRIBUTE(m4u_proc_freemva_fops,
+	m4u_debug_freemva_get,
+	m4u_debug_freemva_set,
+	"%llu\n");
+#endif
+
 
 int m4u_debug_port_show(struct seq_file *s, void *unused)
 {
@@ -1512,6 +1510,7 @@ int m4u_debug_port_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_port_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_port_show, inode->i_private);
@@ -1523,6 +1522,21 @@ const struct file_operations m4u_debug_port_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_port_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_port_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_port_fops = {
+	.open = m4u_proc_port_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 int m4u_debug_mva_show(struct seq_file *s, void *unused)
 {
@@ -1530,6 +1544,7 @@ int m4u_debug_mva_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_mva_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_mva_show, inode->i_private);
@@ -1541,6 +1556,21 @@ const struct file_operations m4u_debug_mva_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_mva_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_mva_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_mva_fops = {
+	.open = m4u_proc_mva_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 int m4u_debug_buf_show(struct seq_file *s, void *unused)
 {
@@ -1548,6 +1578,7 @@ int m4u_debug_buf_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_buf_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_buf_show, inode->i_private);
@@ -1559,6 +1590,21 @@ const struct file_operations m4u_debug_buf_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_buf_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_buf_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_buf_fops = {
+	.open = m4u_proc_buf_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 int m4u_debug_monitor_show(struct seq_file *s, void *unused)
 {
@@ -1566,6 +1612,7 @@ int m4u_debug_monitor_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_monitor_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_monitor_show, inode->i_private);
@@ -1577,6 +1624,21 @@ const struct file_operations m4u_debug_monitor_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_monitor_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_monitor_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_monitor_fops = {
+	.open = m4u_proc_monitor_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 int m4u_debug_register_show(struct seq_file *s, void *unused)
 {
@@ -1584,6 +1646,7 @@ int m4u_debug_register_show(struct seq_file *s, void *unused)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 int m4u_debug_register_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, m4u_debug_register_show, inode->i_private);
@@ -1595,12 +1658,33 @@ const struct file_operations m4u_debug_register_fops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif
+
+#if IS_ENABLED(CONFIG_PROC_FS)
+int m4u_proc_register_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, m4u_debug_register_show, PDE_DATA(inode));
+}
+
+const struct file_operations m4u_proc_register_fops = {
+	.open = m4u_proc_register_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif
 
 int m4u_debug_init(struct m4u_device *m4u_dev)
 {
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct dentry *debug_file;
+#endif
+#if IS_ENABLED(CONFIG_PROC_FS)
+	struct proc_dir_entry *proc_file;
+#endif
 	struct m4u_domain_t *domain = m4u_get_domain_by_id(0);
 
+#if IS_ENABLED(CONFIG_DEBUG_FS)
 	m4u_dev->debug_root = debugfs_create_dir("m4u", NULL);
 
 	if (IS_ERR_OR_NULL(m4u_dev->debug_root))
@@ -1615,16 +1699,10 @@ int m4u_debug_init(struct m4u_device *m4u_dev)
 		0644, m4u_dev->debug_root, domain, &m4u_debug_fops);
 	if (IS_ERR_OR_NULL(debug_file))
 		M4UMSG("m4u: failed to create debug files 2.\n");
-#if 0
-	debug_file = debugfs_create_file("mva_test",
-		0644, m4u_dev->debug_root, domain, &m4u_mva_debug);
-	if (IS_ERR_OR_NULL(debug_file))
-		M4UMSG("m4u: failed to create mva_test files 2-1.\n");
-#endif
 
 #if (M4U_DVT != 0)
 	debug_file = debugfs_create_file("test",
-		0644, m4u_dev->debug_root, domain, &m4u_test_fops);
+		0644, m4u_dev->debug_root, domain, &m4u_debug_test_fops);
 	if (IS_ERR_OR_NULL(debug_file))
 		M4UMSG("m4u: failed to create debug files 3.\n");
 #endif
@@ -1635,7 +1713,7 @@ int m4u_debug_init(struct m4u_device *m4u_dev)
 		M4UMSG("m4u: failed to create debug files 4.\n");
 
 	debug_file = debugfs_create_file("log_level",
-		0644, m4u_dev->debug_root, domain, &m4u_log_level_fops);
+		0644, m4u_dev->debug_root, domain, &m4u_debug_log_level_fops);
 	if (IS_ERR_OR_NULL(debug_file))
 		M4UMSG("m4u: failed to create debug files 5.\n");
 
@@ -1658,7 +1736,94 @@ int m4u_debug_init(struct m4u_device *m4u_dev)
 		0644, m4u_dev->debug_root, domain, &m4u_debug_mva_fops);
 	if (IS_ERR_OR_NULL(debug_file))
 		M4UMSG("m4u: failed to create debug files 9.\n");
+#endif
 
+#if IS_ENABLED(CONFIG_PROC_FS)
+		m4u_dev->proc_root = proc_mkdir("m4u_dbg", NULL);
+
+		if (IS_ERR_OR_NULL(m4u_dev->proc_root))
+			M4UMSG("m4u: failed to create proc dir.\n");
+
+		proc_file = proc_create_data("buffer",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_buf_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 1.\n");
+
+		proc_file = proc_create_data("debug",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 2.\n");
+
+#if (M4U_DVT != 0)
+		proc_file = proc_create_data("test",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_test_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 3.\n");
+#endif
+
+		proc_file = proc_create_data("port",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_port_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 4.\n");
+
+		proc_file = proc_create_data("log_level",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_log_level_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 5.\n");
+
+		proc_file = proc_create_data("monitor",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_monitor_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 6.\n");
+
+		proc_file = proc_create_data("register",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_register_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 7.\n");
+
+		proc_file = proc_create_data("freemva",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_freemva_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 8.\n");
+
+		proc_file = proc_create_data("mva",
+					     S_IFREG | 0644,
+					     m4u_dev->proc_root,
+					     &m4u_proc_mva_fops,
+					     domain);
+		if (IS_ERR_OR_NULL(proc_file))
+			M4UMSG("m4u: failed to create proc files 9.\n");
+#endif
 
 	return 0;
 }
+#else
+int m4u_debug_init(struct m4u_device *m4u_dev)
+{
+	/* do nothing */
+}
+#endif

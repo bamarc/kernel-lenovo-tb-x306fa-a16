@@ -1,24 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2016 MediaTek Inc.
  */
 
 #include <linux/stringify.h>
 #include <mtk_common_static_power.h>
 
 char *spower_name[] = {
-#if 0
-	"MTK_SPOWER_CPUL",
-	"MTK_SPOWER_CPUL_CLUSTER",
-#endif
 	"MTK_SPOWER_CPULL",
 	"MTK_SPOWER_CPULL_CLUSTER",
 	"MTK_SPOWER_CCI",
@@ -35,16 +23,6 @@ char *spower_name[] = {
 
 /* todo: devinfo_idx, devinfo_offset need to modify */
 struct spower_leakage_info spower_lkg_info[MTK_SPOWER_MAX] = {
-#if 0
-	[MTK_L_LEAKAGE] = {
-		.name = __stringify(MTK_L_LEAKAGE),
-		.devinfo_idx = DEVINFO_IDX_L,
-		.devinfo_offset = DEVINFO_OFF_L,
-		.value = DEF_CPUL_LEAKAGE,
-		.v_of_fuse = V_OF_FUSE_CPU,
-		.t_of_fuse = T_OF_FUSE,
-	},
-#endif
 	[MTK_LL_LEAKAGE] = {
 		.name = __stringify(MTK_LL_LEAKAGE),
 		.devinfo_idx = DEVINFO_IDX_LL,

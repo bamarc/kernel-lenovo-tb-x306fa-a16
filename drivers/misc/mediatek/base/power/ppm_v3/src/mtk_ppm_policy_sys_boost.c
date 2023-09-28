@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -167,7 +158,7 @@ void mt_ppm_sysboost_freq(enum ppm_sysboost_user user, unsigned int freq)
 	struct ppm_sysboost_data *data;
 	int i, freq_idx;
 
-	if (user >= NR_PPM_SYSBOOST_USER) {
+	if ((user >= NR_PPM_SYSBOOST_USER) || (user < 0)) {
 		ppm_err("@%s: Invalid input: user = %d, freq = %d\n",
 			__func__, user, freq);
 		return;
@@ -241,7 +232,7 @@ void mt_ppm_sysboost_set_freq_limit(enum ppm_sysboost_user user,
 	if ((max_freq != -1 && max_freq > get_cluster_max_cpufreq(cluster))
 		|| (min_freq != -1
 		&& min_freq < get_cluster_min_cpufreq(cluster))
-		|| user >= NR_PPM_SYSBOOST_USER) {
+		|| user >= NR_PPM_SYSBOOST_USER || user < 0) {
 		ppm_err("Invalid input: user/cl=%d/%d, min/max freq=%d/%d\n",
 			user, cluster, min_freq, max_freq);
 		return;

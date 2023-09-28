@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __M4U_V2_H__
@@ -17,10 +9,7 @@
 #include <linux/fs.h>
 #include "m4u_port.h"
 #include <linux/scatterlist.h>
-
-#if 1 /*ndef CONFIG_MTK_IOMMU*/
 #include "m4u_v2_ext.h"
-#endif
 
 struct m4u_port_array {
 	#define M4U_PORT_ATTR_EN		(1<<0)
@@ -41,14 +30,12 @@ int m4u_alloc_mva(struct m4u_client_t *client, M4U_PORT_ID port,
 int m4u_dealloc_mva(struct m4u_client_t *client,
 	M4U_PORT_ID port, unsigned int mva);
 
-int m4u_config_port(M4U_PORT_STRUCT *pM4uPort);
+int m4u_gz_sec_init(int mtk_iommu_sec_id);
+
+int m4u_config_port(struct m4u_port_config_struct *pM4uPort);
 int m4u_config_port_array(struct m4u_port_array *port_array);
 int m4u_monitor_start(int m4u_id);
 int m4u_monitor_stop(int m4u_id);
-
-int m4u_cache_sync(struct m4u_client_t *client, M4U_PORT_ID port,
-	unsigned long va, unsigned int size, unsigned int mva,
-	enum M4U_CACHE_SYNC_ENUM sync_type);
 
 struct m4u_client_t *m4u_create_client(void);
 int m4u_destroy_client(struct m4u_client_t *client);
@@ -84,9 +71,6 @@ extern void show_pte(struct mm_struct *mm, unsigned long addr);
 extern mmp_event M4U_MMP_Events[M4U_MMP_MAX];
 #endif
 
-#ifndef M4U_FPGAPORTING
-extern void smp_inner_dcache_flush_all(void);
-#endif
 /* m4u driver internal use -------------------------------------------------- */
 /*  */
 

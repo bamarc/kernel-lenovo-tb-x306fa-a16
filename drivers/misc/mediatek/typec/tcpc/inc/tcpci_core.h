@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef __LINUX_RT_TCPCI_CORE_H
@@ -22,6 +14,7 @@
 #include <linux/notifier.h>
 #include <linux/semaphore.h>
 #include <linux/spinlock.h>
+#include <linux/usb/typec.h>
 
 #include "tcpm.h"
 #include "tcpci_timer.h"
@@ -29,6 +22,9 @@
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 #include "pd_core.h"
+#ifdef CONFIG_TYPEC_WAIT_BC12
+#include <linux/power_supply.h>
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif
 
 /* The switch of log message */
@@ -301,8 +297,8 @@ struct tcpc_device {
 	struct device dev;
 	bool wake_lock_user;
 	uint8_t wake_lock_pd;
-	struct wakeup_source attach_wake_lock;
-	struct wakeup_source dettach_temp_wake_lock;
+	struct wakeup_source *attach_wake_lock;
+	struct wakeup_source *dettach_temp_wake_lock;
 
 	/* For tcpc timer & event */
 	uint32_t timer_handle_index;
@@ -310,7 +306,7 @@ struct tcpc_device {
 
 	struct alarm wake_up_timer;
 	struct delayed_work wake_up_work;
-	struct wakeup_source wakeup_wake_lock;
+	struct wakeup_source *wakeup_wake_lock;
 
 	ktime_t last_expire[PD_TIMER_NR];
 	struct mutex access_lock;
@@ -325,11 +321,12 @@ struct tcpc_device {
 	wait_queue_head_t  timer_wait_que;
 	struct task_struct *event_task;
 	struct task_struct *timer_task;
-	bool timer_thead_stop;
-	bool event_loop_thead_stop;
+	bool timer_thread_stop;
+	bool event_loop_thread_stop;
 
 	struct delayed_work	init_work;
 	struct delayed_work	event_init_work;
+	struct workqueue_struct *evt_wq;
 	struct srcu_notifier_head evt_nh[TCP_NOTIFY_IDX_NR];
 	struct tcpc_managed_res *mr_head;
 	struct mutex mr_lock;
@@ -351,6 +348,7 @@ struct tcpc_device {
 	bool typec_power_ctrl;
 	bool typec_watchdog;
 	bool typec_reach_vsafe0v;
+	bool typec_is_attached_src;
 
 	int typec_usb_sink_curr;
 
@@ -401,16 +399,18 @@ struct tcpc_device {
 
 	uint32_t tcpc_flags;
 
-#ifdef CONFIG_DUAL_ROLE_USB_INTF
-#ifndef FACTORY_VERSION
-	struct dual_role_phy_instance *dr_usb;
+	struct typec_capability typec_caps;
+	struct typec_port *typec_port;
+	struct device_connection dev_conn;
 	uint8_t dual_role_supported_modes;
 	uint8_t dual_role_mode;
 	uint8_t dual_role_pr;
 	uint8_t dual_role_dr;
 	uint8_t dual_role_vconn;
-#endif
-#endif /* CONFIG_DUAL_ROLE_USB_INTF */
+	struct usb_pd_identity partner_ident;
+	struct typec_partner_desc partner_desc;
+	struct typec_partner *partner;
+	bool pd_capable;
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 	/* Event */
@@ -477,6 +477,10 @@ struct tcpc_device {
 	uint8_t charging_status;
 	int bat_soc;
 #endif /* CONFIG_USB_PD_REV30 */
+#ifdef CONFIG_TYPEC_WAIT_BC12
+	uint8_t sink_wait_bc12_count;
+	struct power_supply *chg_psy;
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif /* CONFIG_USB_POWER_DELIVERY */
 	u8 vbus_level:2;
 	bool vbus_safe0v;
@@ -487,6 +491,7 @@ struct tcpc_device {
 	/* TypeC Shield Protection */
 #ifdef CONFIG_WATER_DETECTION
 	int usbid_calib;
+	int bootmode;
 #endif /* CONFIG_WATER_DETECTION */
 #ifdef CONFIG_CABLE_TYPE_DETECTION
 	enum tcpc_cable_type typec_cable_type;

@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/cpufreq.h>
 #include "mtk_ppm_api.h"
@@ -76,6 +67,12 @@ unsigned int mt_ppm_thermal_get_cur_power(void)
 	return 0;
 }
 
+int ppm_find_pwr_idx(struct ppm_cluster_status *cluster_status)
+{
+	return 0;
+}
+
+
 /* User limit policy */
 unsigned int mt_ppm_userlimit_cpu_core(unsigned int cluster_num,
 	struct ppm_limit_data *data)
@@ -124,5 +121,3 @@ unsigned int ppm_get_cluster_cpi(unsigned int cluster)
 {
 	return 0;
 }
-
-

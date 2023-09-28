@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __MT_CCCI_COMMON_H__
@@ -321,6 +313,9 @@ enum{
 #define CCCI_ERR_LOAD_IMG_NOT_FOUND \
 	(CCCI_ERR_LOAD_IMG_START_ID+13)
 
+/* -- boot mode  -- */
+#define DISABLE_MTK_BOOT_MODE 1
+
 /* export to other kernel modules, */
 /*better not let other module include ECCCI header directly (except IPC...) */
 enum MD_STATE_FOR_USER {
@@ -552,14 +547,10 @@ enum SMEM_USER_ID {
 	SMEM_USER_RAW_MD_CONSYS,
 	SMEM_USER_RAW_PHY_CAP,
 	SMEM_USER_RAW_USIP,
-	SMEM_USER_RESV_0, /* Sync to MT6779 SMEM_USER_MAX_K */
-	SMEM_USER_ALIGN_PADDING, /* Sync to MT6779 SMEM_USER_NON_PADDING */
 	SMEM_USER_RAW_UDC_DATA,
 	SMEM_USER_RAW_UDC_DESCTAB,
 	SMEM_USER_RAW_AMMS_POS,
-	SMEM_USER_RAW_ALIGN_PADDING, /* = SMEM_USER_RAW_AMMS_ALIGN_PADDING */
-	SMEM_USER_MD_WIFI_PROXY,
-	SMEM_USER_MD_NVRAM_CACHE,
+	SMEM_USER_RAW_ALIGN_PADDING,
 	SMEM_USER_MAX,
 };
 
@@ -594,8 +585,8 @@ void ccci_md_mem_reserve(void);
 unsigned int get_modem_is_enabled(int md_id);
 unsigned int ccci_get_modem_nr(void);
 int ccci_init_security(void);
-int ccci_sysfs_add_modem(int md_id, void *kobj, void *ktype, get_status_func_t,
-	boot_md_func_t);
+int ccci_sysfs_add_modem(int md_id, void *kobj, void *ktype,
+	get_status_func_t get_sta_func, boot_md_func_t boot_func);
 int get_modem_support_cap(int md_id); /* Export by ccci util */
 int set_modem_support_cap(int md_id, int new_val);
 char *ccci_get_md_info_str(int md_id);
@@ -612,7 +603,6 @@ int get_md_resv_udc_info(int md_id, unsigned int *udc_noncache_size,
 int get_md1_md3_resv_smem_info(int md_id, phys_addr_t *rw_base,
 	unsigned int *rw_size);
 unsigned int get_md_resv_phy_cap_size(int md_id);
-int get_md_smem_dfd_size(int md_id);
 int get_smem_amms_pos_size(int md_id);
 int get_smem_align_padding_size(int md_id);
 int get_md_smem_dfd_size(int md_id);
@@ -642,7 +632,7 @@ int modem_dcd_state(void);
 void notify_time_update(void);
 int wait_time_update_notify(void);
 /* callback for system power off*/
-void ccci_power_off(void);
+//void ccci_power_off(void);
 /* LK load modem, Export by ccci util */
 int modem_run_env_ready(int md_id);
 int get_lk_load_md_info(char buf[], int size);
@@ -696,8 +686,6 @@ int get_md_img_type(int md_id);
 int get_legacy_md_type(int md_id);
 int check_md_type(int data);
 
-int get_nc_smem_region_info(unsigned int id, unsigned int *ap_off,
-				unsigned int *md_off, unsigned int *size);
 int get_md_resv_csmem_info(int md_id, phys_addr_t *buf_base,
 	unsigned int *buf_size);
 int get_md_cache_region_info(int region_id, unsigned int *buf_base,

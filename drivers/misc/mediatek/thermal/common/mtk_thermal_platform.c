@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/uaccess.h>
@@ -45,21 +37,21 @@
 unsigned long (*mtk_thermal_get_gpu_loading_fp)(void) = NULL;
 EXPORT_SYMBOL(mtk_thermal_get_gpu_loading_fp);
 
-	bool __attribute__ ((weak))
+bool __attribute__ ((weak))
 mtk_get_gpu_loading(unsigned int *pLoading)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 0;
 }
 
-	int __attribute__ ((weak))
+int __attribute__ ((weak))
 force_get_tbat(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return 30;
 }
 
-	unsigned int __attribute__ ((weak))
+unsigned int __attribute__ ((weak))
 mt_gpufreq_get_cur_freq(void)
 {
 	return 0;
@@ -76,10 +68,10 @@ static DEFINE_MUTEX(MTM_SYSINFO_LOCK);
 /* Macro */
 /* ************************************ */
 #define THRML_LOG(fmt, args...) \
-	do { \
-		if (enable_ThermalMonitor)\
+do { \
+	if (enable_ThermalMonitor)\
 		pr_notice("THERMAL/PLATFORM" fmt, ##args); \
-	} while (0)
+} while (0)
 
 
 #define THRML_ERROR_LOG(fmt, args...) \
@@ -123,11 +115,11 @@ static int cpufreqs[NO_CPU_CORES];
 static int cpuloadings[NO_CPU_CORES];
 
 #define SEEK_BUFF(x, c)	\
-	do { \
-		while (*x != c)\
-			x++; \
+do { \
+	while (*x != c)\
 		x++; \
-	} while (0)
+	x++; \
+} while (0)
 
 
 #define TRIMz_ex(tz, x)   ((tz = (unsigned long long)(x)) < 0 ? 0 : tz)
@@ -137,7 +129,6 @@ static int cpuloadings[NO_CPU_CORES];
 /* ********************************************* */
 #include <linux/kernel_stat.h>
 #include <linux/cpumask.h>
-#include <asm/cputime.h>
 #include <linux/sched.h>
 #include <linux/tick.h>
 #include <linux/time.h>
@@ -177,7 +168,7 @@ static u64 get_idle_time(int cpu)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.idle */
 		idle = kcpustat_cpu(cpu).cpustat[CPUTIME_IDLE];
 	else
-		idle = usecs_to_cputime64(idle_time);
+		idle = idle_time * NSEC_PER_USEC;
 
 	return idle;
 }
@@ -193,7 +184,7 @@ static u64 get_iowait_time(int cpu)
 		/* !NO_HZ or cpu offline so we can rely on cpustat.iowait */
 		iowait = kcpustat_cpu(cpu).cpustat[CPUTIME_IOWAIT];
 	else
-		iowait = usecs_to_cputime64(iowait_time);
+		iowait = iowait_time * NSEC_PER_USEC;
 
 	return iowait;
 }
@@ -209,22 +200,22 @@ static int get_sys_cpu_usage_info_ex(void)
 
 	for_each_online_cpu(nCoreIndex) {
 		if (nCoreIndex >= NO_CPU_CORES) {
-#ifdef CONFIG_MTK_AEE_FEATURE
+			#ifdef CONFIG_MTK_AEE_FEATURE
 			aee_kernel_warning("thermal",
 				"nCoreIndex %d over NO_CPU_CORES %d\n",
 				nCoreIndex, NO_CPU_CORES);
-#endif
+			#endif
 			return 0;
 		}
 		/* Get CPU Info */
 		cpu_index_list[nCoreIndex].u[CPU_USAGE_CURRENT_FIELD] =
-			kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_USER];
+		    kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_USER];
 
 		cpu_index_list[nCoreIndex].n[CPU_USAGE_CURRENT_FIELD] =
-			kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_NICE];
+		    kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_NICE];
 
 		cpu_index_list[nCoreIndex].s[CPU_USAGE_CURRENT_FIELD] =
-			kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_SYSTEM];
+		    kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_SYSTEM];
 
 		cpu_index_list[nCoreIndex].i[CPU_USAGE_CURRENT_FIELD] =
 						get_idle_time(nCoreIndex);
@@ -233,77 +224,77 @@ static int get_sys_cpu_usage_info_ex(void)
 						get_iowait_time(nCoreIndex);
 
 		cpu_index_list[nCoreIndex].q[CPU_USAGE_CURRENT_FIELD] =
-			kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_IRQ];
+		    kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_IRQ];
 
 		cpu_index_list[nCoreIndex].sq[CPU_USAGE_CURRENT_FIELD] =
-			kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_SOFTIRQ];
+		    kcpustat_cpu(nCoreIndex).cpustat[CPUTIME_SOFTIRQ];
 
 		/* Frame */
 		cpu_index_list[nCoreIndex].u[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].u[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].u[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].u[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].u[CPU_USAGE_SAVE_FIELD];
 
 		cpu_index_list[nCoreIndex].n[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].n[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].n[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].n[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].n[CPU_USAGE_SAVE_FIELD];
 
 		cpu_index_list[nCoreIndex].s[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].s[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].s[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].s[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].s[CPU_USAGE_SAVE_FIELD];
 
 		cpu_index_list[nCoreIndex].i[CPU_USAGE_FRAME_FIELD] =
-			TRIMz_ex(cpu_index_list[nCoreIndex].tz,
+		    TRIMz_ex(cpu_index_list[nCoreIndex].tz,
 			(cpu_index_list[nCoreIndex].i[CPU_USAGE_CURRENT_FIELD] -
 			cpu_index_list[nCoreIndex].i[CPU_USAGE_SAVE_FIELD]));
 
 		cpu_index_list[nCoreIndex].w[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].w[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].w[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].w[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].w[CPU_USAGE_SAVE_FIELD];
 
 		cpu_index_list[nCoreIndex].q[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].q[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].q[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].q[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].q[CPU_USAGE_SAVE_FIELD];
 
 		cpu_index_list[nCoreIndex].sq[CPU_USAGE_FRAME_FIELD] =
-			cpu_index_list[nCoreIndex].sq[CPU_USAGE_CURRENT_FIELD] -
-			cpu_index_list[nCoreIndex].sq[CPU_USAGE_SAVE_FIELD];
+		    cpu_index_list[nCoreIndex].sq[CPU_USAGE_CURRENT_FIELD] -
+		    cpu_index_list[nCoreIndex].sq[CPU_USAGE_SAVE_FIELD];
 
 		/* Total Frame */
 		cpu_index_list[nCoreIndex].tot_frme =
-			cpu_index_list[nCoreIndex].u[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].n[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].s[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].i[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].w[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].q[CPU_USAGE_FRAME_FIELD] +
-			cpu_index_list[nCoreIndex].sq[CPU_USAGE_FRAME_FIELD];
+		    cpu_index_list[nCoreIndex].u[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].n[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].s[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].i[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].w[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].q[CPU_USAGE_FRAME_FIELD] +
+		    cpu_index_list[nCoreIndex].sq[CPU_USAGE_FRAME_FIELD];
 
 		/* CPU Usage */
 		if (cpu_index_list[nCoreIndex].tot_frme > 0) {
 			cpuloadings[nCoreIndex] =
-			(100 -
-			(((int)cpu_index_list[nCoreIndex].
-				i[CPU_USAGE_FRAME_FIELD] * 100) /
-				(int)cpu_index_list[nCoreIndex].tot_frme));
+			    (100 -
+			(((int)cpu_index_list[nCoreIndex]
+			.i[CPU_USAGE_FRAME_FIELD] * 100) /
+			      (int)cpu_index_list[nCoreIndex].tot_frme));
 		} else {
 			/* CPU unplug case */
 			cpuloadings[nCoreIndex] = 0;
 		}
 
 		cpu_index_list[nCoreIndex].u[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].u[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].u[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].n[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].n[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].n[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].s[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].s[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].s[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].i[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].i[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].i[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].w[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].w[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].w[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].q[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].q[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].q[CPU_USAGE_CURRENT_FIELD];
 		cpu_index_list[nCoreIndex].sq[CPU_USAGE_SAVE_FIELD] =
-			cpu_index_list[nCoreIndex].sq[CPU_USAGE_CURRENT_FIELD];
+		    cpu_index_list[nCoreIndex].sq[CPU_USAGE_CURRENT_FIELD];
 
 		THRML_LOG("CPU%d Frame:%lu USAGE:%d\n", nCoreIndex,
 				cpu_index_list[nCoreIndex].tot_frme,
@@ -318,7 +309,7 @@ static int get_sys_cpu_usage_info_ex(void)
 					cpu_index_list[nCoreIndex].i[i],
 					cpu_index_list[nCoreIndex].w[i],
 					cpu_index_list[nCoreIndex].q[i],
-					cpu_index_list[nCoreIndex].sq[i]);
+			     cpu_index_list[nCoreIndex].sq[i]);
 
 		}
 	}
@@ -350,12 +341,12 @@ static int get_sys_all_cpu_freq_info(void)
 					mtktscpu_limited_dmips);
 
 			if (dmips_limit_warned == false) {
-#ifdef CONFIG_MTK_AEE_FEATURE
+				#ifdef CONFIG_MTK_AEE_FEATURE
 				aee_kernel_warning("thermal",
 						"cpu %d over limit %d\n",
 						cpu_total_dmips,
 						mtktscpu_limited_dmips);
-#endif
+				#endif
 				dmips_limit_warned = true;
 			}
 		}
@@ -393,7 +384,7 @@ static ssize_t mtk_thermal_validation_wr
 		}
 		return count;
 	}
-	THRML_ERROR_LOG("[mtk_thermal_validation_wr] bad argument\n");
+	THRML_ERROR_LOG("[%s] bad argument\n", __func__);
 	return -EINVAL;
 }
 
@@ -422,7 +413,8 @@ static int __init mtk_thermal_platform_init(void)
 			&mtk_thermal_validation_fops);
 	if (!entry) {
 		THRML_ERROR_LOG(
-			"[mtk_thermal_platform_init] Can not create /proc/driver/tm_validation\n");
+			"[%s] Can not create /proc/driver/tm_validation\n",
+			__func__);
 	}
 
 	return err;
@@ -470,7 +462,7 @@ int mtk_thermal_get_gpu_info(int *nocores, int **gpufreq, int **gpuloading)
 	/* ****************** */
 	/* GPU Index */
 	/* ****************** */
-	THRML_LOG("[mtk_thermal_get_gpu_info]\n");
+	THRML_LOG("[%s]\n", __func__);
 
 	if (nocores)
 		*nocores = NO_GPU_CORES;
@@ -500,13 +492,13 @@ EXPORT_SYMBOL(mtk_thermal_get_gpu_info);
 
 
 enum {
-	/*	TXPWR_MD1 = 0,
-	 *	TXPWR_MD2 =1,
-	 *	RFTEMP_2G_MD1 =2,
-	 *	RFTEMP_2G_MD2 = 3,
-	 *	RFTEMP_3G_MD1 = 4,
-	 *	RFTEMP_3G_MD2 = 5,
-	 */
+/*	TXPWR_MD1 = 0,
+ *	TXPWR_MD2 =1,
+ *	RFTEMP_2G_MD1 =2,
+ *	RFTEMP_2G_MD2 = 3,
+ *	RFTEMP_3G_MD1 = 4,
+ *	RFTEMP_3G_MD2 = 5,
+ */
 	WiFi_TP = 6,
 	Mobile_TP = 7,
 	NO_EXTRA_THERMAL_ATTR

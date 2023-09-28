@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2018 MediaTek Inc.
  */
 
 #ifndef AUDIO_TASK_H
@@ -31,19 +23,20 @@ enum {
 	TASK_SCENE_CAPTURE_UL1          = 10,
 	TASK_SCENE_A2DP                 = 11,
 	TASK_SCENE_DATAPROVIDER         = 12,
-	TASK_SCENE_CALL_FINAL           = 13,
-	TASK_SCENE_KTV                  = 14,
+	TASK_SCENE_MUSIC                = 13,
+	TASK_SCENE_CALL_FINAL           = 14,
+	TASK_SCENE_FAST                 = 15,
+	TASK_SCENE_KTV                  = 16,
+	TASK_SCENE_CAPTURE_RAW          = 17,
 
 	/* control for driver */
-	TASK_SCENE_AUD_DAEMON,
 	TASK_SCENE_AUDIO_CONTROLLER_HIFI3_A,
 	TASK_SCENE_AUDIO_CONTROLLER_HIFI3_B,
+	TASK_SCENE_AUD_DAEMON_A,
+	TASK_SCENE_AUD_DAEMON_B,
 	TASK_SCENE_AUDIO_CONTROLLER_CM4,
 	TASK_SCENE_SIZE,
 	TASK_SCENE_INVALID
 };
-
-
-
 #endif /* end of AUDIO_TASK_H */
 

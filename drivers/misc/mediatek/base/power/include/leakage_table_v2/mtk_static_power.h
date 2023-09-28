@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #ifndef __MTK_STATIC_POWER_H__
@@ -49,8 +41,6 @@
 #include "mtk_static_power_mt6779.h"
 #endif
 
-extern u32 get_devinfo_with_index(u32 index);
-
 /*
  * @argument
  * dev: the enum of MT_SPOWER_xxx
@@ -64,6 +54,5 @@ extern int mt_spower_get_leakage(int dev, unsigned int voltage, int degree);
 extern int mt_spower_get_efuse_lkg(int dev);
 
 extern int mt_spower_init(void);
-
 
 #endif

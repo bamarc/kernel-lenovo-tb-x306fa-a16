@@ -1,20 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.
- * If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Michael Hsiao <michael.hsiao@mediatek.com>
  */
-
 
 /*******************************************************************************
  *
@@ -366,8 +354,8 @@ snd_pcm_uframes_t get_mem_frame_index(struct snd_pcm_substream *substream,
 void mem_blk_spinlock(enum soc_aud_digital_block mem_blk);
 void mem_blk_spinunlock(enum soc_aud_digital_block mem_blk);
 int mtk_memblk_copy(struct snd_pcm_substream *substream, int channel,
-		    snd_pcm_uframes_t pos, void __user *dst,
-		    snd_pcm_uframes_t count,
+		    unsigned long pos, void __user *dst,
+		    unsigned long count,
 		    struct afe_mem_control_t *pMemControl,
 		    enum soc_aud_digital_block mem_blk);
 

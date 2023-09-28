@@ -143,6 +143,7 @@ static void suspend_lcm_register(void)
 		data_array[0] = 0x21B11500;
 		dsi_set_cmdq(data_array, 1, 1);
 	}
+
 }
 
 #if 0
@@ -167,7 +168,7 @@ static void init_lcm_register(void)
 
 	data_array[0] = 0x00110500;
 	dsi_set_cmdq(data_array, 1, 1);
-	MDELAY(120);
+	MDELAY(50);
 
 	data_array[0] = 0x00033902;
 	data_array[1] = 0x00000051;
@@ -193,7 +194,7 @@ static void init_lcm_register(void)
 	data_array[5] = 0x1E1E1E1E;
 	data_array[6] = 0x00002000;
 	dsi_set_cmdq(data_array,7, 1);
-	MDELAY(10);
+	MDELAY(5);
 
 	data_array[0] = 0x03BD1500;
 	dsi_set_cmdq(data_array, 1, 1);
@@ -206,7 +207,7 @@ static void init_lcm_register(void)
 
 	data_array[0] = 0x00290500;
 	dsi_set_cmdq(data_array, 1, 1);
-	MDELAY(120);
+	MDELAY(20);
 }
 #endif
 
@@ -421,6 +422,7 @@ static void lcm_suspend(void)
 		MDELAY(2);
 		OCP2131_GPIO_ENP_disable();
 	}
+
 }
 
 static void lcm_resume(void)

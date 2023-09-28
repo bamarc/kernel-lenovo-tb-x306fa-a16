@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 /*******************Modify Following Strings for Debug************************/
@@ -279,7 +271,7 @@ static struct SENSOR_ATR_INFO sensorATR_Info[4] = {	/* Strength Range Min */
 };
 #endif
 
-#define IMX230MIPI_MaxGainIndex (116)
+#define IMX230MIPI_MaxGainIndex (115)
 kal_uint16 IMX230MIPI_sensorGainMapping[IMX230MIPI_MaxGainIndex][2] = {
 	{64, 0},
 	{65, 8},
@@ -395,7 +387,6 @@ kal_uint16 IMX230MIPI_sensorGainMapping[IMX230MIPI_MaxGainIndex][2] = {
 	{437, 437},
 	{449, 439},
 	{468, 442},
-	{489, 445},
 	{512, 448},
 };
 
@@ -703,7 +694,7 @@ static void set_shutter(kal_uint32 shutter)
 		 */
 
 		write_cmos_sensor(0x3028,
-		    read_cmos_sensor(0x3028) | (l_shift & 0x7));
+		    (read_cmos_sensor(0x3028) & 0xf8) | (l_shift & 0x7));
 
 		/* pr_debug("0x3028 0x%x\n", read_cmos_sensor(0x3028)); */
 
@@ -3700,23 +3691,27 @@ static kal_uint32 imx230_awb_gain(struct SET_SENSOR_AWB_GAIN *pSetSensorAWB)
 	UINT32 gbgain_32 = 0;
 	UINT32 bgain_32 = 0;
 
-	pr_info("imx230_awb_gain\n");
+	pr_info("%s\n", __func__);
 
 	grgain_32 = (pSetSensorAWB->ABS_GAIN_GR << 8) >> 9;
 	rgain_32 = (pSetSensorAWB->ABS_GAIN_R << 8) >> 9;
 	bgain_32 = (pSetSensorAWB->ABS_GAIN_B << 8) >> 9;
 	gbgain_32 = (pSetSensorAWB->ABS_GAIN_GB << 8) >> 9;
 
-	pr_info("[imx230_awb_gain] ABS_GAIN_GR:%d, grgain_32:%d\n",
+	pr_info("[%s] ABS_GAIN_GR:%d, grgain_32:%d\n",
+		__func__,
 		pSetSensorAWB->ABS_GAIN_GR,
 		grgain_32);
-	pr_info("[imx230_awb_gain] ABS_GAIN_R:%d, rgain_32:%d\n",
+	pr_info("[%s] ABS_GAIN_R:%d, rgain_32:%d\n",
+		__func__,
 		pSetSensorAWB->ABS_GAIN_R,
 		rgain_32);
-	pr_info("[imx230_awb_gain] ABS_GAIN_B:%d, bgain_32:%d\n",
+	pr_info("[%s] ABS_GAIN_B:%d, bgain_32:%d\n",
+		__func__,
 		pSetSensorAWB->ABS_GAIN_B,
 		bgain_32);
-	pr_info("[imx230_awb_gain] ABS_GAIN_GB:%d, gbgain_32:%d\n",
+	pr_info("[%s] ABS_GAIN_GB:%d, gbgain_32:%d\n",
+		__func__,
 		pSetSensorAWB->ABS_GAIN_GB,
 		gbgain_32);
 

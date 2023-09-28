@@ -1,33 +1,26 @@
-#
-# Copyright (C) 2015 MediaTek Inc.
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License version 2 as
-# published by the Free Software Foundation.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-# GNU General Public License for more details.
-#
+# SPDX-License-Identifier: GPL-2.0
 subdir-ccflags-y += -Werror
 
 # dsp related code
 obj-$(CONFIG_MTK_AUDIODSP_SUPPORT) += audio_dsp/
 obj-$(CONFIG_SND_SOC_MTK_AUDIO_DSP) += audio_dsp/
-obj-$(CONFIG_MTK_VOW_BARGE_IN_SUPPORT) += scp_vow/
+#obj-$(CONFIG_MTK_VOW_BARGE_IN_SUPPORT) += scp_vow/
 # btcvsd
+ifeq ($(CONFIG_SND_SOC_MT6779_MT6359),m)
+subdir-ccflags-y += -DASOC_TEMP_BYPASS
+endif
 obj-$(CONFIG_SND_SOC_MTK_BTCVSD) += common/
 obj-$(CONFIG_MTK_AUDIO_TUNNELING_SUPPORT) += common_int/
 obj-$(CONFIG_SND_SOC_MEDIATEK) += common/
 obj-$(CONFIG_SND_SOC_MT2701) += mt2701/
-obj-$(CONFIG_SND_SOC_MT3967) += mt3967/
+obj-$(CONFIG_SND_SOC_MT6797) += mt6797/
 obj-$(CONFIG_SND_SOC_MT6779) += mt6779/
 obj-$(CONFIG_SND_SOC_MT8173) += mt8173/
-obj-$(CONFIG_SND_SOC_MT8163) += mt_soc_audio_8163/
+obj-$(CONFIG_SND_SOC_AW87519) += aw87519/
 
+# include path
+subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/include/mt-plat
 #obj-$(CONFIG_SND_SOC_DSPG) += sound_card_integration/
-
 # adsp
 ifeq ($(CONFIG_MTK_AURISYS_PHONE_CALL_SUPPORT),y)
 subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/audio_ipi/common/framework/
@@ -50,10 +43,12 @@ MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
 MTK_CODEC := $(subst ",,$(CONFIG_MTK_SND_SOC_CODEC))
 
 # flags for not ready feature, uncomment after ready
-subdir-ccflags-y += -D_GIT318_READY
-subdir-ccflags-y += -D_GIT318_PMIC_READY
 subdir-ccflags-y += -DAUDIO_USING_WRAP_DRIVER
 subdir-ccflags-y += -D_MT_IDLE_HEADER
+
+ifeq ($(CONFIG_SND_SOC_AW87519),y)
+subdir-ccflags-y += -DSND_SOC_AW87519
+endif
 
 # include path
 subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/accdet/mt6358
@@ -82,16 +77,12 @@ ifneq  ($(MTK_CODEC),)
 subdir-ccflags-y += -Werror -I$(src)/codec/$(MTK_CODEC)
 endif
 
-# vendor include path
-subdir-ccflags-y += -Werror -I$(src)/vendor
-
 subdir-ccflags-y += -Werror -Wno-incompatible-pointer-types
 
 # Update pmic built flow to avoid codec init later than codec probe
 ifneq  ($(MTK_CODEC),)
 obj-y += codec/$(MTK_CODEC)/
 endif
-obj-y += vendor/
 obj-y += common_int/
 
 ifeq ($(MTK_PLATFORM),mt6758)

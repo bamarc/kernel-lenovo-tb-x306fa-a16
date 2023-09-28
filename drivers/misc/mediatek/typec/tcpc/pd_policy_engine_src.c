@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Power Delivery Policy Engine for SRC
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/delay.h>
@@ -25,6 +15,24 @@
 
 void pe_src_startup_entry(struct pd_port *pd_port)
 {
+	enum typec_pwr_opmode opmode;
+
+	switch (pd_port->tcpc_dev->typec_remote_rp_level) {
+	case TYPEC_CC_VOLT_SNK_DFT:
+		opmode = TYPEC_PWR_MODE_USB;
+		break;
+	case TYPEC_CC_VOLT_SNK_1_5:
+		opmode = TYPEC_PWR_MODE_1_5A;
+		break;
+	case TYPEC_CC_VOLT_SNK_3_0:
+		opmode = TYPEC_PWR_MODE_3_0A;
+		break;
+	default:
+		opmode = TYPEC_PWR_MODE_USB;
+		break;
+	}
+
+	typec_set_pwr_opmode(pd_port->tcpc_dev->typec_port, opmode);
 	pd_reset_protocol_layer(pd_port, false);
 	pd_set_rx_enable(pd_port, PD_RX_CAP_PE_STARTUP);
 
@@ -38,23 +46,18 @@ void pe_src_startup_entry(struct pd_port *pd_port)
 
 void pe_src_discovery_entry(struct pd_port *pd_port)
 {
-	/* MessageID Should be 0 for First SourceCap (Ellisys)... */
-
 	/* The SourceCapabilitiesTimer continues to run during the states
 	 * defined in Source Startup Structured VDM Discover Identity State
 	 * Diagram
 	 */
 
-	pd_port->pe_data.msg_id_tx[TCPC_TX_SOP] = 0;
 	pd_port->pe_data.pd_connected = false;
 
 	pd_enable_timer(pd_port, PD_TIMER_SOURCE_CAPABILITY);
 
 #ifdef CONFIG_USB_PD_SRC_STARTUP_DISCOVER_ID
-	if (pd_is_discover_cable(pd_port)) {
-		pd_port->pe_data.msg_id_tx[TCPC_TX_SOP_PRIME] = 0;
+	if (pd_is_discover_cable(pd_port))
 		pd_enable_timer(pd_port, PD_TIMER_DISCOVER_ID);
-	}
 #endif
 }
 
@@ -86,6 +89,7 @@ void pe_src_transition_supply_entry(struct pd_port *pd_port)
 		pd_port->request_i_new = pd_port->request_i_op;
 	}
 
+	typec_set_pwr_opmode(pd_port->tcpc_dev->typec_port, TYPEC_PWR_MODE_PD);
 	pd_send_sop_ctrl_msg(pd_port, msg);
 }
 
@@ -100,6 +104,7 @@ void pe_src_ready_entry(struct pd_port *pd_port)
 {
 	pd_notify_pe_src_explicit_contract(pd_port);
 	pe_power_ready_entry(pd_port);
+	pd_port->tcpc_dev->typec_caps.data = TYPEC_PORT_DRD;
 }
 
 void pe_src_disabled_entry(struct pd_port *pd_port)

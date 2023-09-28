@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -254,36 +246,6 @@ static struct LCM_setting_table init_setting[] = {
 	{0xF0, 5, {0x55, 0xAA, 0x52, 0x08, 0x04} },/*page4*/
 };
 
-#if 0
-static struct LCM_setting_table lcm_set_window[] = {
-	{0x2A, 4, {0x00, 0x00, (FRAME_WIDTH >> 8), (FRAME_WIDTH & 0xFF)} },
-	{0x2B, 4, {0x00, 0x00, (FRAME_HEIGHT >> 8), (FRAME_HEIGHT & 0xFF)} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-#endif
-#if 0
-static struct LCM_setting_table lcm_sleep_out_setting[] = {
-	/* Sleep Out */
-	{0x11, 1, {0x00} },
-	{REGFLAG_DELAY, 120, {} },
-
-	/* Display ON */
-	{0x29, 1, {0x00} },
-	{REGFLAG_DELAY, 20, {} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-
-static struct LCM_setting_table lcm_deep_sleep_mode_in_setting[] = {
-	/* Display off sequence */
-	{0x28, 1, {0x00} },
-	{REGFLAG_DELAY, 20, {} },
-
-	/* Sleep Mode On */
-	{0x10, 1, {0x00} },
-	{REGFLAG_DELAY, 120, {} },
-	{REGFLAG_END_OF_TABLE, 0x00, {} }
-};
-#endif
 static struct LCM_setting_table bl_level[] = {
 	{0x51, 1, {0xFF} },
 	{REGFLAG_END_OF_TABLE, 0x00, {} }
@@ -353,7 +315,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->dsi.switch_mode = CMD_MODE;
 	lcm_dsi_mode = SYNC_PULSE_VDO_MODE;
 #endif
-	LCM_LOGI("lcm_get_params lcm_dsi_mode %d\n", lcm_dsi_mode);
+	LCM_LOGI("%s lcm_dsi_mode %d\n", __func__, lcm_dsi_mode);
 	params->dsi.switch_mode_enable = 0;
 
 	/* DSI */
@@ -550,56 +512,6 @@ static unsigned int lcm_esd_check(void)
 
 static unsigned int lcm_ata_check(unsigned char *buffer)
 {
-#if 0
-#ifndef BUILD_LK
-	unsigned int ret = 0;
-	unsigned int x0 = FRAME_WIDTH / 4;
-	unsigned int x1 = FRAME_WIDTH * 3 / 4;
-
-	unsigned char x0_MSB = ((x0 >> 8) & 0xFF);
-	unsigned char x0_LSB = (x0 & 0xFF);
-	unsigned char x1_MSB = ((x1 >> 8) & 0xFF);
-	unsigned char x1_LSB = (x1 & 0xFF);
-
-	unsigned int data_array[3];
-	unsigned char read_buf[4];
-
-	LCM_LOGI("ATA check size = 0x%x,0x%x,0x%x,0x%x\n",
-		x0_MSB, x0_LSB, x1_MSB, x1_LSB);
-	data_array[0] = 0x0005390A;	/* HS packet */
-	data_array[1] = (x1_MSB << 24) | (x0_LSB << 16) | (x0_MSB << 8) | 0x2a;
-	data_array[2] = (x1_LSB);
-	dsi_set_cmdq(data_array, 3, 1);
-
-	/* read id return two byte,version and id */
-	data_array[0] = 0x00043700;
-	dsi_set_cmdq(data_array, 1, 1);
-
-	read_reg_v2(0x2A, read_buf, 4);
-
-	if ((read_buf[0] == x0_MSB) && (read_buf[1] == x0_LSB)
-	    && (read_buf[2] == x1_MSB) && (read_buf[3] == x1_LSB))
-		ret = 1;
-	else
-		ret = 0;
-
-	x0 = 0;
-	x1 = FRAME_WIDTH - 1;
-
-	x0_MSB = ((x0 >> 8) & 0xFF);
-	x0_LSB = (x0 & 0xFF);
-	x1_MSB = ((x1 >> 8) & 0xFF);
-	x1_LSB = (x1 & 0xFF);
-
-	data_array[0] = 0x0005390A;	/* HS packet */
-	data_array[1] = (x1_MSB << 24) | (x0_LSB << 16) | (x0_MSB << 8) | 0x2a;
-	data_array[2] = (x1_LSB);
-	dsi_set_cmdq(data_array, 3, 1);
-	return ret;
-#else
-	return 0;
-#endif
-#endif
 	/*skip ata check*/
 	return 1;
 }

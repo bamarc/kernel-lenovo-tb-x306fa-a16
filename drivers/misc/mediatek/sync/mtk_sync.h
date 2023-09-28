@@ -1,14 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
+ * Author: Joey Pan <joey.pan@mediatek.com>
  */
 
 
@@ -26,15 +19,50 @@
 #ifdef __KERNEL__
 
 #include <linux/version.h>
-#include <../../../../../drivers/dma-buf/sync_debug.h>
-
+#include <linux/dma-fence.h>
 //#include <../drivers/staging/android/sw_sync.h>
+
+/**
+ * struct sync_timeline - sync object
+ * @kref:		reference count on fence.
+ * @name:		name of the sync_timeline. Useful for debugging
+ * @lock:		lock protecting @pt_list and @value
+ * @pt_tree:		rbtree of active (unsignaled/errored) sync_pts
+ * @pt_list:		list of active (unsignaled/errored) sync_pts
+ * @sync_timeline_list:	membership in global sync_timeline_list
+ */
+struct sync_timeline {
+	struct kref		kref;
+	char			name[32];
+
+	/* protected by lock */
+	u64			context;
+	int			value;
+
+	struct rb_root		pt_tree;
+	struct list_head	pt_list;
+	spinlock_t		lock;
+
+	struct list_head	sync_timeline_list;
+};
+
+/**
+ * struct sync_pt - sync_pt object
+ * @base: base fence object
+ * @link: link on the sync timeline's list
+ * @node: node in the sync timeline's tree
+ */
+struct sync_pt {
+	struct dma_fence base;
+	struct list_head link;
+	struct rb_node node;
+};
 
 /*
  * sync_timeline, sync_fence data structure
  */
 
-struct fence_data {
+struct mtk_sync_create_fence_data {
 	__u32 value;
 	char name[32];
 	__s32 fence;	/* fd of new fence */
@@ -44,8 +72,7 @@ struct fence_data {
 /*
  * sync_timeline, sync_fence API
  */
-
-extern struct sync_timeline *sync_timeline_create(const char *name);
+//extern struct sync_timeline *sync_timeline_create(const char *name); //cc
 
 /**
  * timeline_create() - creates a sync object
@@ -87,7 +114,8 @@ void timeline_inc(struct sync_timeline *obj, u32 value);
  * and assign the sync point to a newly created fence named @data->name.
  * A file descriptor binded with the fence is stored in @data->fence.
  */
-int fence_create(struct sync_timeline *obj, struct fence_data *data);
+int fence_create(struct sync_timeline *obj,
+		 struct mtk_sync_create_fence_data *data);
 
 #endif /* __KERNEL __ */
 

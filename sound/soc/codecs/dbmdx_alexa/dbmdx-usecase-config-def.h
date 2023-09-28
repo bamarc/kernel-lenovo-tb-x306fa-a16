@@ -46,7 +46,8 @@
 #define DBMDX_USECASE_MGR_LM_MODEL_OPTIONS_BITS		16
 #define DBMDX_USECASE_MGR_LM_MODEL_CUSTOM_PARAMS_MASK	0x00f00000
 #define DBMDX_USECASE_MGR_LM_MODEL_CUSTOM_PARAMS_BITS	20
-
+#define DBMDX_USECASE_MGR_LM_MODEL_PREFIX_MASK		0xff000000
+#define DBMDX_USECASE_MGR_LM_MODEL_PREFIX_BITS		24
 
 #define DBMDX_USECASE_MGR_LM_OP_STOP_DETECTION		0x0000
 #define DBMDX_USECASE_MGR_LM_OP_START_DETECTION		0x0001
@@ -200,7 +201,7 @@ struct usecase_config {
 	enum dbmdx_mem_loc	va_ve_asrp_mem_loc;
 	enum MIC_CONFIG_TYPE	config_mics;
 	u32			mic_config[4];
-	u32			mic_freq;
+	u32			mic_freq[4];
 	u32			audio_routing_config[NUM_OF_AUDIO_ROUTING_CONF];
 	struct tdm_config	tdm_configs_va[NUMBER_OF_TDM_CONFIGS_VA];
 	struct tdm_config	tdm_configs_va_ve[NUMBER_OF_TDM_CONFIGS_VA_VE];
@@ -232,7 +233,11 @@ struct usecase_config {
 	bool			va_chip_low_power_mode;
 	bool			va_ve_chip_low_power_mode;
 	enum OUTPUT_GAIN_TYPE	asrp_output_gain_type;
+	u32			asrp_tx_out_gain;
+	u32			asrp_vcpf_out_gain;
+	u32			asrp_rx_out_gain;
 	u32			num_of_output_channels;
+	u32			model_cp;
 	int			(*complex_clb_1)(struct dbmdx_private *p,
 						struct usecase_config *uc);
 	int			(*complex_clb_2)(struct dbmdx_private *p,

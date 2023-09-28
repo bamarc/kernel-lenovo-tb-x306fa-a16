@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 /*****************************************************************************
@@ -37,6 +29,7 @@
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
 #include <linux/seq_file.h>
+#include <linux/sched/clock.h>
 
 /*#include <linux/xlog.h>		 For xlog_printk(). */
 /*  */
@@ -56,9 +49,11 @@
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 
-#ifdef CONFIG_MTK_IOMMU_V2
-#include <mach/mt_iommu.h>
-#else
+//#ifdef CONFIG_MTK_IOMMU_V2
+//6779 common kernel project don't support this mtk modify
+//#include <mach/mt_iommu.h>
+//#else
+#ifdef CONFIG_MTK_M4U
 #include <m4u.h>
 #endif
 #include <cmdq_core.h>
@@ -72,27 +67,6 @@
 #include <linux/met_drv.h>
 #include <linux/mtk_ftrace.h>
 #endif
-#if 0
-/* Another Performance Measure Usage */
-#include <linux/kallsyms.h>
-#include <linux/ftrace_event.h>
-static unsigned long __read_mostly tracing_mark_write_addr;
-#define _kernel_trace_begin(name) {\
-	tracing_mark_write_addr = kallsyms_lookup_name("tracing_mark_write");\
-	event_trace_printk(tracing_mark_write_addr,\
-	"B|%d|%s\n", current->tgid, name);\
-}
-#define _kernel_trace_end() {\
-	event_trace_printk(tracing_mark_write_addr,  "E\n");\
-}
-/* How to Use */
-/* char strName[128]; */
-/* sprintf(strName, "TAG_K_WAKEUP (%d)",sof_count[_PASS1]); */
-/* _kernel_trace_begin(strName); */
-/* _kernel_trace_end(); */
-#endif
-
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -106,16 +80,8 @@ static unsigned long __read_mostly tracing_mark_write_addr;
 
 /*  #include "smi_common.h" */
 
-//#include <linux/wakelock.h>
-#ifdef CONFIG_PM_WAKELOCKS // modified by gasper for build pass
 #include <linux/pm_wakeup.h>
-#else
-#include <linux/wakelock.h>
-#endif
 
-/* FDVT Command Queue */
-/* #include "../../cmdq/mt6797/cmdq_record.h" */
-/* #include "../../cmdq/mt6797/cmdq_core.h" */
 
 /* CCF */
 #if !defined(CONFIG_MTK_LEGACY) && defined(CONFIG_COMMON_CLK) /*CCF*/
@@ -156,7 +122,7 @@ struct FDVT_CLK_STRUCT fdvt_clk;
 #define FDVT_USE_GCE
 /* #define FDVT_DEBUG_USE */
 #define DUMMY_FDVT	   (0)
-/* #define FDVT_MULTIPROCESS_TIMEING_ISSUE  */
+/* #define FDVT_MULTIPROCESS_TIMING_ISSUE  */
 /*I can' test the situation in FPGA due to slow FPGA. */
 #define MyTag "[FDVT]"
 #define IRQTag "KEEPER"
@@ -269,12 +235,7 @@ static struct Tasklet_table FDVT_tasklet[FDVT_IRQ_TYPE_AMOUNT] = {
 	{ISP_TaskletFunc_FDVT, &Fdvttkt[FDVT_IRQ_TYPE_INT_FDVT_ST]},
 };
 
-//struct wake_lock FDVT_wake_lock;
-#ifdef CONFIG_PM_WAKELOCKS
-struct wakeup_source FDVT_wake_lock;
-#else
-struct wake_lock FDVT_wake_lock;
-#endif
+struct wakeup_source *FDVT_wake_lock;
 
 static DEFINE_MUTEX(gFdvtMutex);
 static DEFINE_MUTEX(gFdvtDequeMutex);
@@ -339,17 +300,17 @@ struct FDVT_REQUEST_STRUCT {
 	unsigned int callerID; /* caller thread ID */
 	/* to judge it belongs to which frame package */
 	unsigned int enqueReqNum;
-	signed int FrameWRIdx; /* Frame write Index */
-	signed int RrameRDIdx; /* Frame read Index */
+	unsigned int FrameWRIdx; /* Frame write Index */
+	unsigned int RrameRDIdx; /* Frame read Index */
 	enum FDVT_FRAME_STATUS_ENUM
 	  FdvtFrameStatus[_SUPPORT_MAX_FDVT_FRAME_REQUEST_];
 	FDVT_Config FdvtFrameConfig[_SUPPORT_MAX_FDVT_FRAME_REQUEST_];
 };
 
 struct FDVT_REQUEST_RING_STRUCT {
-	signed int WriteIdx;	/* enque how many request  */
-	signed int ReadIdx;		/* read which request index */
-	signed int HWProcessIdx;	/* HWWriteIdx */
+	unsigned int WriteIdx;	/* enque how many request  */
+	unsigned int ReadIdx;		/* read which request index */
+	unsigned int HWProcessIdx;	/* HWWriteIdx */
 	struct FDVT_REQUEST_STRUCT
 	  FDVTReq_Struct[_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_];
 };
@@ -443,7 +404,8 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
  *   each log must shorter than 512 bytes
  *  total log length in each irq/logtype can't over 1024 bytes
  */
-#if 1
+#define LOG_MACRO
+#ifdef LOG_MACRO
 #define IRQ_LOG_KEEPER(irq, ppb, logT, fmt, ...) do {\
 	char *ptr; \
 	char *pDes;\
@@ -451,6 +413,7 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 	unsigned int *ptr2 = &gSvLog[irq]._cnt[ppb][logT];\
 	unsigned int str_leng;\
 	unsigned int i = 0;\
+	unsigned int ret = 0;\
 	struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 	if (logT == _LOG_ERR) {\
 		str_leng = NORMAL_STR_LEN*ERR_PAGE;\
@@ -465,9 +428,12 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 	(char *)&(gSvLog[irq]._str[ppb][logT][gSvLog[irq]._cnt[ppb][logT]]);\
 	avaLen = str_leng - 1 - gSvLog[irq]._cnt[ppb][logT];\
 	if (avaLen > 1) {\
-	snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
+		ret = snprintf((char *)(pDes), avaLen, "[%d.%06d]" fmt,\
 		gSvLog[irq]._lastIrqTime.sec, gSvLog[irq]._lastIrqTime.usec,\
 		##__VA_ARGS__);   \
+		if (ret < 0) {\
+			log_err("snprintf error");\
+		} \
 	if ('\0' != gSvLog[irq]._str[ppb][logT][str_leng - 1]) {\
 		log_err("log str over flow(%d)", irq);\
 	} \
@@ -475,15 +441,15 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 		(*ptr2)++;\
 	}     \
 	} else { \
-	log_inf("(%d)(%d)log str avalible=0, print log\n", irq, logT);\
-	ptr = pSrc->_str[ppb][logT];\
+		log_inf("(%d)(%d)log str avalible=0, print log\n", irq, logT);\
+		ptr = pSrc->_str[ppb][logT];\
 	if (pSrc->_cnt[ppb][logT] != 0) {\
 		if (logT == _LOG_DBG) {\
 			for (i = 0; i < DBG_PAGE; i++) {\
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					log_dbg("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					log_dbg("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -494,7 +460,7 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					log_inf("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					log_inf("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -505,7 +471,7 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					log_err("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					log_err("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -520,7 +486,10 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 		ptr = pDes = \
 		(char *)&(pSrc->_str[ppb][logT][pSrc->_cnt[ppb][logT]]);\
 		ptr2 = &(pSrc->_cnt[ppb][logT]);\
-		snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);   \
+		ret = snprintf((char *)(pDes), avaLen, fmt, ##__VA_ARGS__);   \
+		if (ret < 0) {\
+			log_err("snprintf error");\
+		} \
 		while (*ptr++ != '\0') {\
 			(*ptr2)++;\
 		} \
@@ -532,21 +501,21 @@ static struct SV_LOG_STR gSvLog[FDVT_IRQ_TYPE_AMOUNT];
 pr_debug(IRQTag fmt,  ##args)
 #endif
 
-#if 1
+#ifdef LOG_MACRO
 #define IRQ_LOG_PRINTER(irq, ppb_in, logT_in) do {\
 	struct SV_LOG_STR *pSrc = &gSvLog[irq];\
 	char *ptr;\
 	unsigned int i;\
-	signed int ppb = 0;\
-	signed int logT = 0;\
+	unsigned int ppb = 0;\
+	unsigned int logT = 0;\
 	if (ppb_in > 1) {\
 		ppb = 1;\
-	} else{\
+	} else {\
 		ppb = ppb_in;\
 	} \
 	if (logT_in > _LOG_ERR) {\
 		logT = _LOG_ERR;\
-	} else{\
+	} else {\
 		logT = logT_in;\
 	} \
 	ptr = pSrc->_str[ppb][logT];\
@@ -556,7 +525,7 @@ pr_debug(IRQTag fmt,  ##args)
 				if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 					ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 					log_dbg("%s", &ptr[NORMAL_STR_LEN*i]);\
-				} else{\
+				} else {\
 					log_dbg("%s", &ptr[NORMAL_STR_LEN*i]);\
 					break;\
 				} \
@@ -567,7 +536,7 @@ pr_debug(IRQTag fmt,  ##args)
 			if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 				ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 				log_inf("%s", &ptr[NORMAL_STR_LEN*i]);\
-			} else{\
+			} else {\
 				log_inf("%s", &ptr[NORMAL_STR_LEN*i]);\
 				break;\
 			} \
@@ -578,7 +547,7 @@ pr_debug(IRQTag fmt,  ##args)
 			if (ptr[NORMAL_STR_LEN*(i+1) - 1] != '\0') {\
 				ptr[NORMAL_STR_LEN*(i+1) - 1] = '\0';\
 				log_err("%s", &ptr[NORMAL_STR_LEN*i]);\
-			} else{\
+			} else {\
 				log_err("%s", &ptr[NORMAL_STR_LEN*i]);\
 				break;\
 			} \
@@ -966,7 +935,7 @@ static inline unsigned int FDVT_GetIRQState(unsigned int type,
 	spin_lock_irqsave(&(FDVTInfo.SpinLockIrq[type]), flags);
 #ifdef FDVT_USE_GCE
 
-#ifdef FDVT_MULTIPROCESS_TIMEING_ISSUE
+#ifdef FDVT_MULTIPROCESS_TIMING_ISSUE
 	if (stus & FDVT_INT_ST) {
 		ret = ((FDVTInfo.IrqInfo.FdvtIrqCnt > 0)
 		       && (FDVTInfo.ProcessID[FDVTInfo.ReadReqIdx] ==
@@ -1008,18 +977,18 @@ static inline unsigned int FDVT_JiffiesToMs(unsigned int Jiffies)
 }
 
 #define RegDump(start, end) {\
-	unsigned int i;\
-	for (i = start; i <= end; i += 0x10) {\
-	log_dbg("[0x%08X %08X],[0x%08X %08X],[0x%08X %08X],[0x%08X %08X]",\
-		(unsigned int)(ISP_FDVT_BASE + i),\
-		(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i),\
-		(unsigned int)(ISP_FDVT_BASE + i+0x4),\
-		(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0x4),\
-		(unsigned int)(ISP_FDVT_BASE + i+0x8),\
-		(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0x8),\
-		(unsigned int)(ISP_FDVT_BASE + i+0xc),\
-		(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0xc));\
-	} \
+unsigned int i;\
+for (i = start; i <= end; i += 0x10) {\
+	log_dbg("[0x%08X %08X], [0x%08X %08X], [0x%08X %08X], [0x%08X %08X]",\
+	(unsigned int)(ISP_FDVT_BASE + i),\
+	(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i),\
+	(unsigned int)(ISP_FDVT_BASE + i+0x4),\
+	(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0x4),\
+	(unsigned int)(ISP_FDVT_BASE + i+0x8),\
+	(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0x8),\
+	(unsigned int)(ISP_FDVT_BASE + i+0xc),\
+	(unsigned int)FDVT_RD32(ISP_FDVT_BASE + i+0xc));\
+} \
 }
 
 /*****************************************************************************
@@ -1073,7 +1042,7 @@ static inline void FDVT_Reset_Every_Frame(void)
  *
  *****************************************************************************/
 
-static bool ConfigFDVTRequest(signed int ReqIdx)
+static bool ConfigFDVTRequest(unsigned int ReqIdx)
 {
 #ifdef FDVT_USE_GCE
 	unsigned int j;
@@ -1081,38 +1050,31 @@ static bool ConfigFDVTRequest(signed int ReqIdx)
 	unsigned long flags;
 
 
-	spin_lock_irqsave(&(FDVTInfo.
-			  SpinLockIrq
-			  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-			  flags);
+	spin_lock_irqsave(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
 	if (g_FDVT_ReqRing.FDVTReq_Struct[ReqIdx].State ==
-	    FDVT_REQUEST_STATE_PENDING) {
+		FDVT_REQUEST_STATE_PENDING) {
 		g_FDVT_ReqRing.FDVTReq_Struct[ReqIdx].State =
 		FDVT_REQUEST_STATE_RUNNING;
 		for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
-			if (FDVT_FRAME_STATUS_ENQUE ==
-			    g_FDVT_ReqRing.
-			    FDVTReq_Struct
-			    [ReqIdx].
-			    FdvtFrameStatus[j]) {
-				g_FDVT_ReqRing.
-				FDVTReq_Struct
-				[ReqIdx].
-				FdvtFrameStatus[j] =
-				    FDVT_FRAME_STATUS_RUNNING;
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-				ConfigFDVTHW(&g_FDVT_ReqRing.
-					     FDVTReq_Struct[ReqIdx].
-					     FdvtFrameConfig[j]);
-				spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-						  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						  flags);
-			}
+			if (g_FDVT_ReqRing.FDVTReq_Struct
+			[ReqIdx].FdvtFrameStatus[j] ==
+			FDVT_FRAME_STATUS_ENQUE) {
+				g_FDVT_ReqRing.FDVTReq_Struct
+					[ReqIdx].FdvtFrameStatus[j] =
+					FDVT_FRAME_STATUS_RUNNING;
+			spin_unlock_irqrestore(
+			&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			flags);
+			ConfigFDVTHW(
+			&g_FDVT_ReqRing.FDVTReq_Struct
+			[ReqIdx].FdvtFrameConfig[j]);
+			spin_lock_irqsave(
+			&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			flags);
 		}
+	}
 	} else {
 		log_err(
 		"FDVT state machine error!!, ReqIdx:%d, State:%d\n",
@@ -1121,7 +1083,6 @@ static bool ConfigFDVTRequest(signed int ReqIdx)
 	spin_unlock_irqrestore(&(FDVTInfo.SpinLockIrq
 			       [FDVT_IRQ_TYPE_INT_FDVT_ST]),
 			       flags);
-
 
 	return MTRUE;
 #else
@@ -1139,76 +1100,68 @@ static bool ConfigFDVT(void)
 	/* old: unsigned int flags;*//* FIX to avoid build warning */
 	unsigned long flags;
 
-
 	spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
 			  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
 			  flags);
-	for (k = 0;
-	     k < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-	     k++) {
+	for (k = 0; k < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_; k++) {
 		i = (g_FDVT_ReqRing.HWProcessIdx + k) %
-		    _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+			_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
 		if (g_FDVT_ReqRing.FDVTReq_Struct[i].State ==
-		    FDVT_REQUEST_STATE_PENDING) {
+			FDVT_REQUEST_STATE_PENDING) {
 			g_FDVT_ReqRing.FDVTReq_Struct[i].State =
-			    FDVT_REQUEST_STATE_RUNNING;
-			for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
-				if (FDVT_FRAME_STATUS_ENQUE ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct[i].
-				    FdvtFrameStatus[j]) {
-					/* break; */
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[i].
-					FdvtFrameStatus[j] =
-					    FDVT_FRAME_STATUS_RUNNING;
-					spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-					ConfigFDVTHW(&g_FDVT_ReqRing.
-						     FDVTReq_Struct[i].
-						     FdvtFrameConfig[j]);
-					spin_lock_irqsave(&
-						  (FDVTInfo.
-						  SpinLockIrq
-						  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						  flags);
-				}
+			FDVT_REQUEST_STATE_RUNNING;
+		for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
+			if (g_FDVT_ReqRing.FDVTReq_Struct
+			[i].FdvtFrameStatus[j] ==
+			FDVT_FRAME_STATUS_ENQUE) {
+				/* break; */
+				g_FDVT_ReqRing.FDVTReq_Struct
+				[i].FdvtFrameStatus[j] =
+				FDVT_FRAME_STATUS_RUNNING;
+				spin_unlock_irqrestore(
+				&(FDVTInfo.SpinLockIrq
+				[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+				flags);
+				ConfigFDVTHW(&g_FDVT_ReqRing.FDVTReq_Struct
+				[i].FdvtFrameConfig[j]);
+				spin_lock_irqsave(
+				&(FDVTInfo.SpinLockIrq
+				[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+				flags);
 			}
-			/* log_dbg("ConfigFDVT idx j:%d\n",j); */
-			if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-				log_err(
-				"FDVT Config State is wrong!  idx j(%d), HWProcessIdx(%d), State(%d)\n",
-				j, g_FDVT_ReqRing.HWProcessIdx,
-				g_FDVT_ReqRing.FDVTReq_Struct[i].State);
-				/* g_FDVT_ReqRing.FDVTReq_Struct[i].
-				 * FdvtFrameStatus[j] =
-				 * FDVT_FRAME_STATUS_RUNNING;
-				 * spin_unlock_irqrestore(&
-				 * (FDVTInfo.
-				 * SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-				 *  flags);
-				 * ConfigFDVTHW(&g_FDVT_ReqRing.
-				 * FDVTReq_Struct[i].FdvtFrameConfig[j]);
-				 * return MTRUE;
-				 */
-				return MFALSE;
-			}
-			/* else {
-			 * g_FDVT_ReqRing.FDVTReq_Struct[i].State =
-			 * FDVT_REQUEST_STATE_RUNNING;
-			 * log_err(
-			 * "FDVT Config State is wrong!
-			 * HWProcessIdx(%d), State(%d)\n",
-			 * g_FDVT_ReqRing.HWProcessIdx,
-			 * g_FDVT_ReqRing.FDVTReq_Struct[i].State);
-			 * g_FDVT_ReqRing.HWProcessIdx =
-			 * (g_FDVT_ReqRing.HWProcessIdx+1)
-			 * %_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-			 * }
+		}
+		/* log_dbg("ConfigFDVT idx j:%d\n",j); */
+		if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+			log_err(
+			"FDVT Config State is wrong!  idx j(%d), HWProcessIdx(%d), State(%d)\n",
+			j, g_FDVT_ReqRing.HWProcessIdx,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+			/* g_FDVT_ReqRing.FDVTReq_Struct[i].
+			 * FdvtFrameStatus[j] =
+			 * FDVT_FRAME_STATUS_RUNNING;
+			 * spin_unlock_irqrestore(&
+			 * (FDVTInfo.
+			 * SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			 *  flags);
+			 * ConfigFDVTHW(&g_FDVT_ReqRing.
+			 * FDVTReq_Struct[i].FdvtFrameConfig[j]);
+			 * return MTRUE;
 			 */
+			return MFALSE;
+		}
+		/* else {
+		 * g_FDVT_ReqRing.FDVTReq_Struct[i].State =
+		 * FDVT_REQUEST_STATE_RUNNING;
+		 * log_err(
+		 * "FDVT Config State is wrong!
+		 * HWProcessIdx(%d), State(%d)\n",
+		 * g_FDVT_ReqRing.HWProcessIdx,
+		 * g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+		 * g_FDVT_ReqRing.HWProcessIdx =
+		 * (g_FDVT_ReqRing.HWProcessIdx+1)
+		 * %_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+		 * }
+		 */
 		}
 	}
 	spin_unlock_irqrestore(&(FDVTInfo.SpinLockIrq
@@ -1218,9 +1171,7 @@ static bool ConfigFDVT(void)
 		log_dbg("No any FDVT Request in Ring!!\n");
 
 	return MTRUE;
-
-
-#else				/* #ifdef FDVT_USE_GCE */
+#else	/* #ifdef FDVT_USE_GCE */
 
 	unsigned int i, j, k;
 	unsigned int flags;
@@ -1228,50 +1179,41 @@ static bool ConfigFDVT(void)
 	for (k = 0; k < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_; k++) {
 		i = (g_FDVT_ReqRing.HWProcessIdx + k) %
 		_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-		if (g_FDVT_ReqRing.FDVTReq_Struct[i].State ==
-		    FDVT_REQUEST_STATE_PENDING) {
-			for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
-				if (FDVT_FRAME_STATUS_ENQUE ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct[i].
-				    FdvtFrameStatus[j]) {
-					break;
-				}
+	if (g_FDVT_ReqRing.FDVTReq_Struct[i].State ==
+		FDVT_REQUEST_STATE_PENDING) {
+		for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
+			if (FDVT_FRAME_STATUS_ENQUE ==
+			g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j]) {
+				break;
 			}
-			log_dbg(
-			"%s idx j:%d\n",
-			__func__, j);
-			if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-				g_FDVT_ReqRing.
-				FDVTReq_Struct[i].
-				FdvtFrameStatus[j] =
-				    FDVT_FRAME_STATUS_RUNNING;
-				ConfigFDVTHW(&g_FDVT_ReqRing.FDVTReq_Struct[i].
-					     FdvtFrameConfig[j]);
-				return MTRUE;
-			}
-			/*else {*/
-			log_err(
-			"FDVT Config State is wrong! HWProcessIdx(%d), State(%d)\n",
-			g_FDVT_ReqRing.HWProcessIdx,
-			g_FDVT_ReqRing.FDVTReq_Struct[i].State);
-			g_FDVT_ReqRing.HWProcessIdx =
-			    (g_FDVT_ReqRing.HWProcessIdx +
-			     1) % _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-			/*}*/
 		}
+		log_dbg("%s idx j:%d\n", __func__, j);
+		if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+			g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j] =
+				FDVT_FRAME_STATUS_RUNNING;
+			ConfigFDVTHW(
+				&g_FDVT_ReqRing.FDVTReq_Struct
+				[i].FdvtFrameConfig[j]);
+			return MTRUE;
+		}
+		/*else {*/
+		log_err(
+		"FDVT Config State is wrong! HWProcessIdx(%d), State(%d)\n",
+		g_FDVT_ReqRing.HWProcessIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+		g_FDVT_ReqRing.HWProcessIdx =
+		    (g_FDVT_ReqRing.HWProcessIdx +
+		     1) % _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+		/*}*/
+	}
 	}
 	if (k == _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_)
 		log_dbg("No any FDVT Request in Ring!!\n");
 
 	return MFALSE;
 
-#endif				/* #ifdef FDVT_USE_GCE */
-
-
-
+#endif	/* #ifdef FDVT_USE_GCE */
 }
-
 
 static bool UpdateFDVT(pid_t *ProcessID)
 {
@@ -1280,97 +1222,79 @@ static bool UpdateFDVT(pid_t *ProcessID)
 	bool bFinishRequest = MFALSE;
 
 	for (i = g_FDVT_ReqRing.HWProcessIdx;
-	     i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-	     i++) {
+	i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+	i++) {
 		if (g_FDVT_ReqRing.FDVTReq_Struct[i].State ==
-		    FDVT_REQUEST_STATE_RUNNING) {
+			FDVT_REQUEST_STATE_RUNNING) {
 			for (j = 0;
-			     j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_;
-			     j++) {
-				if (FDVT_FRAME_STATUS_RUNNING ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct[i].
-				    FdvtFrameStatus[j]) {
+			j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
+				if (g_FDVT_ReqRing.FDVTReq_Struct
+				[i].FdvtFrameStatus[j] ==
+				FDVT_FRAME_STATUS_RUNNING) {
 					break;
 				}
 			}
-			IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-				       m_CurrentPPB,
-				       _LOG_DBG,
-				       "%s idx j:%d\n",
-				       __func__, j);
-			if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-				next_idx = j + 1;
-				g_FDVT_ReqRing.
-				FDVTReq_Struct[i].
-				FdvtFrameStatus[j] =
-				    FDVT_FRAME_STATUS_FINISHED;
-				g_FDVT_ReqRing.
-				FDVTReq_Struct[i].
-				FdvtFrameConfig[j].
-				RESULT =
-				    FDVT_RD32(FDVT_RESULT_REG);
-				g_FDVT_ReqRing.
-				FDVTReq_Struct[i].
-				FdvtFrameConfig[j].
-				RESULT1 =
-				    FDVT_RD32(FDVT_RESULT_1_REG);
-				//FDVT_Reset_Every_Frame();
-				if ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ ==
-				    (next_idx))
-				    || ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ >
-				    (next_idx))
-				    && (FDVT_FRAME_STATUS_EMPTY ==
-				    g_FDVT_ReqRing.FDVTReq_Struct[i].
-				    FdvtFrameStatus[next_idx]))) {
-					FDVT_Reset_Every_Frame();
-					bFinishRequest = MTRUE;
-					(*ProcessID) =
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct[i].processID;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[i].State =
-					    FDVT_REQUEST_STATE_FINISHED;
-					g_FDVT_ReqRing.
-					HWProcessIdx =
-					(g_FDVT_ReqRing.HWProcessIdx +
-					1) %
-					_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-					IRQ_LOG_KEEPER(
-						FDVT_IRQ_TYPE_INT_FDVT_ST,
-						m_CurrentPPB,
-						_LOG_INF,
-						"Finish FDVT Request i:%d, j:%d, HWProcessIdx:%d\n",
-						i, j,
-						g_FDVT_ReqRing.
-						HWProcessIdx);
-				} else {
-					IRQ_LOG_KEEPER(
-						FDVT_IRQ_TYPE_INT_FDVT_ST,
-						m_CurrentPPB,
-						_LOG_DBG,
-						"Finish FDVT Frame i:%d, j:%d, HWProcessIdx:%d\n",
-						i, j,
-						g_FDVT_ReqRing.
-						HWProcessIdx);
-				}
-				break;
-			}
-			/*else {*/
-			IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-				       m_CurrentPPB,
-				       _LOG_ERR,
-				       "FDVT State Machine is wrong! HWProcessIdx(%d), State(%d)\n",
-				       g_FDVT_ReqRing.HWProcessIdx,
-				       g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+		IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+		m_CurrentPPB,
+		_LOG_DBG,
+		"%s idx j:%d\n",
+		__func__, j);
+	if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+		next_idx = j + 1;
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j] =
+			FDVT_FRAME_STATUS_FINISHED;
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameConfig[j].RESULT =
+			FDVT_RD32(FDVT_RESULT_REG);
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameConfig[j].RESULT1 =
+			FDVT_RD32(FDVT_RESULT_1_REG);
+		//FDVT_Reset_Every_Frame();
+		if ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ == (next_idx)) ||
+			((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ >
+			(next_idx))
+			&& (FDVT_FRAME_STATUS_EMPTY ==
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[i].FdvtFrameStatus[next_idx]))) {
+			FDVT_Reset_Every_Frame();
+			bFinishRequest = MTRUE;
+			(*ProcessID) =
+			g_FDVT_ReqRing.FDVTReq_Struct[i].processID;
 			g_FDVT_ReqRing.FDVTReq_Struct[i].State =
-			    FDVT_REQUEST_STATE_FINISHED;
+				FDVT_REQUEST_STATE_FINISHED;
 			g_FDVT_ReqRing.HWProcessIdx =
-			    (g_FDVT_ReqRing.HWProcessIdx +
-			     1) % _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-			break;
-			/*}*/
+				(g_FDVT_ReqRing.HWProcessIdx + 1) %
+				_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+			IRQ_LOG_KEEPER(
+				FDVT_IRQ_TYPE_INT_FDVT_ST,
+				m_CurrentPPB,
+				_LOG_INF,
+				"Finish FDVT Request i:%d, j:%d, HWProcessIdx:%d\n",
+				i, j,
+				g_FDVT_ReqRing.HWProcessIdx);
+		} else {
+			IRQ_LOG_KEEPER(
+				FDVT_IRQ_TYPE_INT_FDVT_ST,
+				m_CurrentPPB,
+				_LOG_DBG,
+				"Finish FDVT Frame i:%d, j:%d, HWProcessIdx:%d\n",
+				i, j,
+				g_FDVT_ReqRing.HWProcessIdx);
 		}
+		break;
+	}
+	/*else {*/
+	IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+		       m_CurrentPPB,
+		       _LOG_ERR,
+		       "FDVT State Machine is wrong! HWProcessIdx(%d), State(%d)\n",
+		       g_FDVT_ReqRing.HWProcessIdx,
+		       g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+	g_FDVT_ReqRing.FDVTReq_Struct[i].State =
+		FDVT_REQUEST_STATE_FINISHED;
+	g_FDVT_ReqRing.HWProcessIdx = (g_FDVT_ReqRing.HWProcessIdx + 1) %
+		_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+	break;
+	/*}*/
+	}
 	}
 
 	return bFinishRequest;
@@ -1381,85 +1305,72 @@ static bool UpdateFDVT(pid_t *ProcessID)
 	bool bFinishRequest = MFALSE;
 
 	for (i = g_FDVT_ReqRing.HWProcessIdx;
-	     i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-	     i++) {
+	i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+	i++) {
 		if (g_FDVT_ReqRing.FDVTReq_Struct[i].State ==
-		    FDVT_REQUEST_STATE_PENDING) {
+			FDVT_REQUEST_STATE_PENDING) {
 			for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_; j++) {
-				if (FDVT_FRAME_STATUS_RUNNING ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct[i].
-				    FdvtFrameStatus[j]) {
+				if (g_FDVT_ReqRing.FDVTReq_Struct
+					[i].FdvtFrameStatus[j] ==
+					FDVT_FRAME_STATUS_RUNNING) {
 					break;
-				}
 			}
-			IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-				       m_CurrentPPB,
-				       _LOG_DBG,
-				       "%s idx j:%d\n",
-				       __func__, j);
-			if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-				next_idx = j + 1;
-				g_FDVT_ReqRing.FDVTReq_Struct[i].
-				FdvtFrameStatus[j] =
-				    FDVT_FRAME_STATUS_FINISHED;
-				if ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ ==
-				    (next_idx))
-				    || ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ >
-				    (next_idx))
-					&& (FDVT_FRAME_STATUS_EMPTY ==
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct[i].
-					    FdvtFrameStatus[next_idx]))) {
-					bFinishRequest = MTRUE;
-					(*ProcessID) =
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct[i].
-					    processID;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[i].
-					State =
-					    FDVT_REQUEST_STATE_FINISHED;
-					g_FDVT_ReqRing.
-					HWProcessIdx =
-					(g_FDVT_ReqRing.HWProcessIdx +
-					1) %
-					_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-					IRQ_LOG_KEEPER(
-						FDVT_IRQ_TYPE_INT_FDVT_ST,
-						m_CurrentPPB,
-						_LOG_INF,
-						"Finish FDVT Request i:%d, j:%d, HWProcessIdx:%d\n",
-						i, j,
-						g_FDVT_ReqRing.
-						HWProcessIdx);
-				} else {
-					IRQ_LOG_KEEPER(
-						FDVT_IRQ_TYPE_INT_FDVT_ST,
-						m_CurrentPPB,
-						_LOG_DBG,
-						"Finish FDVT Frame i:%d, j:%d, HWProcessIdx:%d\n",
-						i, j,
-						g_FDVT_ReqRing.
-						HWProcessIdx);
-				}
-				break;
-			}
-			/*else {*/
-			IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-				       m_CurrentPPB,
-				       _LOG_ERR,
-				       "FDVT State Machine is wrong! HWProcessIdx(%d), State(%d)\n",
-				       g_FDVT_ReqRing.HWProcessIdx,
-				       g_FDVT_ReqRing.FDVTReq_Struct[i].State);
-			g_FDVT_ReqRing.FDVTReq_Struct[i].State =
-			    FDVT_REQUEST_STATE_FINISHED;
-			g_FDVT_ReqRing.HWProcessIdx =
-			    (g_FDVT_ReqRing.HWProcessIdx +
-			     1) % _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-			break;
-			/*}*/
 		}
+		IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+			m_CurrentPPB,
+			_LOG_DBG,
+			"%s idx j:%d\n",
+			__func__, j);
+		if (j != _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+			next_idx = j + 1;
+			g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j] =
+			FDVT_FRAME_STATUS_FINISHED;
+		if ((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ == (next_idx)) ||
+		((_SUPPORT_MAX_FDVT_FRAME_REQUEST_ > (next_idx)) &&
+		(FDVT_FRAME_STATUS_EMPTY ==
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[i].FdvtFrameStatus[next_idx]))) {
+			bFinishRequest = MTRUE;
+			(*ProcessID) =
+				g_FDVT_ReqRing.FDVTReq_Struct[i].processID;
+			g_FDVT_ReqRing.FDVTReq_Struct[i].State =
+				FDVT_REQUEST_STATE_FINISHED;
+			g_FDVT_ReqRing.HWProcessIdx =
+				(g_FDVT_ReqRing.HWProcessIdx + 1) %
+				_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+			IRQ_LOG_KEEPER(
+				FDVT_IRQ_TYPE_INT_FDVT_ST,
+				m_CurrentPPB,
+				_LOG_INF,
+				"Finish FDVT Request i:%d, j:%d, HWProcessIdx:%d\n",
+				i, j,
+				g_FDVT_ReqRing.HWProcessIdx);
+		} else {
+			IRQ_LOG_KEEPER(
+				FDVT_IRQ_TYPE_INT_FDVT_ST,
+				m_CurrentPPB,
+				_LOG_DBG,
+				"Finish FDVT Frame i:%d, j:%d, HWProcessIdx:%d\n",
+				i, j,
+				g_FDVT_ReqRing.HWProcessIdx);
+		}
+		break;
+		}
+		/*else {*/
+		IRQ_LOG_KEEPER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+		m_CurrentPPB,
+		_LOG_ERR,
+		"FDVT State Machine is wrong! HWProcessIdx(%d), State(%d)\n",
+		g_FDVT_ReqRing.HWProcessIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].State);
+		g_FDVT_ReqRing.FDVTReq_Struct[i].State =
+			FDVT_REQUEST_STATE_FINISHED;
+		g_FDVT_ReqRing.HWProcessIdx =
+			(g_FDVT_ReqRing.HWProcessIdx + 1) %
+			_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+		break;
+		/*}*/
+	}
 	}
 
 	return bFinishRequest;
@@ -1480,23 +1391,17 @@ static signed int ConfigFDVTHW(FDVT_Config *pFdvtConfig)
 
 		log_dbg("ConfigFDVTHW Start!\n");
 		log_dbg("FDVT_YUV2RGB:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FDVT_YUV2RGB);
+			(unsigned int)pFdvtConfig->FDVT_YUV2RGB);
 		log_dbg("FDVT_YUV_SRC_WD_HT:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FDVT_YUV_SRC_WD_HT);
+			(unsigned int)pFdvtConfig->FDVT_YUV_SRC_WD_HT);
 		log_dbg("FDVT_RSCON_BASE_ADR:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FDVT_RSCON_BASE_ADR);
+			(unsigned int)pFdvtConfig->FDVT_RSCON_BASE_ADR);
 		log_dbg("FDVT_FD_CON_BASE_ADR:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FDVT_FD_CON_BASE_ADR);
+			(unsigned int)pFdvtConfig->FDVT_FD_CON_BASE_ADR);
 		log_dbg("FDVT_YUV2RGBCON_BASE_ADR:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FDVT_YUV2RGBCON_BASE_ADR);
+			(unsigned int)pFdvtConfig->FDVT_YUV2RGBCON_BASE_ADR);
 		log_dbg("FD_MODE:0x%x!\n",
-			(unsigned int)pFdvtConfig->
-			FD_MODE);
+			(unsigned int)pFdvtConfig->FD_MODE);
 
 	}
 
@@ -1513,7 +1418,6 @@ static signed int ConfigFDVTHW(FDVT_Config *pFdvtConfig)
 
 	cmdqRecSetEngine(handle, engineFlag);
 
-#if 1
 	/* Use command queue to write register */
 	/* BIT0 for INT_EN */
 	cmdqRecWrite(handle, FDVT_WRA_0_CON3_HW, 0x0, CMDQ_REG_MASK);
@@ -1555,7 +1459,7 @@ static signed int ConfigFDVTHW(FDVT_Config *pFdvtConfig)
 	cmdqRecWrite(handle, FDVT_START_HW, 0x1, CMDQ_REG_MASK);
 	cmdqRecWait(handle, CMDQ_EVENT_FDVT_DONE);
 	cmdqRecWrite(handle, FDVT_START_HW, 0x0, CMDQ_REG_MASK);
-#endif
+
 	/* non-blocking API, Please  use cmdqRecFlushAsync() */
 	cmdq_task_flush_async_destroy(handle);	/* flush and destroy in cmdq */
 	//FDVT_DumpReg(); // ADD by gasper
@@ -1568,24 +1472,7 @@ static signed int ConfigFDVTHW(FDVT_Config *pFdvtConfig)
 #ifdef __FDVT_KERNEL_PERFORMANCE_MEASURE__
 	mt_kernel_trace_begin("ConfigFDVTHW");
 #endif
-#if 0
-	/* FDVT Interrupt enabled in read-clear mode */
-	FDVT_WR32(FDVT_INT_EN_REG, 0x1);
 
-	FDVT_WR32(FDVT_ENABLE_REG, 0x00000111);
-	FDVT_WR32(FDVT_RS_REG, 0x00000409);
-
-	FDVT_WR32(FDVT_YUV2RGB_REG, pFdvtConfig->FDVT_YUV2RGB);
-	FDVT_WR32(FDVT_FD_REG, 0x04000042);
-	FDVT_WR32(FDVT_YUV_SRC_WD_HT_REG, pFdvtConfig->FDVT_YUV_SRC_WD_HT);
-	FDVT_WR32(FDVT_RSCON_BASE_ADR_REG, pFdvtConfig->FDVT_RSCON_BASE_ADR);
-	FDVT_WR32(FDVT_FD_CON_BASE_ADR_REG, pFdvtConfig->FDVT_FD_CON_BASE_ADR);
-	FDVT_WR32(FDVT_YUV2RGBCON_BASE_ADR_REG,
-		  pFdvtConfig->FDVT_YUV2RGBCON_BASE_ADR);
-	FDVT_WR32(FDVT_FD_RLT_BASE_ADR_REG, NULL);
-
-	FDVT_WR32(FDVT_START_REG, 0x1);	/* FDVT Interrupt read-clear mode */
-#endif
 #ifdef __FDVT_KERNEL_PERFORMANCE_MEASURE__
 	mt_kernel_trace_end();
 #endif
@@ -1629,7 +1516,7 @@ static bool Check_FDVT_Is_Busy(void)
 static signed int FDVT_DumpReg(void)
 {
 	signed int Ret = 0;
-	//unsigned int i, j;
+	unsigned int i, j;
 
 	log_inf("- E.");
 
@@ -1681,14 +1568,14 @@ static signed int FDVT_DumpReg(void)
 		(unsigned int)FDVT_RD32(FDVT_KERNEL_BASE_ADR_0_REG));
 	log_inf("[0x%08X %08X]\n", (unsigned int)(FDVT_KERNEL_BASE_ADR_1_HW),
 		(unsigned int)FDVT_RD32(FDVT_KERNEL_BASE_ADR_1_REG));
-#if 0
+
 	log_inf("FDVT:HWProcessIdx:%d, WriteIdx:%d, ReadIdx:%d\n",
 		g_FDVT_ReqRing.HWProcessIdx,
 		g_FDVT_ReqRing.WriteIdx,
 		g_FDVT_ReqRing.ReadIdx);
 
 	for (i = 0; i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_; i++) {
-	log_inf(
+		log_inf(
 	"FDVT Req:State:%d, procID:0x%08X, callerID:0x%08X, enqueReqNum:%d, FrameWRIdx:%d, RrameRDIdx:%d\n",
 	g_FDVT_ReqRing.FDVTReq_Struct[i].State,
 	g_FDVT_ReqRing.FDVTReq_Struct[i].processID,
@@ -1697,31 +1584,21 @@ static signed int FDVT_DumpReg(void)
 	g_FDVT_ReqRing.FDVTReq_Struct[i].FrameWRIdx,
 	g_FDVT_ReqRing.FDVTReq_Struct[i].RrameRDIdx);
 
-		for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_;) {
-			log_inf(
-			"FDVT:FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d\n",
-			j,
-			g_FDVT_ReqRing.
-			FDVTReq_Struct[i].
-			FdvtFrameStatus[j],
-			j + 1,
-			g_FDVT_ReqRing.
-			FDVTReq_Struct[i].
-			FdvtFrameStatus[j + 1],
-			j + 2,
-			g_FDVT_ReqRing.
-			FDVTReq_Struct[i].
-			FdvtFrameStatus[j + 2],
-			j + 3,
-			g_FDVT_ReqRing.
-			FDVTReq_Struct[i].
-			FdvtFrameStatus[j + 3]);
-			j = j + 4;
-		}
-
+	for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_;) {
+		log_inf(
+		"FDVT:FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d\n",
+		j,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j],
+		j + 1,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 1],
+		j + 2,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 2],
+		j + 3,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 3]);
+		j = j + 4;
 	}
 
-#endif
+	}
 
 	log_inf("- X.\n");
 	/*  */
@@ -1785,7 +1662,7 @@ static inline void FDVT_Prepare_Enable_ccf_clock(void)
 	if (ret)
 		log_err("cannot prepare and enable CG_IMGSYS_LARB clock\n");
 #else
-	smi_bus_prepare_enable(SMI_LARB8_REG_INDX, "camera-fdvt", true);
+	smi_bus_prepare_enable(SMI_LARB8, "camera-fdvt");
 #endif
 
 	ret = clk_prepare_enable(fdvt_clk.CG_IPESYS_FD);
@@ -1815,7 +1692,7 @@ static inline void FDVT_Disable_Unprepare_ccf_clock(void)
 	clk_disable_unprepare(fdvt_clk.CG_MM_SMI_COMMON);
 	clk_disable_unprepare(fdvt_clk.CG_SCP_SYS_MM0);
 #else
-	smi_bus_disable_unprepare(SMI_LARB8_REG_INDX, "camera-fdvt", true);
+	smi_bus_disable_unprepare(SMI_LARB8, "camera-fdvt");
 #endif
 }
 #endif
@@ -2035,11 +1912,6 @@ static signed int FDVT_WriteReg(FDVT_REG_IO_STRUCT *pRegIo)
 	 */
 	pData = kmalloc((pRegIo->Count) * sizeof(FDVT_REG_STRUCT), GFP_KERNEL);
 	if (pData == NULL) {
-		log_err(
-		"ERROR: kmalloc failed, (process, pid, tgid)=(%s, %d, %d)\n",
-		current->comm,
-		current->pid,
-		current->tgid);
 		Ret = -ENOMEM;
 		goto EXIT;
 	}
@@ -2187,9 +2059,10 @@ static signed int FDVT_WaitIrq(FDVT_WAIT_IRQ_STRUCT *WaitIrq)
 
 	/* check if user is interrupted by system signal */
 	if ((Timeout != 0) &&
-		(!FDVT_GetIRQState(WaitIrq->Type, WaitIrq->UserKey,
-				   WaitIrq->Status, whichReq,
-				   WaitIrq->ProcessID))) {
+		(!FDVT_GetIRQState(WaitIrq->Type,
+			WaitIrq->UserKey,
+			WaitIrq->Status, whichReq,
+			WaitIrq->ProcessID))) {
 		log_err("interrupted by system, timeout(%d),irq Type/User/Sts/whichReq/Pid(0x%x/%d/0x%x/%d/%d)\n",
 		Timeout, WaitIrq->Type, WaitIrq->UserKey,
 		WaitIrq->Status, whichReq, WaitIrq->ProcessID);
@@ -2202,14 +2075,11 @@ static signed int FDVT_WaitIrq(FDVT_WAIT_IRQ_STRUCT *WaitIrq)
 		/* Store irqinfo status in here
 		 * to redeuce time of spin_lock_irqsave
 		 */
-		spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-				  [WaitIrq->Type]),
-				  flags);
+		spin_lock_irqsave(&(FDVTInfo.SpinLockIrq[WaitIrq->Type]),
+			flags);
 		irqStatus = FDVTInfo.IrqInfo.Status[WaitIrq->Type];
-		spin_unlock_irqrestore(&(FDVTInfo.
-				       SpinLockIrq
-				       [WaitIrq->Type]),
-				       flags);
+		spin_unlock_irqrestore(&(FDVTInfo.SpinLockIrq[WaitIrq->Type]),
+			flags);
 
 		log_err("WaitIrq Timeout:Tout(%d) clr(%d) Type(%d) IrqStat(0x%08X) WaitStat(0x%08X) usrKey(%d)\n",
 		     WaitIrq->Timeout, WaitIrq->Clear,
@@ -2241,37 +2111,35 @@ static signed int FDVT_WaitIrq(FDVT_WAIT_IRQ_STRUCT *WaitIrq)
 
 		if (WaitIrq->Clear == FDVT_IRQ_WAIT_CLEAR) {
 			spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-					  [WaitIrq->Type]),
-					  flags);
+			[WaitIrq->Type]),
+			flags);
 #ifdef FDVT_USE_GCE
 
-#ifdef FDVT_MULTIPROCESS_TIMEING_ISSUE
-			FDVTInfo.ReadReqIdx =
-			    (FDVTInfo.ReadReqIdx + 1) %
-			    _SUPPORT_MAX_FDVT_FRAME_REQUEST_;
-			/* actually, it doesn't happen the timging issue!! */
-			/* wake_up_interruptible(&FDVTInfo.WaitQueueHead); */
+#ifdef FDVT_MULTIPROCESS_TIMING_ISSUE
+		FDVTInfo.ReadReqIdx =
+			(FDVTInfo.ReadReqIdx + 1) %
+			_SUPPORT_MAX_FDVT_FRAME_REQUEST_;
+		/* actually, it doesn't happen the timging issue!! */
+		/* wake_up_interruptible(&FDVTInfo.WaitQueueHead); */
 #endif
-			if (WaitIrq->Status & FDVT_INT_ST) {
-				FDVTInfo.IrqInfo.FdvtIrqCnt--;
-				if (FDVTInfo.IrqInfo.FdvtIrqCnt == 0)
-					FDVTInfo.IrqInfo.
-					Status[WaitIrq->Type] &=
-					(~WaitIrq->Status);
-			} else {
-				log_err("FDVT_IRQ_WAIT_CLEAR Error, Type(%d), WaitStatus(0x%08X)",
-					WaitIrq->Type, WaitIrq->Status);
-			}
-#else
-			if (FDVTInfo.IrqInfo.Status[WaitIrq->Type] &
-			    WaitIrq->Status)
+		if (WaitIrq->Status & FDVT_INT_ST) {
+			FDVTInfo.IrqInfo.FdvtIrqCnt--;
+			if (FDVTInfo.IrqInfo.FdvtIrqCnt == 0)
 				FDVTInfo.IrqInfo.Status[WaitIrq->Type] &=
 				(~WaitIrq->Status);
+		} else {
+			log_err("WAIT_CLEAR Error, Type(%d), WaitStatus(0x%08X)",
+				WaitIrq->Type, WaitIrq->Status);
+		}
+#else
+		if (FDVTInfo.IrqInfo.Status[WaitIrq->Type] &
+			WaitIrq->Status)
+			FDVTInfo.IrqInfo.Status[WaitIrq->Type] &=
+			(~WaitIrq->Status);
 #endif
-			spin_unlock_irqrestore(&(FDVTInfo.
-					       SpinLockIrq
-					       [WaitIrq->Type]),
-					       flags);
+		spin_unlock_irqrestore(
+			&(FDVTInfo.SpinLockIrq[WaitIrq->Type]),
+			flags);
 		}
 
 #ifdef FDVT_WAITIRQ_LOG
@@ -2314,15 +2182,13 @@ static long FDVT_ioctl(struct file *pFile,
 	FDVT_CLEAR_IRQ_STRUCT ClearIrq;
 	FDVT_Config fdvt_FdvtConfig;
 	FDVT_Request fdvt_FdvtReq;
-	signed int FdvtWriteIdx = 0;
+	unsigned int FdvtWriteIdx = 0;
 	int idx;
 	struct FDVT_USER_INFO_STRUCT *pUserInfo;
 	int enqueNum;
 	int dequeNum;
 	/* old: unsigned int flags;*//* FIX to avoid build warning */
 	unsigned long flags;
-
-
 
 	/*  */
 	if (pFile->private_data == NULL) {
@@ -2337,770 +2203,579 @@ static long FDVT_ioctl(struct file *pFile,
 	/*  */
 	switch (Cmd) {
 	case FDVT_RESET:
-		{
-			spin_lock(&(FDVTInfo.SpinLockFDVT));
-			FDVT_Reset();
-			spin_unlock(&(FDVTInfo.SpinLockFDVT));
-			break;
+	{
+		spin_lock(&(FDVTInfo.SpinLockFDVT));
+		FDVT_Reset();
+		spin_unlock(&(FDVTInfo.SpinLockFDVT));
+		break;
+	}
+	/*  */
+	case FDVT_DUMP_REG:
+	{
+		Ret = FDVT_DumpReg();
+		break;
+	}
+	case FDVT_DUMP_ISR_LOG:
+	{
+	spin_lock_irqsave(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
+	m_CurrentPPB = (m_CurrentPPB + 1) % LOG_PPNUM;
+	spin_unlock_irqrestore(&(FDVTInfo.SpinLockIrq
+			       [FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			       flags);
+	IRQ_LOG_PRINTER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+		m_CurrentPPB, _LOG_INF);
+	IRQ_LOG_PRINTER(FDVT_IRQ_TYPE_INT_FDVT_ST,
+		m_CurrentPPB, _LOG_ERR);
+	break;
+	}
+	case FDVT_READ_REGISTER:
+	{
+	if (copy_from_user(&RegIo, (void *)Param,
+		sizeof(FDVT_REG_IO_STRUCT)) == 0) {
+		/* 2nd layer behavoir
+		 * of copy from user
+		 * is implemented in
+		 * FDVT_ReadReg(...)
+		 */
+		Ret = FDVT_ReadReg(&RegIo);
+	} else {
+		log_err("FDVT_READ_REGISTER copy_from_user failed");
+		Ret = -EFAULT;
+	}
+	break;
+	}
+	case FDVT_WRITE_REGISTER:
+	{
+	if (copy_from_user(&RegIo, (void *)Param,
+		sizeof(FDVT_REG_IO_STRUCT)) == 0) {
+		/* 2nd layer behavoir
+		 * of copy from user
+		 * is implemented in
+		 * FDVT_WriteReg(...)
+		 */
+		Ret = FDVT_WriteReg(&RegIo);
+	} else {
+		log_err("FDVT_WRITE_REGISTER copy_from_user failed");
+		Ret = -EFAULT;
+	}
+	break;
+	}
+	case FDVT_WAIT_IRQ:
+	{
+	if (copy_from_user(&IrqInfo, (void *)Param,
+		sizeof(FDVT_WAIT_IRQ_STRUCT)) == 0) {
+		/*  */
+		if ((IrqInfo.Type >= FDVT_IRQ_TYPE_AMOUNT) ||
+			(IrqInfo.Type < 0)) {
+			Ret = -EFAULT;
+			log_err(
+			"invalid type(%d)",
+			IrqInfo.Type);
+			goto EXIT;
+		}
+
+		if ((IrqInfo.UserKey >= IRQ_USER_NUM_MAX) ||
+			(IrqInfo.UserKey < 0)) {
+			log_err("invalid userKey(%d), max(%d), force userkey = 0\n",
+				IrqInfo.UserKey,
+				IRQ_USER_NUM_MAX);
+			IrqInfo.UserKey = 0;
+		}
+
+log_inf("IRQ clear(%d), type(%d), userKey(%d), timeout(%d), status(%d)\n",
+		IrqInfo.Clear,
+		IrqInfo.Type,
+		IrqInfo.UserKey,
+		IrqInfo.Timeout,
+		IrqInfo.Status);
+		IrqInfo.ProcessID = pUserInfo->Pid;
+		Ret = FDVT_WaitIrq(&IrqInfo);
+
+		if (copy_to_user((void *)Param,	&IrqInfo,
+			sizeof(FDVT_WAIT_IRQ_STRUCT)) != 0) {
+			log_err("copy_to_user failed\n");
+			Ret = -EFAULT;
+		}
+	} else {
+		log_err("FDVT_WAIT_IRQ copy_from_user failed");
+		Ret = -EFAULT;
+	}
+	break;
+	}
+	case FDVT_CLEAR_IRQ:
+	{
+	if (copy_from_user(&ClearIrq, (void *)Param,
+		sizeof(FDVT_CLEAR_IRQ_STRUCT)) == 0) {
+		log_dbg("FDVT_CLEAR_IRQ Type(%d)", ClearIrq.Type);
+
+		if ((ClearIrq.Type >= FDVT_IRQ_TYPE_AMOUNT) ||
+			(ClearIrq.Type < 0)) {
+			Ret = -EFAULT;
+			log_err("invalid type(%d)",
+				ClearIrq.Type);
+			goto EXIT;
 		}
 
 		/*  */
-	case FDVT_DUMP_REG:
-		{
-			Ret = FDVT_DumpReg();
-			break;
+		if ((ClearIrq.UserKey >= IRQ_USER_NUM_MAX) ||
+			(ClearIrq.UserKey < 0)) {
+			log_err("errUserEnum(%d)",
+				ClearIrq.UserKey);
+			Ret = -EFAULT;
+			goto EXIT;
 		}
-	case FDVT_DUMP_ISR_LOG:
-		{
-			unsigned int currentPPB = m_CurrentPPB;
 
-			spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-					  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-					  flags);
-			m_CurrentPPB = (m_CurrentPPB + 1) % LOG_PPNUM;
-			spin_unlock_irqrestore(&(FDVTInfo.SpinLockIrq
-					       [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-					       flags);
-
-			IRQ_LOG_PRINTER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-					currentPPB,
-					_LOG_INF);
-			IRQ_LOG_PRINTER(FDVT_IRQ_TYPE_INT_FDVT_ST,
-					currentPPB,
-					_LOG_ERR);
-			break;
-		}
-	case FDVT_READ_REGISTER:
-		{
-			if (copy_from_user(&RegIo, (void *)Param,
-			    sizeof(FDVT_REG_IO_STRUCT)) == 0) {
-				/* 2nd layer behavoir
-				 * of copy from user
-				 * is implemented in
-				 * FDVT_ReadReg(...)
-				 */
-				Ret = FDVT_ReadReg(&RegIo);
-			} else {
-				log_err("FDVT_READ_REGISTER copy_from_user failed");
-				Ret = -EFAULT;
-			}
-			break;
-		}
-	case FDVT_WRITE_REGISTER:
-		{
-			if (copy_from_user(&RegIo, (void *)Param,
-			    sizeof(FDVT_REG_IO_STRUCT)) == 0) {
-				/* 2nd layer behavoir
-				 * of copy from user
-				 * is implemented in
-				 * FDVT_WriteReg(...)
-				 */
-				Ret = FDVT_WriteReg(&RegIo);
-			} else {
-				log_err("FDVT_WRITE_REGISTER copy_from_user failed");
-				Ret = -EFAULT;
-			}
-			break;
-		}
-	case FDVT_WAIT_IRQ:
-		{
-			if (copy_from_user(&IrqInfo, (void *)Param,
-			    sizeof(FDVT_WAIT_IRQ_STRUCT)) ==
-			    0) {
-				/*  */
-				if ((IrqInfo.Type >= FDVT_IRQ_TYPE_AMOUNT) ||
-				    (IrqInfo.Type < 0)) {
-					Ret = -EFAULT;
-					log_err(
-					"invalid type(%d)",
-					IrqInfo.Type);
-					goto EXIT;
-				}
-
-				if ((IrqInfo.UserKey >= IRQ_USER_NUM_MAX) ||
-				    (IrqInfo.UserKey < 0)) {
-					log_err("invalid userKey(%d), max(%d), force userkey = 0\n",
-						IrqInfo.UserKey,
-						IRQ_USER_NUM_MAX);
-					IrqInfo.UserKey = 0;
-				}
-
-				log_inf(
-				"IRQ clear(%d), type(%d), userKey(%d), timeout(%d), status(%d)\n",
-				IrqInfo.Clear, IrqInfo.Type,
-				IrqInfo.UserKey, IrqInfo.Timeout,
-				IrqInfo.Status);
-				IrqInfo.ProcessID = pUserInfo->Pid;
-				Ret = FDVT_WaitIrq(&IrqInfo);
-
-				if (copy_to_user
-				    ((void *)Param, &IrqInfo,
-				    sizeof(FDVT_WAIT_IRQ_STRUCT)) != 0) {
-					log_err("copy_to_user failed\n");
-					Ret = -EFAULT;
-				}
-			} else {
-				log_err("FDVT_WAIT_IRQ copy_from_user failed");
-				Ret = -EFAULT;
-			}
-			break;
-		}
-	case FDVT_CLEAR_IRQ:
-		{
-			if (copy_from_user(&ClearIrq,
-					   (void *)Param,
-					   sizeof(FDVT_CLEAR_IRQ_STRUCT))
-			    == 0) {
-				log_dbg(
-				"FDVT_CLEAR_IRQ Type(%d)",
-				ClearIrq.Type);
-
-				if ((ClearIrq.Type >= FDVT_IRQ_TYPE_AMOUNT) ||
-				    (ClearIrq.Type < 0)) {
-					Ret = -EFAULT;
-					log_err("invalid type(%d)",
-						ClearIrq.Type);
-					goto EXIT;
-				}
-
-				/*  */
-				if ((ClearIrq.UserKey >= IRQ_USER_NUM_MAX)
-				    || (ClearIrq.UserKey < 0)) {
-					log_err("errUserEnum(%d)",
-						ClearIrq.UserKey);
-					Ret = -EFAULT;
-					goto EXIT;
-				}
-
-				log_dbg("FDVT_CLEAR_IRQ:Type(%d),Status(0x%08X),IrqStatus(0x%08X)\n",
-					ClearIrq.Type, ClearIrq.Status,
-					FDVTInfo.IrqInfo.Status[ClearIrq.Type]);
-				spin_lock_irqsave(&
-						(FDVTInfo.
-						SpinLockIrq
-						[ClearIrq.Type]),
-						flags);
-				FDVTInfo.IrqInfo.Status[ClearIrq.Type] &=
-				(~ClearIrq.Status);
-				spin_unlock_irqrestore(&
-						   (FDVTInfo.
-						   SpinLockIrq
-						   [ClearIrq.Type]),
-						   flags);
-			} else {
-				log_err("FDVT_CLEAR_IRQ copy_from_user failed\n");
-				Ret = -EFAULT;
-			}
-			break;
-		}
+		log_dbg("FDVT_CLEAR_IRQ:Type(%d),Status(0x%08X),IrqStatus(0x%08X)\n",
+			ClearIrq.Type, ClearIrq.Status,
+			FDVTInfo.IrqInfo.Status[ClearIrq.Type]);
+		spin_lock_irqsave(
+			&(FDVTInfo.SpinLockIrq[ClearIrq.Type]),	flags);
+		FDVTInfo.IrqInfo.Status[ClearIrq.Type] &= (~ClearIrq.Status);
+		spin_unlock_irqrestore(
+			&(FDVTInfo.SpinLockIrq[ClearIrq.Type]), flags);
+	} else {
+		log_err("FDVT_CLEAR_IRQ copy_from_user failed\n");
+		Ret = -EFAULT;
+	}
+	break;
+	}
 	case FDVT_ENQNUE_NUM:
-		{
-			/* enqueNum */
-			if (copy_from_user(&enqueNum,
-					   (void *)Param,
-					   sizeof(int)) == 0) {
-				if (FDVT_REQUEST_STATE_EMPTY ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct
-				    [g_FDVT_ReqRing.WriteIdx].
-				    State) {
-					spin_lock_irqsave(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].processID =
-					    pUserInfo->Pid;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					enqueReqNum =
-					    enqueNum;
-					spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-					if (enqueNum >
-					    _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-						log_err(
-						"FDVT Enque Num is bigger than enqueNum:%d\n",
-						enqueNum);
-					}
-					log_dbg("FDVT_ENQNUE_NUM:%d\n",
-						enqueNum);
-				} else {
-					log_err(
-					"WFME Enque request state is not empty:%d, writeIdx:%d, readIdx:%d\n",
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					State,
-					g_FDVT_ReqRing.WriteIdx,
-					g_FDVT_ReqRing.ReadIdx);
-				}
-			} else {
-				log_err("FDVT_EQNUE_NUM copy_from_user failed\n");
-				Ret = -EFAULT;
+	{
+	/* enqueNum */
+	if (copy_from_user(&enqueNum,
+			   (void *)Param,
+			   sizeof(int)) == 0) {
+		if (FDVT_REQUEST_STATE_EMPTY ==
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].State) {
+			spin_lock_irqsave(
+				&(FDVTInfo.SpinLockIrq
+				[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+				flags);
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].processID = pUserInfo->Pid;
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].enqueReqNum =	enqueNum;
+			spin_unlock_irqrestore(
+				&(FDVTInfo.SpinLockIrq
+				[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+				flags);
+			if (enqueNum > _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+				log_err(
+				"FDVT Enque Num is bigger than enqueNum:%d\n",
+				enqueNum);
 			}
-
-			break;
+			log_dbg("FDVT_ENQNUE_NUM:%d\n",
+				enqueNum);
+		} else {
+			log_err("WFME Enque request state is not empty:%d, writeIdx:%d, readIdx:%d\n",
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].State,
+			g_FDVT_ReqRing.WriteIdx,
+			g_FDVT_ReqRing.ReadIdx);
 		}
-		/* FDVT_Config */
+	} else {
+		log_err("FDVT_EQNUE_NUM copy_from_user failed\n");
+		Ret = -EFAULT;
+	}
+
+	break;
+	}
+	/* FDVT_Config */
 	case FDVT_ENQUE:
-		{
-			if (copy_from_user(&fdvt_FdvtConfig,
-			    (void *)Param, sizeof(FDVT_Config))
-			    == 0) {
+	{
+	if (copy_from_user(&fdvt_FdvtConfig,
+	    (void *)Param, sizeof(FDVT_Config))
+	    == 0) {
 		/* log_dbg("FDVT_CLEAR_IRQ:Type(%d),
 		 * Status(0x%08X),IrqStatus(0x%08X)",
 		 * ClearIrq.Type, ClearIrq.Status,
 		 * FDVTInfo.IrqInfo.Status[ClearIrq.Type]);
 		 */
-				spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-						  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						  flags);
-				if ((FDVT_REQUEST_STATE_EMPTY ==
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct
-				     [g_FDVT_ReqRing.WriteIdx].
-				     State)
-				    && (g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.WriteIdx].
-					FrameWRIdx <
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					enqueReqNum)) {
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					    FdvtFrameStatus[g_FDVT_ReqRing.
-							    FDVTReq_Struct
-							    [g_FDVT_ReqRing.
-							    WriteIdx].
-							    FrameWRIdx] =
-					    FDVT_FRAME_STATUS_ENQUE;
-					memcpy(&g_FDVT_ReqRing.
-					       FDVTReq_Struct
-					       [g_FDVT_ReqRing.WriteIdx].
-					       FdvtFrameConfig
-					       [g_FDVT_ReqRing.
-					       FDVTReq_Struct[g_FDVT_ReqRing.
-					       WriteIdx].
-					       FrameWRIdx++],
-					       &fdvt_FdvtConfig,
-					       sizeof(FDVT_Config));
-					if (g_FDVT_ReqRing.
-					    FDVTReq_Struct
-					    [g_FDVT_ReqRing.WriteIdx].
-					    FrameWRIdx ==
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct
-					    [g_FDVT_ReqRing.
-					    WriteIdx].
-					    enqueReqNum) {
-						g_FDVT_ReqRing.
-						    FDVTReq_Struct
-						    [g_FDVT_ReqRing.WriteIdx].
-						    State =
-						    FDVT_REQUEST_STATE_PENDING;
-						g_FDVT_ReqRing.WriteIdx =
-						(g_FDVT_ReqRing.WriteIdx +
-						 1) %
-					_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-						log_dbg("FDVT enque done!!\n");
-					} else {
-						log_dbg("FDVT enque frame!!\n");
-					}
-				} else {
-					log_err("No Buffer! WriteIdx(%d), Stat(%d), FrameWRIdx(%d), enqueReqNum(%d)\n",
-					     g_FDVT_ReqRing.
-					     WriteIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     State,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     FrameWRIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     enqueReqNum);
-				}
+		spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
+			[FDVT_IRQ_TYPE_INT_FDVT_ST]), flags);
+		if ((FDVT_REQUEST_STATE_EMPTY ==
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.WriteIdx].State) &&
+		(g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.WriteIdx].FrameWRIdx <
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.WriteIdx].enqueReqNum)) {
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FdvtFrameStatus
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FrameWRIdx] =
+			    FDVT_FRAME_STATUS_ENQUE;
+			memcpy(&g_FDVT_ReqRing.FDVTReq_Struct
+			       [g_FDVT_ReqRing.WriteIdx].FdvtFrameConfig
+			       [g_FDVT_ReqRing.FDVTReq_Struct
+			       [g_FDVT_ReqRing.WriteIdx].FrameWRIdx++],
+			       &fdvt_FdvtConfig,
+			       sizeof(FDVT_Config));
+			if (g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FrameWRIdx ==
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].enqueReqNum) {
+				g_FDVT_ReqRing.FDVTReq_Struct
+				[g_FDVT_ReqRing.WriteIdx].State =
+					FDVT_REQUEST_STATE_PENDING;
+			g_FDVT_ReqRing.WriteIdx =
+				(g_FDVT_ReqRing.WriteIdx + 1) %
+				_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+				log_dbg("FDVT enque done!!\n");
+			} else {
+				log_dbg("FDVT enque frame!!\n");
+			}
+		} else {
+			log_err("No Buffer! WriteIdx(%d), Stat(%d), FrameWRIdx(%d), enqueReqNum(%d)\n",
+			     g_FDVT_ReqRing.WriteIdx,
+			     g_FDVT_ReqRing.FDVTReq_Struct
+			     [g_FDVT_ReqRing.WriteIdx].State,
+			     g_FDVT_ReqRing.FDVTReq_Struct
+			     [g_FDVT_ReqRing.WriteIdx].FrameWRIdx,
+			     g_FDVT_ReqRing.FDVTReq_Struct
+			     [g_FDVT_ReqRing.WriteIdx].enqueReqNum);
+		}
 #ifdef FDVT_USE_GCE
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-				log_dbg("ConfigFDVT!!\n");
-				ConfigFDVT();
+		spin_unlock_irqrestore(
+			&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			flags);
+		log_dbg("ConfigFDVT!!\n");
+		ConfigFDVT();
 #else
-				/* check the hw is running or not ? */
-				if (Check_FDVT_Is_Busy() == MFALSE) {
-					/* config the fdvt hw and run */
-					log_dbg("ConfigFDVT\n");
-					ConfigFDVT();
-				} else {
-					log_inf("FDVT HW is busy!!\n");
-				}
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
+		/* check the hw is running or not ? */
+		if (Check_FDVT_Is_Busy() == MFALSE) {
+			/* config the fdvt hw and run */
+			log_dbg("ConfigFDVT\n");
+			ConfigFDVT();
+		} else {
+			log_inf("FDVT HW is busy!!\n");
+		}
+		spin_unlock_irqrestore(
+			&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			flags);
 #endif
-
-
-			} else {
-				log_err("FDVT_ENQUE copy_from_user failed\n");
-				Ret = -EFAULT;
-			}
-
-			break;
-		}
+	} else {
+		log_err("FDVT_ENQUE copy_from_user failed\n");
+		Ret = -EFAULT;
+	}
+	break;
+	}
 	case FDVT_ENQUE_REQ:
-		{
-			if (copy_from_user(&fdvt_FdvtReq,
-			    (void *)Param,
-			    sizeof(FDVT_Request)) ==
-			    0) {
-				log_dbg("FDVT_ENQNUE_NUM:%d, pid:%d\n",
-					fdvt_FdvtReq.m_ReqNum,
-					pUserInfo->Pid);
-				if (fdvt_FdvtReq.m_ReqNum >
-				    _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
-					log_err("FDVT Enque Num is bigger than enqueNum:%d\n",
-						fdvt_FdvtReq.m_ReqNum);
-					Ret = -EFAULT;
-					goto EXIT;
-				}
-				if (copy_from_user
-				    (g_FdvtEnqueReq_Struct.FdvtFrameConfig,
-				     (void *)fdvt_FdvtReq.m_pFdvtConfig,
-				     fdvt_FdvtReq.m_ReqNum *
-				     sizeof(FDVT_Config)) != 0) {
-					log_err("copy FDVTConfig from request is fail!!\n");
-					Ret = -EFAULT;
-					goto EXIT;
-				}
-
-				/* Protect the Multi Process */
-				mutex_lock(&gFdvtMutex);
-
-				spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
-						  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						  flags);
-				if (FDVT_REQUEST_STATE_EMPTY ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct
-				    [g_FDVT_ReqRing.WriteIdx].
-				    State) {
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					processID =
-					    pUserInfo->Pid;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].
-					enqueReqNum =
-					    fdvt_FdvtReq.m_ReqNum;
-
-					for (idx = 0;
-					     idx < fdvt_FdvtReq.m_ReqNum;
-					     idx++) {
-						g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.WriteIdx].
-						FdvtFrameStatus
-						[g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.WriteIdx].
-						FrameWRIdx] =
-						    FDVT_FRAME_STATUS_ENQUE;
-						memcpy(&g_FDVT_ReqRing.
-						       FDVTReq_Struct
-						       [g_FDVT_ReqRing.
-						       WriteIdx].
-						       FdvtFrameConfig
-						       [g_FDVT_ReqRing.
-						       FDVTReq_Struct
-						       [g_FDVT_ReqRing.
-						       WriteIdx].FrameWRIdx++],
-						       &g_FdvtEnqueReq_Struct.
-						       FdvtFrameConfig[idx],
-						       sizeof(FDVT_Config));
-					}
-					g_FDVT_ReqRing.
-					FDVTReq_Struct
-					[g_FDVT_ReqRing.
-					WriteIdx].State =
-					    FDVT_REQUEST_STATE_PENDING;
-					FdvtWriteIdx = g_FDVT_ReqRing.WriteIdx;
-					g_FDVT_ReqRing.WriteIdx =
-					(g_FDVT_ReqRing.WriteIdx +
-					1) %
-					_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-					log_dbg("FDVT request enque done!!\n");
-				} else {
-					log_err("Enque req NG: WriteIdx(%d) Stat(%d) FrameWRIdx(%d) enqueReqNum(%d)\n",
-					     g_FDVT_ReqRing.WriteIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     State,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     FrameWRIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.WriteIdx].
-					     enqueReqNum);
-				}
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-				log_dbg("ConfigFDVT Request!!\n");
-				ConfigFDVTRequest(FdvtWriteIdx);
-
-				mutex_unlock(&gFdvtMutex);
-			} else {
-				log_err("FDVT_ENQUE_REQ copy_from_user failed\n");
-				Ret = -EFAULT;
-			}
-
-			break;
+	{
+	if (copy_from_user(&fdvt_FdvtReq,
+		(void *)Param,
+		sizeof(FDVT_Request)) == 0) {
+		log_dbg("FDVT_ENQNUE_NUM:%d, pid:%d\n",
+			fdvt_FdvtReq.m_ReqNum,
+			pUserInfo->Pid);
+		if (fdvt_FdvtReq.m_ReqNum > _SUPPORT_MAX_FDVT_FRAME_REQUEST_) {
+			log_err("FDVT Enque Num is bigger than enqueNum:%d\n",
+				fdvt_FdvtReq.m_ReqNum);
+			Ret = -EFAULT;
+			goto EXIT;
 		}
+		if (copy_from_user(
+			g_FdvtEnqueReq_Struct.FdvtFrameConfig,
+			(void *)fdvt_FdvtReq.m_pFdvtConfig,
+			fdvt_FdvtReq.m_ReqNum *
+			sizeof(FDVT_Config)) != 0) {
+			log_err("copy FDVTConfig from request is fail!!\n");
+			Ret = -EFAULT;
+			goto EXIT;
+		}
+
+		/* Protect the Multi Process */
+		mutex_lock(&gFdvtMutex);
+
+		spin_lock_irqsave(&(FDVTInfo.SpinLockIrq
+				  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
+				  flags);
+		if (g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].State ==
+			FDVT_REQUEST_STATE_EMPTY) {
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].processID =
+			pUserInfo->Pid;
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].enqueReqNum =
+			fdvt_FdvtReq.m_ReqNum;
+
+		for (idx = 0;
+			idx < fdvt_FdvtReq.m_ReqNum;
+			idx++) {
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FdvtFrameStatus
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FrameWRIdx] =
+			FDVT_FRAME_STATUS_ENQUE;
+			memcpy(&g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FdvtFrameConfig
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FrameWRIdx++],
+			&g_FdvtEnqueReq_Struct.FdvtFrameConfig[idx],
+			sizeof(FDVT_Config));
+		}
+		g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].State =
+			FDVT_REQUEST_STATE_PENDING;
+		FdvtWriteIdx = g_FDVT_ReqRing.WriteIdx;
+		g_FDVT_ReqRing.WriteIdx =
+		(g_FDVT_ReqRing.WriteIdx + 1) %
+		_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+		log_dbg("FDVT request enque done!!\n");
+		} else {
+			log_err("Enque req NG: WriteIdx(%d) Stat(%d)\n",
+			g_FDVT_ReqRing.WriteIdx,
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].State);
+			log_err("FrameWRIdx(%d) enqueReqNum(%d)\n",
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].FrameWRIdx,
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.WriteIdx].enqueReqNum);
+		}
+		spin_unlock_irqrestore(&
+			(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+			flags);
+		log_dbg("ConfigFDVT Request!!\n");
+		ConfigFDVTRequest(FdvtWriteIdx);
+
+		mutex_unlock(&gFdvtMutex);
+	} else {
+		log_err("FDVT_ENQUE_REQ copy_from_user failed\n");
+		Ret = -EFAULT;
+	}
+
+	break;
+	}
 	case FDVT_DEQUE_NUM:
-		{
-			if (FDVT_REQUEST_STATE_FINISHED ==
-			    g_FDVT_ReqRing.
-			    FDVTReq_Struct
-			    [g_FDVT_ReqRing.ReadIdx].
-			    State) {
-				dequeNum =
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct
-				    [g_FDVT_ReqRing.ReadIdx].
-				    enqueReqNum;
-				log_dbg("FDVT_DEQUE_NUM(%d)\n", dequeNum);
-			} else {
-				dequeNum = 0;
-				log_err("DEQUE_NUM:No Buffer: ReadIdx(%d) State(%d) RrameRDIdx(%d) enqueReqNum(%d)\n",
-				     g_FDVT_ReqRing.ReadIdx,
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct
-				     [g_FDVT_ReqRing.ReadIdx].
-				     State,
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct
-				     [g_FDVT_ReqRing.ReadIdx].
-				     RrameRDIdx,
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct
-				     [g_FDVT_ReqRing.ReadIdx].
-				     enqueReqNum);
-			}
-			if (copy_to_user((void *)Param,
-			    &dequeNum, sizeof(unsigned int)) != 0) {
-				log_err("FDVT_DEQUE_NUM copy_to_user failed\n");
-				Ret = -EFAULT;
-			}
+	{
+	if (g_FDVT_ReqRing.FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].State ==
+		FDVT_REQUEST_STATE_FINISHED) {
+		dequeNum = g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].enqueReqNum;
+		log_dbg("FDVT_DEQUE_NUM(%d)\n", dequeNum);
+	} else {
+		dequeNum = 0;
+		log_err("DEQUE_NUM:No Buffer: ReadIdx(%d) State(%d) RrameRDIdx(%d) enqueReqNum(%d)\n",
+		g_FDVT_ReqRing.ReadIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].State,
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].enqueReqNum);
+	}
+	if (copy_to_user((void *)Param,
+	    &dequeNum, sizeof(unsigned int)) != 0) {
+		log_err("FDVT_DEQUE_NUM copy_to_user failed\n");
+		Ret = -EFAULT;
+	}
 
-			break;
-		}
-
+	break;
+	}
 	case FDVT_DEQUE:
-		{
-			spin_lock_irqsave(&
-					  (FDVTInfo.SpinLockIrq
-					  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-					  flags);
-			if ((FDVT_REQUEST_STATE_FINISHED ==
-			     g_FDVT_ReqRing.
-			     FDVTReq_Struct
-			     [g_FDVT_ReqRing.ReadIdx].
-			     State)
-			    && (g_FDVT_ReqRing.
-				FDVTReq_Struct
-				[g_FDVT_ReqRing.ReadIdx].
-				RrameRDIdx <
-				g_FDVT_ReqRing.
-				FDVTReq_Struct
-				[g_FDVT_ReqRing.ReadIdx].
-				enqueReqNum)) {
-				/* dequeNum = g_DVE_RequestRing.
-				 * DVEReq_Struct[g_DVE_RequestRing.ReadIdx]
-				 *.enqueReqNum;
-				 */
-				if (FDVT_FRAME_STATUS_FINISHED ==
-				    g_FDVT_ReqRing.FDVTReq_Struct
-				    [g_FDVT_ReqRing.ReadIdx].
-				    FdvtFrameStatus[g_FDVT_ReqRing.
-						    FDVTReq_Struct
-						    [g_FDVT_ReqRing.ReadIdx].
-						    RrameRDIdx]) {
+	{
+	spin_lock_irqsave(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
+	if ((g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].State ==
+		FDVT_REQUEST_STATE_FINISHED) &&
+		(g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx <
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].enqueReqNum)) {
+		/* dequeNum = g_DVE_RequestRing.
+		 * DVEReq_Struct[g_DVE_RequestRing.ReadIdx]
+		 *.enqueReqNum;
+		 */
+		if (FDVT_FRAME_STATUS_FINISHED ==
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].FdvtFrameStatus
+		[g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx]) {
+			memcpy(&fdvt_FdvtConfig,
+			&g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].FdvtFrameConfig
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].RrameRDIdx],
+			sizeof(FDVT_Config));
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].FdvtFrameStatus
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].RrameRDIdx++] =
+				FDVT_FRAME_STATUS_EMPTY;
+	}
+	if (g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx ==
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].enqueReqNum) {
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].State =
+		FDVT_REQUEST_STATE_EMPTY;
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].FrameWRIdx = 0;
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx = 0;
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].enqueReqNum = 0;
+		g_FDVT_ReqRing.ReadIdx = (g_FDVT_ReqRing.ReadIdx + 1) %
+			_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+		log_dbg("FDVT ReadIdx(%d)\n",
+			g_FDVT_ReqRing.ReadIdx);
+	}
+	spin_unlock_irqrestore(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
+	if (copy_to_user(
+	(void *)Param,
+	&g_FDVT_ReqRing.FDVTReq_Struct
+	[g_FDVT_ReqRing.ReadIdx].FdvtFrameConfig
+	[g_FDVT_ReqRing.FDVTReq_Struct
+	[g_FDVT_ReqRing.ReadIdx].RrameRDIdx],
+	sizeof(FDVT_Config)) != 0) {
+		log_err("FDVT_DEQUE copy_to_user failed\n");
+		Ret = -EFAULT;
+	}
 
-					memcpy(&fdvt_FdvtConfig,
-					       &g_FDVT_ReqRing.
-					       FDVTReq_Struct
-					       [g_FDVT_ReqRing.ReadIdx].
-					       FdvtFrameConfig
-					       [g_FDVT_ReqRing.
-					       FDVTReq_Struct
-					       [g_FDVT_ReqRing.
-					       ReadIdx].RrameRDIdx],
-					       sizeof(FDVT_Config));
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[g_FDVT_ReqRing.
-						       ReadIdx].
-						       FdvtFrameStatus
-						       [g_FDVT_ReqRing.
-						       FDVTReq_Struct
-						       [g_FDVT_ReqRing.
-						       ReadIdx].
-						       RrameRDIdx++] =
-						       FDVT_FRAME_STATUS_EMPTY;
-				}
-				if (g_FDVT_ReqRing.FDVTReq_Struct
-				    [g_FDVT_ReqRing.ReadIdx].
-				    RrameRDIdx ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct
-				    [g_FDVT_ReqRing.ReadIdx].
-				    enqueReqNum) {
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[g_FDVT_ReqRing.
-						       ReadIdx].State =
-						       FDVT_REQUEST_STATE_EMPTY;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[g_FDVT_ReqRing.
-						       ReadIdx].FrameWRIdx = 0;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[g_FDVT_ReqRing.
-						       ReadIdx].RrameRDIdx = 0;
-					g_FDVT_ReqRing.
-					FDVTReq_Struct[g_FDVT_ReqRing.
-						       ReadIdx].enqueReqNum = 0;
-					g_FDVT_ReqRing.ReadIdx =
-					(g_FDVT_ReqRing.ReadIdx +
-					 1) %
-					 _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-					log_dbg(
-					"FDVT ReadIdx(%d)\n",
-					g_FDVT_ReqRing.ReadIdx);
-				}
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-				if (copy_to_user
-				    ((void *)Param,
-				     &g_FDVT_ReqRing.
-				     FDVTReq_Struct
-				     [g_FDVT_ReqRing.ReadIdx].
-				     FdvtFrameConfig[g_FDVT_ReqRing.
-						     FDVTReq_Struct
-						     [g_FDVT_ReqRing.ReadIdx].
-						     RrameRDIdx],
-				     sizeof(FDVT_Config)) != 0) {
-					log_err("FDVT_DEQUE copy_to_user failed\n");
-					Ret = -EFAULT;
-				}
+	} else {
+		spin_unlock_irqrestore(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
+		log_err("FDVT_DEQUE No Buffer: ReadIdx(%d)State(%d) RrameRDIdx(%d), enqueReqNum(%d)\n",
+		     g_FDVT_ReqRing.ReadIdx,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].State,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].RrameRDIdx,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].enqueReqNum);
+	}
 
-			} else {
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
-				log_err("FDVT_DEQUE No Buffer: ReadIdx(%d)State(%d) RrameRDIdx(%d), enqueReqNum(%d)\n",
-				     g_FDVT_ReqRing.ReadIdx,
-				     g_FDVT_ReqRing.FDVTReq_Struct
-				     [g_FDVT_ReqRing.ReadIdx].State,
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				     RrameRDIdx,
-				     g_FDVT_ReqRing.
-				     FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				     enqueReqNum);
-			}
-
-			break;
-		}
+	break;
+	}
 	case FDVT_DEQUE_REQ:
-		{
-			if (copy_from_user(&fdvt_FdvtReq, (void *)Param,
-			    sizeof(FDVT_Request)) == 0) {
-				/* Protect the Multi Process */
-				mutex_lock(&gFdvtDequeMutex);
+	{
+	if (copy_from_user(&fdvt_FdvtReq,
+		(void *)Param,
+		sizeof(FDVT_Request)) == 0) {
+		/* Protect the Multi Process */
+		mutex_lock(&gFdvtDequeMutex);
 
-				spin_lock_irqsave(&(FDVTInfo.
-						  SpinLockIrq
-						  [FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						  flags);
+		spin_lock_irqsave(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
 
-				if (FDVT_REQUEST_STATE_FINISHED ==
-				    g_FDVT_ReqRing.
-				    FDVTReq_Struct
-				    [g_FDVT_ReqRing.ReadIdx].
-				    State) {
-					dequeNum =
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct
-					    [g_FDVT_ReqRing.
-					    ReadIdx].
-					    enqueReqNum;
-					log_dbg(
-					"FDVT_DEQUE_REQ(%d)\n", dequeNum);
-				} else {
-					dequeNum = 0;
-					log_err("DEQUE_REQ no buf:RIdx(%d) Stat(%d) RrameRDIdx(%d) enqueReqNum(%d)\n",
-					     g_FDVT_ReqRing.ReadIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.ReadIdx].
-					     State,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.ReadIdx].
-					     RrameRDIdx,
-					     g_FDVT_ReqRing.
-					     FDVTReq_Struct
-					     [g_FDVT_ReqRing.ReadIdx].
-					     enqueReqNum);
-				}
-				fdvt_FdvtReq.m_ReqNum = dequeNum;
+	if (FDVT_REQUEST_STATE_FINISHED ==
+	g_FDVT_ReqRing.FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].State) {
+		dequeNum =
+		    g_FDVT_ReqRing.FDVTReq_Struct
+		    [g_FDVT_ReqRing.ReadIdx].enqueReqNum;
+		log_dbg("FDVT_DEQUE_REQ(%d)\n",
+			dequeNum);
+	} else {
+		dequeNum = 0;
+		log_err("DEQUE_REQ no buf:RIdx(%d) Stat(%d) RrameRDIdx(%d) enqueReqNum(%d)\n",
+		     g_FDVT_ReqRing.ReadIdx,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].State,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].RrameRDIdx,
+		     g_FDVT_ReqRing.FDVTReq_Struct
+		     [g_FDVT_ReqRing.ReadIdx].enqueReqNum);
+	}
+	fdvt_FdvtReq.m_ReqNum = dequeNum;
 
-				for (idx = 0; idx < dequeNum; idx++) {
-					if (FDVT_FRAME_STATUS_FINISHED ==
-					    g_FDVT_ReqRing.
-					    FDVTReq_Struct
-					    [g_FDVT_ReqRing.ReadIdx].
-					    FdvtFrameStatus[g_FDVT_ReqRing.
-							   FDVTReq_Struct
-							   [g_FDVT_ReqRing.
-							   ReadIdx].
-							   RrameRDIdx]) {
+	for (idx = 0; idx < dequeNum; idx++) {
+		if (g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].FdvtFrameStatus
+		[g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx] ==
+		FDVT_FRAME_STATUS_FINISHED) {
+			memcpy(&g_FdvtDequeReq_Struct.FdvtFrameConfig[idx],
+			&g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].FdvtFrameConfig
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].RrameRDIdx],
+			sizeof(FDVT_Config));
 
-						memcpy(&g_FdvtDequeReq_Struct.
-						       FdvtFrameConfig[idx],
-						       &g_FDVT_ReqRing.
-						       FDVTReq_Struct
-						       [g_FDVT_ReqRing.
-						       ReadIdx].
-						       FdvtFrameConfig
-						       [g_FDVT_ReqRing.
-						       FDVTReq_Struct
-						       [g_FDVT_ReqRing.ReadIdx].
-						       RrameRDIdx],
-						       sizeof(FDVT_Config));
-						g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.ReadIdx].
-						FdvtFrameStatus[g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.ReadIdx].
-						RrameRDIdx++] =
-						    FDVT_FRAME_STATUS_EMPTY;
-					} else {
-						log_err("deq err idx(%d) dequNum(%d) Rd(%d) RrameRD(%d) FrmStat(%d)\n",
-						idx, dequeNum,
-						g_FDVT_ReqRing.ReadIdx,
-						g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.ReadIdx].
-						RrameRDIdx,
-						g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.ReadIdx].
-						FdvtFrameStatus
-						[g_FDVT_ReqRing.
-						FDVTReq_Struct
-						[g_FDVT_ReqRing.ReadIdx].
-						RrameRDIdx]);
-					}
-				}
-				g_FDVT_ReqRing.
-				    FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				    State = FDVT_REQUEST_STATE_EMPTY;
-				g_FDVT_ReqRing.
-				    FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				    FrameWRIdx = 0;
-				g_FDVT_ReqRing.
-				    FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				    RrameRDIdx = 0;
-				g_FDVT_ReqRing.
-				    FDVTReq_Struct[g_FDVT_ReqRing.ReadIdx].
-				    enqueReqNum = 0;
-				g_FDVT_ReqRing.ReadIdx =
-				    (g_FDVT_ReqRing.ReadIdx +
-				     1) % _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
-				log_dbg("FDVT Request ReadIdx(%d)\n",
-					 g_FDVT_ReqRing.ReadIdx);
+			g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].FdvtFrameStatus
+			[g_FDVT_ReqRing.FDVTReq_Struct
+			[g_FDVT_ReqRing.ReadIdx].RrameRDIdx++] =
+			FDVT_FRAME_STATUS_EMPTY;
+	} else {
+		log_err("deq err idx(%d) dequNum(%d) Rd(%d) RrameRD(%d) FrmStat(%d)\n",
+		idx, dequeNum,
+		g_FDVT_ReqRing.ReadIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx,
+		g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].FdvtFrameStatus
+		[g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx]);
+	}
+	}
+	g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].State =
+		FDVT_REQUEST_STATE_EMPTY;
+	g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].FrameWRIdx = 0;
+	g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].RrameRDIdx = 0;
+	g_FDVT_ReqRing.FDVTReq_Struct
+		[g_FDVT_ReqRing.ReadIdx].enqueReqNum = 0;
+	g_FDVT_ReqRing.ReadIdx = (g_FDVT_ReqRing.ReadIdx + 1) %
+		_SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_;
+	log_dbg("FDVT Request ReadIdx(%d)\n",
+		g_FDVT_ReqRing.ReadIdx);
 
-				spin_unlock_irqrestore(&
-						(FDVTInfo.
-						SpinLockIrq
-						[FDVT_IRQ_TYPE_INT_FDVT_ST]),
-						flags);
+	spin_unlock_irqrestore(
+		&(FDVTInfo.SpinLockIrq[FDVT_IRQ_TYPE_INT_FDVT_ST]),
+		flags);
 
-				mutex_unlock(&gFdvtDequeMutex);
+	mutex_unlock(&gFdvtDequeMutex);
 
-				if (fdvt_FdvtReq.m_pFdvtConfig == NULL) {
-					log_err("NULL pointer:fdvt_FdvtReq.m_pFdvtConfig");
-					Ret = -EFAULT;
-					goto EXIT;
-				}
+	if (fdvt_FdvtReq.m_pFdvtConfig == NULL) {
+		log_err("NULL pointer:fdvt_FdvtReq.m_pFdvtConfig");
+		Ret = -EFAULT;
+		goto EXIT;
+	}
 
-				if (copy_to_user
-				    ((void *)fdvt_FdvtReq.m_pFdvtConfig,
-				     &g_FdvtDequeReq_Struct.FdvtFrameConfig[0],
-				     dequeNum * sizeof(FDVT_Config)) != 0) {
-					log_err(
-					"FDVT_DEQUE_REQ copy_to_user frameconfig failed\n");
-					Ret = -EFAULT;
-				}
-				if (copy_to_user
-				    ((void *)Param, &fdvt_FdvtReq,
-				    sizeof(FDVT_Request)) != 0) {
-					log_err("FDVT_DEQUE_REQ copy_to_user failed\n");
-					Ret = -EFAULT;
-				}
-			} else {
-				log_err("FDVT_CMD_FDVT_DEQUE_REQ copy_from_user failed\n");
-				Ret = -EFAULT;
-			}
+	if (copy_to_user
+	    ((void *)fdvt_FdvtReq.m_pFdvtConfig,
+	     &g_FdvtDequeReq_Struct.FdvtFrameConfig[0],
+	     dequeNum * sizeof(FDVT_Config)) != 0) {
+		log_err(
+		"FDVT_DEQUE_REQ copy_to_user frameconfig failed\n");
+		Ret = -EFAULT;
+	}
+	if (copy_to_user
+	    ((void *)Param, &fdvt_FdvtReq,
+	    sizeof(FDVT_Request)) != 0) {
+		log_err("FDVT_DEQUE_REQ copy_to_user failed\n");
+		Ret = -EFAULT;
+	}
+	} else {
+		log_err("FDVT_CMD_FDVT_DEQUE_REQ copy_from_user failed\n");
+		Ret = -EFAULT;
+	}
 
-			break;
-		}
+	break;
+	}
 	default:
-		{
-			log_err("Unknown Cmd(%d)", Cmd);
-			log_err("Fail, Cmd(%d), Dir(%d), Type(%d), Nr(%d),Size(%d)\n",
-				Cmd, _IOC_DIR(Cmd),
-				_IOC_TYPE(Cmd), _IOC_NR(Cmd), _IOC_SIZE(Cmd));
-			Ret = -EPERM;
-			break;
-		}
+	{
+		log_err("Unknown Cmd(%d)", Cmd);
+		log_err("Fail, Cmd(%d), Dir(%d), Type(%d), Nr(%d),Size(%d)\n",
+			Cmd, _IOC_DIR(Cmd),
+			_IOC_TYPE(Cmd), _IOC_NR(Cmd), _IOC_SIZE(Cmd));
+		Ret = -EPERM;
+		break;
+	}
 	}
 	/*  */
 EXIT:
@@ -3552,13 +3227,13 @@ static const struct file_operations FDVTFileOper = {
 /**************************************************************
  *
  **************************************************************/
-#ifdef CONFIG_MTK_IOMMU_V2
-enum mtk_iommu_callback_ret_t FDVT_M4U_TranslationFault_callback(int port,
-	unsigned int mva, void *data)
-#else
+//#ifdef CONFIG_MTK_IOMMU_V2
+//enum mtk_iommu_callback_ret_t FDVT_M4U_TranslationFault_callback(int port,
+	//unsigned int mva, void *data)
+//#else
+#ifdef CONFIG_MTK_M4U
 enum m4u_callback_ret_t FDVT_M4U_TranslationFault_callback(int port,
 	unsigned int mva, void *data)
-#endif
 {
 
 	pr_info("[FDVT_M4U]fault call port=%d, mva=0x%x", port, mva);
@@ -3584,12 +3259,13 @@ enum m4u_callback_ret_t FDVT_M4U_TranslationFault_callback(int port,
 			FDVT_RD32(FDVT_KERNEL_BASE_ADR_1_REG));
 	break;
 	}
-#ifdef CONFIG_MTK_IOMMU_V2
-	return MTK_IOMMU_CALLBACK_HANDLED;
-#else
+//#ifdef CONFIG_MTK_IOMMU_V2
+	//return MTK_IOMMU_CALLBACK_HANDLED;
+//#else
 	return M4U_CALLBACK_HANDLED;
-#endif
 }
+#endif
+
 /*****************************************************************************
  *
  *****************************************************************************/
@@ -3661,7 +3337,6 @@ static signed int FDVT_probe(struct platform_device *pDev)
 	struct device *dev = NULL;
 	struct FDVT_device *_fdvt_dev;
 
-
 #ifdef CONFIG_OF
 	struct FDVT_device *FDVT_dev;
 #endif
@@ -3719,15 +3394,12 @@ static signed int FDVT_probe(struct platform_device *pDev)
 			    FDVT_IRQ_CB_TBL[i].device_name)
 			    == 0) {
 				Ret =
-				    request_irq(FDVT_dev->irq,
-						(irq_handler_t)
-						FDVT_IRQ_CB_TBL[i].
-						isr_fp,
-						irq_info[2],
-						(const char *)
-						FDVT_IRQ_CB_TBL[i].
-						device_name,
-						NULL);
+				request_irq(FDVT_dev->irq,
+				(irq_handler_t)
+				FDVT_IRQ_CB_TBL[i].isr_fp,
+				irq_info[2],
+				(const char *)FDVT_IRQ_CB_TBL[i].device_name,
+				NULL);
 				if (Ret) {
 					dev_dbg(&pDev->dev,
 						"Unable to request IRQ, request_irq fail, nr_FDVT_devs=%d, devnode(%s), irq=%d, ISR: %s\n",
@@ -3892,16 +3564,7 @@ static signed int FDVT_probe(struct platform_device *pDev)
 		INIT_WORK(&FDVTInfo.ScheduleFdvtWork, FDVT_ScheduleWork);
 
 
-#ifdef CONFIG_PM_WAKELOCKS
-		wakeup_source_init(&FDVT_wake_lock, "fdvt_lock_wakelock");
-#else
-		wake_lock_init(&FDVT_wake_lock,
-			WAKE_LOCK_SUSPEND,
-			"fdvt_lock_wakelock");
-#endif
-
-		// wake_lock_init(
-		// &FDVT_wake_lock, WAKE_LOCK_SUSPEND, "fdvt_lock_wakelock");
+		FDVT_wake_lock = wakeup_source_register(NULL, "fdvt_lock_wakelock");
 
 		for (i = 0; i < FDVT_IRQ_TYPE_AMOUNT; i++)
 			tasklet_init(FDVT_tasklet[i].pFDVT_tkt,
@@ -3915,8 +3578,8 @@ static signed int FDVT_probe(struct platform_device *pDev)
 		FDVTInfo.UserCount = 0;
 		spin_unlock(&(FDVTInfo.SpinLockFDVTRef));
 		/*  */
-		FDVTInfo.IrqInfo.
-		Mask[FDVT_IRQ_TYPE_INT_FDVT_ST] = INT_ST_MASK_FDVT;
+		FDVTInfo.IrqInfo.Mask[FDVT_IRQ_TYPE_INT_FDVT_ST] =
+			INT_ST_MASK_FDVT;
 
 	}
 
@@ -3951,37 +3614,6 @@ static signed int FDVT_remove(struct platform_device *pDev)
 	/* kill tasklet */
 	for (i = 0; i < FDVT_IRQ_TYPE_AMOUNT; i++)
 		tasklet_kill(FDVT_tasklet[i].pFDVT_tkt);
-#if 0
-	/* free all registered irq(child nodes) */
-	FDVT_UnRegister_AllregIrq();
-	/* free father nodes of irq user list */
-	struct my_list_head *head;
-	struct my_list_head *father;
-
-	head = ((struct my_list_head *)(&SupIrqUserListHead.list));
-	while (1) {
-		father = head;
-		if (father->nextirq != father) {
-			father = father->nextirq;
-			REG_IRQ_NODE *accessNode;
-
-			typeof(((REG_IRQ_NODE *) 0)->list) * __mptr = (father);
-			accessNode =
-			    ((REG_IRQ_NODE *) ((char *)__mptr -
-						offsetof(REG_IRQ_NODE, list)));
-			log_inf("free father,reg_T(%d)\n", accessNode->reg_T);
-			if (father->nextirq != father) {
-				head->nextirq = father->nextirq;
-				father->nextirq = father;
-			} else {	/* last father node */
-				head->nextirq = head;
-				log_inf("break\n");
-				break;
-			}
-			kfree(accessNode);
-		}
-	}
-#endif
 	/*  */
 	device_destroy(pFDVTClass, FDVTDevNo);
 	/*  */
@@ -4157,35 +3789,27 @@ static int fdvt_dump_read(struct seq_file *m, void *v)
 
 	for (i = 0; i < _SUPPORT_MAX_FDVT_REQUEST_RING_SIZE_; i++) {
 		seq_printf(m,
-			   "FDVT:State:%d, processID:0x%08X, callerID:0x%08X, enqueReqNum:%d, FrameWRIdx:%d, RrameRDIdx:%d\n",
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].State,
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].processID,
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].callerID,
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].enqueReqNum,
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].FrameWRIdx,
-			   g_FDVT_ReqRing.FDVTReq_Struct[i].RrameRDIdx);
+			"FDVT:State:%d, processID:0x%08X, callerID:0x%08X, enqueReqNum:%d, FrameWRIdx:%d, RrameRDIdx:%d\n",
+			g_FDVT_ReqRing.FDVTReq_Struct[i].State,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].processID,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].callerID,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].enqueReqNum,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].FrameWRIdx,
+			g_FDVT_ReqRing.FDVTReq_Struct[i].RrameRDIdx);
 
-		for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_;) {
-			seq_printf(m,
-				   "FDVT:FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d\n",
-				   j,
-				   g_FDVT_ReqRing.
-				   FDVTReq_Struct[i].
-				   FdvtFrameStatus[j],
-				   j + 1,
-				   g_FDVT_ReqRing.
-				   FDVTReq_Struct[i].
-				   FdvtFrameStatus[j + 1],
-				   j + 2,
-				   g_FDVT_ReqRing.
-				   FDVTReq_Struct[i].
-				   FdvtFrameStatus[j + 2]
-				   , j + 3,
-				   g_FDVT_ReqRing.
-				   FDVTReq_Struct[i].
-				   FdvtFrameStatus[j + 3]);
-			j = j + 4;
-		}
+	for (j = 0; j < _SUPPORT_MAX_FDVT_FRAME_REQUEST_;) {
+		seq_printf(m,
+		"FDVT:FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d, FrameStatus[%d]:%d\n",
+		j,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j],
+		j + 1,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 1],
+		j + 2,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 2],
+		j + 3,
+		g_FDVT_ReqRing.FDVTReq_Struct[i].FdvtFrameStatus[j + 3]);
+		j = j + 4;
+	}
 	}
 
 	seq_puts(m, "\n============ fdvt dump debug ============\n");
@@ -4239,7 +3863,7 @@ static ssize_t fdvt_reg_write(struct file *file, const char __user *buffer,
 	char valSzBuf[24];
 	char *pszTmp;
 	int addr = 0, val = 0;
-	long int tempval;
+	long tempval;
 
 	len = (count < (sizeof(desc) - 1)) ? count : (sizeof(desc) - 1);
 	if (copy_from_user(desc, buffer, len))
@@ -4248,12 +3872,13 @@ static ssize_t fdvt_reg_write(struct file *file, const char __user *buffer,
 	if (FDVTInfo.UserCount <= 0)
 		return 0;
 
-	desc[len] = '\0';
+	if (len >= 0)
+		desc[len] = '\0';
 
 	if (sscanf(desc, "%23s %23s", addrSzBuf, valSzBuf) == 2) {
 		pszTmp = strstr(addrSzBuf, "0x");
 		if (pszTmp == NULL) {
-			if (kstrtol(addrSzBuf, 10, (long int *)&tempval) != 0)
+			if (kstrtol(addrSzBuf, 10, (long *)&tempval) != 0)
 				log_err("scan decimal addr is wrong !!:%s",
 					addrSzBuf);
 		} else {
@@ -4269,7 +3894,7 @@ static ssize_t fdvt_reg_write(struct file *file, const char __user *buffer,
 
 		pszTmp = strstr(valSzBuf, "0x");
 		if (pszTmp == NULL) {
-			if (kstrtol(valSzBuf, 10, (long int *)&tempval) != 0)
+			if (kstrtol(valSzBuf, 10, (long *)&tempval) != 0)
 				log_err("scan decimal value is wrong !!:%s",
 					valSzBuf);
 		} else {
@@ -4298,7 +3923,7 @@ static ssize_t fdvt_reg_write(struct file *file, const char __user *buffer,
 	} else if (sscanf(desc, "%23s", addrSzBuf) == 1) {
 		pszTmp = strstr(addrSzBuf, "0x");
 		if (pszTmp == NULL) {
-			if (kstrtol(addrSzBuf, 10, (long int *)&tempval) != 0)
+			if (kstrtol(addrSzBuf, 10, (long *)&tempval) != 0)
 				log_err("scan decimal addr is wrong !!:%s",
 					addrSzBuf);
 			else
@@ -4403,22 +4028,6 @@ static signed int __init FDVT_Init(void)
 		return Ret;
 	}
 
-#if 0
-	struct device_node *node = NULL;
-
-	node = of_find_compatible_node(NULL, NULL, "mediatek,FDVT");
-	if (!node) {
-		log_err("find mediatek,FDVT node failed!!!\n");
-		return -ENODEV;
-	}
-	ISP_FDVT_BASE = of_iomap(node, 0);
-	if (!ISP_FDVT_BASE) {
-		log_err("unable to map ISP_FDVT_BASE registers!!!\n");
-		return -ENODEV;
-	}
-	log_dbg("ISP_FDVT_BASE: %lx\n", ISP_FDVT_BASE);
-#endif
-
 	isp_fdvt_dir = proc_mkdir("fdvt", NULL);
 	if (!isp_fdvt_dir) {
 		log_err("[%s]: fail to mkdir /proc/fdvt\n", __func__);
@@ -4483,31 +4092,21 @@ static signed int __init FDVT_Init(void)
 	}
 
 
-#if 0
-	/* Cmdq */
-	/* Register FDVT callback */
-	log_dbg("register fdvt callback for CMDQ");
-	cmdqCoreRegisterCB(CMDQ_GROUP_FDVT,
-			   FDVT_ClockOnCallback,
-			   FDVT_DumpCallback,
-			   FDVT_ResetCallback,
-			   FDVT_ClockOffCallback);
-#endif
-
-#ifdef CONFIG_MTK_IOMMU_V2
-	mtk_iommu_register_fault_callback(M4U_PORT_FDVT_RDA,
-					  FDVT_M4U_TranslationFault_callback,
-					  NULL);
-	mtk_iommu_register_fault_callback(M4U_PORT_FDVT_RDB,
-					  FDVT_M4U_TranslationFault_callback,
-					  NULL);
-	mtk_iommu_register_fault_callback(M4U_PORT_FDVT_WRA,
-					  FDVT_M4U_TranslationFault_callback,
-					  NULL);
-	mtk_iommu_register_fault_callback(M4U_PORT_FDVT_WRB,
-					  FDVT_M4U_TranslationFault_callback,
-					  NULL);
-#else
+//#ifdef CONFIG_MTK_IOMMU_V2
+//mtk_iommu_register_fault_callback(M4U_PORT_FDVT_RDA,
+//FDVT_M4U_TranslationFault_callback,
+//NULL);
+//mtk_iommu_register_fault_callback(M4U_PORT_FDVT_RDB,
+//FDVT_M4U_TranslationFault_callback,
+//NULL);
+//mtk_iommu_register_fault_callback(M4U_PORT_FDVT_WRA,
+//FDVT_M4U_TranslationFault_callback,
+//NULL);
+//mtk_iommu_register_fault_callback(M4U_PORT_FDVT_WRB,
+//FDVT_M4U_TranslationFault_callback,
+//NULL);
+//#else
+#ifdef CONFIG_MTK_M4U
 	m4u_register_fault_callback(M4U_PORT_FDVT_RDA,
 			FDVT_M4U_TranslationFault_callback, NULL);
 	m4u_register_fault_callback(M4U_PORT_FDVT_RDB,
@@ -4521,7 +4120,6 @@ static signed int __init FDVT_Init(void)
 	log_dbg("- X. Ret: %d.", Ret);
 	return Ret;
 }
-
 /*****************************************************************************
  *
  *****************************************************************************/
@@ -4533,12 +4131,6 @@ static void __exit FDVT_Exit(void)
 	/*  */
 	platform_driver_unregister(&FDVTDriver);
 	/*  */
-#if 0
-	/* Cmdq */
-	/* Unregister FDVT callback */
-	cmdqCoreRegisterCB(CMDQ_GROUP_FDVT, NULL, NULL, NULL, NULL);
-#endif
-
 	kfree(pLog_kmalloc);
 
 	/*  */
@@ -4584,16 +4176,16 @@ static irqreturn_t ISP_Irq_FDVT(signed int Irq, void *DeviceId)
 		if (bResulst == MTRUE) {
 			schedule_work(&FDVTInfo.ScheduleFdvtWork);
 #ifdef FDVT_USE_GCE
-			FDVTInfo.IrqInfo.
-			Status[FDVT_IRQ_TYPE_INT_FDVT_ST] |= FDVT_INT_ST;
-			FDVTInfo.IrqInfo.
-			ProcessID[FDVT_PROCESS_ID_FDVT] = ProcessID;
+			FDVTInfo.IrqInfo.Status[FDVT_IRQ_TYPE_INT_FDVT_ST] |=
+				FDVT_INT_ST;
+			FDVTInfo.IrqInfo.ProcessID[FDVT_PROCESS_ID_FDVT] =
+				ProcessID;
 			FDVTInfo.IrqInfo.FdvtIrqCnt++;
 			FDVTInfo.ProcessID[FDVTInfo.WriteReqIdx] = ProcessID;
 			FDVTInfo.WriteReqIdx =
 			    (FDVTInfo.WriteReqIdx + 1) %
 			    _SUPPORT_MAX_FDVT_FRAME_REQUEST_;
-#ifdef FDVT_MULTIPROCESS_TIMEING_ISSUE
+#ifdef FDVT_MULTIPROCESS_TIMING_ISSUE
 			/* check the write value is equal to read value ? */
 			/* actually, it doesn't happen!! */
 			if (FDVTInfo.WriteReqIdx == FDVTInfo.ReadReqIdx) {
@@ -4606,10 +4198,10 @@ static irqreturn_t ISP_Irq_FDVT(signed int Irq, void *DeviceId)
 #endif
 
 #else
-			FDVTInfo.IrqInfo.
-			Status[FDVT_IRQ_TYPE_INT_FDVT_ST] |= FDVT_INT_ST;
-			FDVTInfo.IrqInfo.
-			ProcessID[FDVT_PROCESS_ID_FDVT] = ProcessID;
+			FDVTInfo.IrqInfo.Status[FDVT_IRQ_TYPE_INT_FDVT_ST] |=
+				FDVT_INT_ST;
+			FDVTInfo.IrqInfo.ProcessID[FDVT_PROCESS_ID_FDVT] =
+				ProcessID;
 #endif
 		}
 #ifdef __FDVT_KERNEL_PERFORMANCE_MEASURE__
@@ -4634,8 +4226,8 @@ static irqreturn_t ISP_Irq_FDVT(signed int Irq, void *DeviceId)
 	 */
 
 	if (FdvtStatus & FDVT_INT_ST)
-		tasklet_schedule(FDVT_tasklet[FDVT_IRQ_TYPE_INT_FDVT_ST].
-				 pFDVT_tkt);
+		tasklet_schedule(
+		FDVT_tasklet[FDVT_IRQ_TYPE_INT_FDVT_ST].pFDVT_tkt);
 
 	return IRQ_HANDLED;
 }

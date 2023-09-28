@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * Power Delivery Policy Engine Driver
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include "inc/pd_core.h"
@@ -1333,8 +1323,17 @@ int pd_policy_engine_run(struct tcpc_device *tcpc_dev)
 
 	ret = pd_try_get_next_event(tcpc_dev, pd_event);
 
-	if (ret == PE_NEW_EVT_NULL)
+	if (ret == PE_NEW_EVT_NULL){
+		if(tcpc_dev->typec_attach_new == TYPEC_ATTACHED_CUSTOM_SRC &&
+			!tcpc_dev->partner) {
+		PE_INFO(" typec new state(%d), try register partner\n",tcpc_dev->typec_attach_new);
+		tcpc_dev->partner = typec_register_partner(
+			pd_port->tcpc_dev->typec_port,
+			&pd_port->tcpc_dev->partner_desc);
+		}
+
 		return false;
+	}
 
 	pd_port->curr_is_vdm_evt = (ret == PE_NEW_EVT_VDM);
 

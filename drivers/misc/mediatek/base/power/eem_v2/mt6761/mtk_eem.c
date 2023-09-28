@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2015 MediaTek Inc.
  */
 
 /**
@@ -46,6 +38,8 @@
 #include <linux/math64.h>
 #include <linux/uaccess.h>
 #include <mt-plat/mtk_chip.h>
+#include <linux/regulator/consumer.h>
+
 
 #ifdef CONFIG_OF
 	#include <linux/cpu.h>
@@ -74,10 +68,8 @@
 #include "mtk_eem_internal.h"
 #include <mt-plat/mtk_devinfo.h>
 #include <regulator/consumer.h>
-#include "pmic_regulator.h"
-#include "mtk_pmic_regulator.h"
-#include "pmic_api_buck.h"
-
+#include <linux/of_platform.h>
+#include <linux/nvmem-consumer.h>
 
 #if UPDATE_TO_UPOWER
 #include "mtk_upower.h"
@@ -109,6 +101,7 @@ static void eem_buck_set_mode(unsigned int mode);
 /* table used to apply to dvfs at final */
 unsigned int record_tbl_locked[NR_FREQ];
 unsigned int final_init01_flag;
+unsigned int buck_fail;
 #if ENABLE_LOO
 unsigned int final_init02_flag;
 #endif
@@ -229,17 +222,33 @@ static int get_devinfo(void)
 	int *val;
 	int i = 0;
 	struct eem_det *det;
+	struct platform_device *pdev;
+	struct nvmem_device *nvmem_dev;
+	struct device_node *node;
+
 
 	val = (int *)&eem_devinfo;
+	node = of_find_node_by_name(NULL, "eem_fsm");
+	//node = of_find_compatible_node(NULL, NULL, "mediatek,eem_fsm");
+	if (node == NULL) {
+		eem_error("%s fail to get device node\n", __func__);
+		return 0;
+	}
+	pdev = of_device_alloc(node, NULL, NULL);
+	nvmem_dev = nvmem_device_get(&pdev->dev, "mtk_efuse");
 
-#if 1
-	/* FTPGM */
-	val[0] = get_devinfo_with_index(DEVINFO_IDX_0);
-	val[1] = get_devinfo_with_index(DEVINFO_IDX_1);
-	val[2] = get_devinfo_with_index(DEVINFO_IDX_2);
-	val[3] = get_devinfo_with_index(DEVINFO_IDX_3);
-	val[4] = get_devinfo_with_index(DEVINFO_IDX_7);
-	val[5] = get_devinfo_with_index(DEVINFO_IDX_8);
+	if (IS_ERR(nvmem_dev)) {
+		eem_error("%s ptpod failed to get mtk_efuse device\n",
+				__func__);
+		return 0;
+	}
+
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_0, sizeof(__u32), &val[0]);
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_1, sizeof(__u32), &val[1]);
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_2, sizeof(__u32), &val[2]);
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_3, sizeof(__u32), &val[3]);
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_7, sizeof(__u32), &val[4]);
+	nvmem_device_read(nvmem_dev, DEVINFO_OFF_8, sizeof(__u32), &val[5]);
 
 #if ENABLE_LOO
 	for (i = 1; i < NR_HW_RES_FOR_BANK; i++) {
@@ -268,7 +277,7 @@ static int get_devinfo(void)
 		val[4] = DEVINFO_7;
 		val[5] = DEVINFO_8;
 	}
-#endif
+
 #if EEM_FAKE_EFUSE
 	/* for verification */
 	val[0] = DEVINFO_0;
@@ -287,14 +296,13 @@ static int get_devinfo(void)
 	aee_rr_rec_ptp_e3((unsigned int)val[4]);
 	aee_rr_rec_ptp_e4((unsigned int)val[5]);
 #endif
-#if 1
+
 	eem_debug("M_HW_RES0 = 0x%08X\n", val[0]);
 	eem_debug("M_HW_RES1 = 0x%08X\n", val[1]);
 	eem_debug("M_HW_RES2 = 0x%08X\n", val[2]);
 	eem_debug("M_HW_RES3 = 0x%08X\n", val[3]);
 	eem_debug("M_HW_RES4 = 0x%08X\n", val[4]);
 	eem_debug("M_HW_RES5 = 0x%08X\n", val[5]);
-#endif
 	FUNC_ENTER(FUNC_LV_HELP);
 
 #if ENABLE_LOO
@@ -413,10 +421,6 @@ void base_ops_switch_bank(struct eem_det *det, enum eem_phase phase)
 	}
 
 	eem_write(EEMCORESEL, coresel);
-#if 0
-	eem_debug("[%s] 0x1100bf00=0x%x\n", ((char *)(det->name) + 8),
-		eem_read(EEMCORESEL));
-#endif
 
 	FUNC_EXIT(FUNC_LV_HELP);
 }
@@ -524,10 +528,6 @@ int base_ops_init02(struct eem_det *det)
 		FUNC_EXIT(FUNC_LV_HELP);
 		return -2;
 	}
-#if 0
-	eem_debug("DCV = 0x%08X, AGEV = 0x%08X\n", det->DCVOFFSETIN,
-		det->AGEVOFFSETIN);
-#endif
 	/* det->ops->dump_status(det); */
 	det->ops->set_phase(det, EEM_PHASE_INIT02);
 
@@ -562,16 +562,8 @@ int base_ops_mon_mode(struct eem_det *det)
 	det->MTS = MTS_VAL;
 	det->BTS = BTS_VAL;
 #else
-#if 0
-	if (det_to_id(det) == EEM_DET_L)
-		ts_bank = THERMAL_BANK0;
-#endif
 	if (det_to_id(det) == EEM_DET_2L)
 		ts_bank = THERMAL_BANK0;
-#if 0
-	else if (det_to_id(det) == EEM_DET_GPU)
-		ts_bank = THERMAL_BANK3;
-#endif
 #if ENABLE_LOO
 	else if (det_to_id(det) == EEM_DET_2L_HI)
 		ts_bank = THERMAL_BANK0;
@@ -588,14 +580,6 @@ int base_ops_mon_mode(struct eem_det *det)
  * eem_debug("[base_ops_mon_mode] Bk = %d, MTS = 0x%08X, BTS = 0x%08X\n",
  *			det->ctrl_id, det->MTS, det->BTS);
  */
-#if 0
-	if ((det->EEMINITEN == 0x0) || (det->EEMMONEN == 0x0)) {
-		eem_debug("EEMINITEN = 0x%08X, EEMMONEN = 0x%08X\n",
-			det->EEMINITEN,	det->EEMMONEN);
-		FUNC_EXIT(FUNC_LV_HELP);
-		return 1;
-	}
-#endif
 	/* det->ops->dump_status(det); */
 	det->ops->set_phase(det, EEM_PHASE_MON);
 
@@ -777,7 +761,6 @@ void base_ops_set_phase(struct eem_det *det, enum eem_phase phase)
 	}
 
 #if ENABLE_LOO
-#if 1
 	if (detid == EEM_DET_2L) {
 		eem_write(EEM_FREQPCT30,
 			  ((det->freq_tbl[11] << 24) & 0xff000000)	|
@@ -812,7 +795,6 @@ void base_ops_set_phase(struct eem_det *det, enum eem_phase phase)
 ((det->freq_tbl[5 * ((det->num_freq_tbl + 7) / 8)] << 8) & 0xff00)	|
 ((det->freq_tbl[4 * ((det->num_freq_tbl + 7) / 8)]) & 0xff));
 	}
-#endif
 #else
 	eem_write(EEM_FREQPCT30,
 ((det->freq_tbl[3 * ((det->num_freq_tbl + 7) / 8)] << 24) & 0xff000000) |
@@ -845,9 +827,7 @@ void base_ops_set_phase(struct eem_det *det, enum eem_phase phase)
 	/* clear all pending EEM interrupt & config EEMINTEN */
 	eem_write(EEMINTSTS, 0xffffffff);
 
-#if 1
 	eem_debug(" %s set phase = %d\n", ((char *)(det->name) + 8), phase);
-#endif
 	switch (phase) {
 	case EEM_PHASE_INIT01:
 		eem_write(EEMINTEN, 0x00005f01);
@@ -895,10 +875,6 @@ int base_ops_get_temp(struct eem_det *det)
 //		ts_bank = THERMAL_BANK0;
 	if (det_to_id(det) == EEM_DET_2L)
 		ts_bank = THERMAL_BANK0;
-#if 0
-	else if (det_to_id(det) == EEM_DET_GPU)
-		ts_bank = THERMAL_BANK3;
-#endif
 	else
 		ts_bank = THERMAL_BANK0;
 
@@ -1017,20 +993,6 @@ static enum hrtimer_restart eem_log_timer_func(struct hrtimer *timer)
 			det->ops->pmic_2_volt(det, det->volt_tbl_pmic[7]),
 			det->t250);
 
-#if 0
-		det->freq_tbl[0],
-		det->freq_tbl[1],
-		det->freq_tbl[2],
-		det->freq_tbl[3],
-		det->freq_tbl[4],
-		det->freq_tbl[5],
-		det->freq_tbl[6],
-		det->freq_tbl[7],
-		det->dcvalues[3],
-		det->freqpct30[3],
-		det->eem_26c[3],
-		det->vop30[3]
-#endif
 	}
 
 	hrtimer_forward_now(timer, ns_to_ktime(LOG_INTERVAL));
@@ -1060,39 +1022,22 @@ static int eem_volt_thread_handler(void *data)
 			int temp = -1;
 
 			switch (det->ctrl_id) {
-#if 0
-			case EEM_CTRL_L:
-				aee_rr_rec_ptp_status(
-					aee_rr_curr_ptp_status() |
-					(1 << EEM_CPU_LITTLE_IS_SET_VOLT));
-				temp = EEM_CPU_LITTLE_IS_SET_VOLT;
-				break;
-#endif
 			case EEM_CTRL_2L:
 				aee_rr_rec_ptp_status(
 					aee_rr_curr_ptp_status() |
 					(1 << EEM_CPU_2_LITTLE_IS_SET_VOLT));
 				temp = EEM_CPU_2_LITTLE_IS_SET_VOLT;
 				break;
-#if 0
-			case EEM_CTRL_GPU:
-				aee_rr_rec_ptp_status(
-					aee_rr_curr_ptp_status() |
-					(1 << EEM_CPU_GPU_IS_SET_VOLT));
-				temp = EEM_CPU_GPU_IS_SET_VOLT;
-				break;
-#endif
 
 			default:
 				eem_error
-("eem_volt_thread_handler : incorrect det id %d\n", det->ctrl_id);
+("%s : incorrect det id %d\n", __func__, det->ctrl_id);
 				break;
 			}
 #endif
 
 		eem_debug("ready to set volt\n");
 		det->ops->set_volt(det);
-#if 1
 		eem_debug("B=%d,T=%d,DC=%x,V30=%x,F30=%x,sts=%x,250=%x ~~~~~~~\n",
 		det->ctrl_id,
 		det->ops->get_temp(det),
@@ -1101,7 +1046,6 @@ static int eem_volt_thread_handler(void *data)
 		det->freqpct30[EEM_PHASE_MON],
 		det->ops->get_status(det),
 		det->t250);
-#endif
 
 		/* clear out set volt status for this bank */
 #ifdef CONFIG_EEM_AEE_RR_REC
@@ -1158,7 +1102,7 @@ static int eem_init1stress_thread_handler(void *data)
 
 			if (testCnt++ % 200 == 0)
 				eem_error
-("eem_init1stress_thread_handler, test counter:%d\n", testCnt);
+("%s, test counter:%d\n", __func__, testCnt);
 
 			for_each_det(det) {
 				if (HAS_FEATURE(det, FEA_INIT01)) {
@@ -1277,19 +1221,6 @@ static void eem_init_det(struct eem_det *det, struct eem_devinfo *devinfo)
 
 	switch (det_id) {
 #if ENABLE_LOO
-#if 0
-	case EEM_DET_L:
-		det->MDES	= devinfo->CPU_L_LO_MDES;
-		det->BDES	= devinfo->CPU_L_LO_BDES;
-		det->DCMDET	= devinfo->CPU_L_LO_DCMDET;
-		det->DCBDET	= devinfo->CPU_L_LO_DCBDET;
-		det->EEMINITEN	= devinfo->CPU_L_LO_INITEN;
-		det->EEMMONEN	= devinfo->CPU_L_LO_MONEN;
-		det->MTDES	= devinfo->CPU_L_LO_MTDES;
-		det->SPEC	= devinfo->CPU_L_LO_SPEC;
-		det->DVTFIXED = DVTFIXED_M_VAL;
-		break;
-#endif
 	case EEM_DET_2L:
 		det->MDES	= devinfo->CPU_2L_LO_MDES;
 		det->BDES	= devinfo->CPU_2L_LO_BDES;
@@ -1302,18 +1233,6 @@ static void eem_init_det(struct eem_det *det, struct eem_devinfo *devinfo)
 		det->DVTFIXED = DVTFIXED_M_VAL;
 		break;
 #else
-#if 0
-	case EEM_DET_L:
-		det->MDES	= devinfo->CPU_L_MDES;
-		det->BDES	= devinfo->CPU_L_BDES;
-		det->DCMDET	= devinfo->CPU_L_DCMDET;
-		det->DCBDET	= devinfo->CPU_L_DCBDET;
-		det->EEMINITEN	= devinfo->CPU_L_INITEN;
-		det->EEMMONEN	= devinfo->CPU_L_MONEN;
-		det->MTDES	= devinfo->CPU_L_MTDES;
-		det->SPEC	= devinfo->CPU_L_SPEC;
-		break;
-#endif
 	case EEM_DET_2L:
 		det->MDES	= devinfo->CPU_2L_MDES;
 		det->BDES	= devinfo->CPU_2L_BDES;
@@ -1331,18 +1250,6 @@ static void eem_init_det(struct eem_det *det, struct eem_devinfo *devinfo)
 		break;
 #endif
 #if ENABLE_LOO
-#if 0
-	case EEM_DET_L_HI:
-		det->MDES	= devinfo->CPU_L_HI_MDES;
-		det->BDES	= devinfo->CPU_L_HI_BDES;
-		det->DCMDET	= devinfo->CPU_L_HI_DCMDET;
-		det->DCBDET	= devinfo->CPU_L_HI_DCBDET;
-		det->EEMINITEN	= devinfo->CPU_L_HI_INITEN;
-		det->EEMMONEN	= devinfo->CPU_L_HI_MONEN;
-		det->MTDES	= devinfo->CPU_L_HI_MTDES;
-		det->SPEC	= devinfo->CPU_L_HI_SPEC;
-	break;
-#endif
 	case EEM_DET_2L_HI:
 		/* TODO: config real B_HI efuse here */
 		det->MDES	= devinfo->CPU_2L_HI_MDES;
@@ -1374,19 +1281,9 @@ static enum upower_bank transfer_ptp_to_upower_bank(unsigned int det_id)
 	enum upower_bank bank;
 
 	switch (det_id) {
-#if 0
-	case EEM_DET_L:
-		bank = UPOWER_BANK_L;
-		break;
-#endif
 	case EEM_DET_2L:
 		bank = UPOWER_BANK_LL;
 		break;
-#if 0
-	case EEM_DET_CCI:
-		bank = UPOWER_BANK_CCI;
-		break;
-#endif
 	default:
 		bank = NR_UPOWER_BANK;
 		break;
@@ -1406,14 +1303,8 @@ static void eem_update_init2_volt_to_upower(struct eem_det *det,
 
 	bank = transfer_ptp_to_upower_bank(det_to_id(det));
 	eem_debug("bank is %d ~~~\n", bank);
-	if (bank < NR_UPOWER_BANK) {
+	if (bank < NR_UPOWER_BANK)
 		upower_update_volt_by_eem(bank, volt_tbl, det->num_freq_tbl);
-#if 0
-		eem_debug
-("update init2 volt to upower (eem bank %ld upower bank %d)\n",
-det_to_id(det), bank);
-#endif
-	}
 
 }
 #endif
@@ -1424,7 +1315,6 @@ static void eem_set_eem_volt(struct eem_det *det)
 	unsigned int i;
 	int low_temp_offset = 0;
 	struct eem_ctrl *ctrl = id_to_eem_ctrl(det->ctrl_id);
-	int val = mt_get_chip_sw_ver(); /* = get_devinfo_with_index(num); */
 #if ENABLE_LOO
 	struct eem_det *org_det = det;
 	unsigned int init2chk = 0;
@@ -1438,13 +1328,6 @@ static void eem_set_eem_volt(struct eem_det *det)
 	 * also copy high opp volt table
 	 */
 	/* Band HIGHL will update its volt table (opp0~7) to bank L */
-#if 0
-	if (det->ctrl_id == EEM_CTRL_L_HI) {
-		det = id_to_eem_det(EEM_DET_L);
-		memcpy(det->volt_tbl, org_det->volt_tbl,
-			sizeof(det->volt_tbl)/2);
-		ctrl = id_to_eem_ctrl(det->ctrl_id);
-#endif
 	if (det->ctrl_id == EEM_CTRL_2L_HI) {
 		det = id_to_eem_det(EEM_DET_2L);
 		memcpy(det->volt_tbl, org_det->volt_tbl,
@@ -1460,10 +1343,6 @@ static void eem_set_eem_volt(struct eem_det *det)
 #endif
 
 #ifdef CONFIG_THERMAL
-#if 0
-	eem_debug("eem_set_eem_volt cur_temp = %d, valid = %d\n",
-		det->temp, tscpu_is_temp_valid());
-#endif
 	/* 6250 * 10uV = 62.5mv */
 	if (det->temp <= INVERT_TEMP_VAL || !tscpu_is_temp_valid())
 #else
@@ -1484,28 +1363,10 @@ static void eem_set_eem_volt(struct eem_det *det)
 	ctrl->volt_update |= EEM_VOLT_UPDATE;
 
 	/* for debugging */
-#if 0
-	eem_debug("volt_offset, low_temp_offset= %d, %d\n",
-		det->volt_offset, low_temp_offset);
-	eem_debug("det->vmin = %d\n", det->VMIN);
-	eem_debug("det->vmax = %d\n", det->VMAX);
-#endif
-
 	/* scale of det->volt_offset must equal 10uV */
 	/* if has record table, min with record table of each cpu */
 	for (i = 0; i < det->num_freq_tbl; i++) {
 		switch (det->ctrl_id) {
-#if 0
-		case EEM_CTRL_L:
-			det->volt_tbl_pmic[i] = min(
-			(unsigned int)(clamp(
-				det->ops->eem_2_pmic(det,
-		(det->volt_tbl[i] + det->volt_offset + low_temp_offset)),
-				det->ops->eem_2_pmic(det, det->VMIN),
-				det->ops->eem_2_pmic(det, det->VMAX))),
-				det->volt_tbl_orig[i]);
-			break;
-#endif
 		case EEM_CTRL_2L:
 			det->volt_tbl_pmic[i] = min(
 			(unsigned int)(clamp(
@@ -1514,36 +1375,18 @@ static void eem_set_eem_volt(struct eem_det *det)
 				det->ops->eem_2_pmic(det, det->VMIN),
 				det->ops->eem_2_pmic(det, det->VMAX))),
 				det->volt_tbl_orig[i]);
-			if (val == CHIP_SW_VER_01) {
-#ifndef CONFIG_MTK_LP_OPP
-				if (det->volt_tbl_pmic[i] < 0x2D)
-					det->volt_tbl_pmic[i] = 0x2D;
-#endif
-			}
 			break;
-#if 0
-		case EEM_CTRL_GPU:
-			det->volt_tbl_pmic[i] = min(
-			(unsigned int)(clamp(
-				det->ops->eem_2_pmic(det,
-		(det->volt_tbl[i] + det->volt_offset + low_temp_offset)),
-				det->ops->eem_2_pmic(det, det->VMIN),
-				det->ops->eem_2_pmic(det, det->VMAX))),
-				det->volt_tbl_orig[i]);
-			break;
-#endif
 		default:
-			eem_error("[eem_set_eem_volt] incorrect det :%s!!",
+			eem_error("[%s] incorrect det :%s!!", __func__,
 				det->name);
 			break;
 		}
-#if 1
 	eem_debug
 ("[%s].volt_tbl[%d]=0x%X - Ori[0x%x] volt_tbl_pmic[%d]=0x%X (%d)\n",
 det->name,
 i, det->volt_tbl[i], det->volt_tbl_orig[i],
 i, det->volt_tbl_pmic[i], det->ops->pmic_2_volt(det, det->volt_tbl_pmic[i]));
-#endif
+
 #if ENABLE_LOO
 		if ((i > 0) &&
 			(det->volt_tbl_pmic[i] > det->volt_tbl_pmic[i-1]) &&
@@ -1623,21 +1466,6 @@ static void eem_restore_eem_volt(struct eem_det *det)
 #endif
 }
 
-#if 0
-static void mt_eem_reg_dump_locked(void)
-{
-	unsigned long addr;
-
-	for (addr = (unsigned long)EEM_DESCHAR;
-		addr <= (unsigned long)EEM_SMSTATE1; addr += 4)
-		eem_isr_info("0x %lu = 0x %lu\n", addr,
-			*(unsigned long *)addr);
-
-	addr = (unsigned long)EEMCORESEL;
-	eem_isr_info("0x %lu = 0x %lu\n", addr, *(unsigned long *)addr);
-}
-#endif
-
 static inline void handle_init01_isr(struct eem_det *det)
 {
 	FUNC_ENTER(FUNC_LV_LOCAL);
@@ -1701,10 +1529,6 @@ static unsigned int interpolate(unsigned int y1, unsigned int y0,
 		ratio = (((y1 - y0) * 100) + (x1 - x0 - 1)) / (x1 - x0);
 		result =
 		(x1 - ((((y1 - ym) * 10000) + ratio - 1) / ratio) / 100);
-		#if 0
-		eem_debug("y1(%d), y0(%d), x1(%d), x0(%d), ym(%d), ratio(%d), rtn(%d)\n",
-			y1, y0, x1, x0, ym, ratio, result);
-		#endif
 	}
 	return result;
 }
@@ -1876,28 +1700,6 @@ static inline void handle_init02_isr(struct eem_det *det)
 #ifdef CONFIG_EEM_AEE_RR_REC
 		switch (det->ctrl_id) {
 #if ENABLE_LOO
-#if 0
-		case EEM_CTRL_L_HI:
-			if (i < 8) {
-				aee_rr_rec_ptp_cpu_little_volt(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * i)) |
-		(aee_rr_curr_ptp_cpu_little_volt() & ~
-		((unsigned long long)(0xFF) << (8 * i))
-					)
-				);
-			}
-			break;
-		case EEM_CTRL_L:
-			if (i  >= 8) {
-				aee_rr_rec_ptp_cpu_little_volt_1(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * (i - 8))) |
-		(aee_rr_curr_ptp_cpu_little_volt_1() & ~
-		((unsigned long long)(0xFF) << (8 * (i - 8)))
-					)
-				);
-			}
-			break;
-#endif
 		case EEM_CTRL_2L_HI:
 			if (det->ctrl_id == EEM_CTRL_2L_HI) {
 				if (i < 8) {
@@ -1921,25 +1723,6 @@ static inline void handle_init02_isr(struct eem_det *det)
 			}
 			break;
 #else
-#if 0
-		case EEM_CTRL_L:
-			if (i < 8) {
-				aee_rr_rec_ptp_cpu_little_volt(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * i)) |
-		(aee_rr_curr_ptp_cpu_little_volt() & ~
-		((unsigned long long)(0xFF) << (8 * i))
-					)
-				);
-			} else {
-				aee_rr_rec_ptp_cpu_little_volt_1(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * (i - 8))) |
-		(aee_rr_curr_ptp_cpu_little_volt_1() & ~
-		((unsigned long long)(0xFF) << (8 * (i - 8)))
-					)
-				);
-			}
-			break;
-#endif
 		case EEM_CTRL_2L:
 			if (i < 8) {
 				aee_rr_rec_ptp_cpu_2_little_volt(
@@ -1958,40 +1741,8 @@ static inline void handle_init02_isr(struct eem_det *det)
 			}
 			break;
 #endif
-#if 0
-		case EEM_CTRL_GPU:
-			if (i < 8) {
-				aee_rr_rec_ptp_cpu_cci_volt(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * i)) |
-		(aee_rr_curr_ptp_cpu_cci_volt() & ~
-		((unsigned long long)(0xFF) << (8 * i))
-					)
-				);
-			} else {
-				aee_rr_rec_ptp_cpu_cci_volt_1(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * (i - 8))) |
-		(aee_rr_curr_ptp_cpu_cci_volt_1() & ~
-		((unsigned long long)(0xFF) << (8 * (i - 8)))
-					)
-				);
-			}
-			break;
-
-#endif
 		default:
 			break;
-		}
-#endif
-
-#if 0
-		eem_debug("init02_[%s].volt_tbl[%d] = 0x%X (%d)\n",
-			det->name, i, det->volt_tbl[i],
-			det->ops->pmic_2_volt(det, det->volt_tbl[i]));
-
-		if (NR_FREQ > 8) {
-			eem_debug("init02_[%s].volt_tbl[%d] = 0x%X (%d)\n",
-			det->name, i+1, det->volt_tbl[i+1],
-			det->ops->pmic_2_volt(det, det->volt_tbl[i+1]));
 		}
 #endif
 	}
@@ -2062,25 +1813,6 @@ static inline void handle_mon_mode_isr(struct eem_det *det)
 
 #ifdef CONFIG_EEM_AEE_RR_REC
 	switch (det->ctrl_id) {
-#if 0
-	case EEM_CTRL_L:
-#ifdef CONFIG_THERMAL
-#if defined(__LP64__) || defined(_LP64)
-		temp_long =
-(unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK0)/1000;
-#else
-		temp_long =
-div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK0), 1000);
-#endif
-		if (temp_long != 0) {
-			aee_rr_rec_ptp_temp(
-			temp_long << (8 * EEM_CPU_LITTLE_IS_SET_VOLT) |
-			(temp_cur & ~(0xFF <<
-			(8 * EEM_CPU_LITTLE_IS_SET_VOLT))));
-		}
-#endif
-		break;
-#endif
 	case EEM_CTRL_2L:
 #ifdef CONFIG_THERMAL
 #if defined(__LP64__) || defined(_LP64)
@@ -2098,25 +1830,6 @@ div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK0), 1000);
 		}
 #endif
 		break;
-#if 0
-	case EEM_CTRL_GPU:
-#ifdef CONFIG_THERMAL
-#if defined(__LP64__) || defined(_LP64)
-		temp_long =
-(unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3)/1000;
-#else
-		temp_long =
-div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3), 1000);
-#endif
-		if (temp_long != 0) {
-			aee_rr_rec_ptp_temp(
-			temp_long << (8 * EEM_CPU_GPU_IS_SET_VOLT)|
-			(temp_cur & ~(0xFF <<
-			(8 * EEM_CPU_GPU_IS_SET_VOLT))));
-		}
-#endif
-		break;
-#endif
 	default:
 		break;
 	}
@@ -2153,19 +1866,6 @@ div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3), 1000);
 	read_volt_from_VOP(det);
 
 #if ENABLE_LOO
-#if 0
-	/* Read low bank volt table due to low bank isr may not happen */
-	if ((detid == EEM_DET_L_HI) &&
-		((final_init02_flag & EEM_L_INIT02_FLAG) ==
-			EEM_L_INIT02_FLAG)) {
-		/* Make sure aleast init02 isr already received */
-		backupdet = id_to_eem_det(EEM_DET_L);
-		if (backupdet->isTempInv == 1) {
-			det->ops->switch_bank(backupdet, NR_EEM_PHASE);
-			read_volt_from_VOP(backupdet);
-			det->ops->switch_bank(det, NR_EEM_PHASE);
-		}
-#endif
 	if ((detid == EEM_DET_2L_HI) &&
 		((final_init02_flag & EEM_2L_INIT02_FLAG) ==
 			EEM_2L_INIT02_FLAG)) {
@@ -2181,30 +1881,6 @@ div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3), 1000);
 #ifdef CONFIG_EEM_AEE_RR_REC
 		switch (det->ctrl_id) {
 #if ENABLE_LOO
-#if 0
-		case EEM_CTRL_2L_HI:
-			if (det->ctrl_id == EEM_CTRL_2L_HI) {
-				if (i < 8) {
-					aee_rr_rec_ptp_cpu_2_little_volt(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * i)) |
-		(aee_rr_curr_ptp_cpu_2_little_volt() & ~
-		((unsigned long long)(0xFF) << (8 * i))
-						)
-					);
-				}
-			}
-			break;
-		case EEM_CTRL_2L:
-			if (i  >= 8) {
-				aee_rr_rec_ptp_cpu_2_little_volt_1(
-		((unsigned long long)(det->volt_tbl[i]) << (8 * (i - 8))) |
-		(aee_rr_curr_ptp_cpu_2_little_volt_1() & ~
-		((unsigned long long)(0xFF) << (8 * (i - 8)))
-					)
-				);
-			}
-			break;
-#endif
 #else
 
 		case EEM_CTRL_2L:
@@ -2231,15 +1907,6 @@ div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3), 1000);
 #endif
 		if ((i > 0) && (det->volt_tbl[i] > det->volt_tbl[i-1])) {
 #if ENABLE_LOO
-#if 0
-			if (((detid == EEM_DET_L) || (detid == EEM_DET_2L))
-				&& (i == 8))
-				continue;
-			else if (((detid == EEM_DET_L_HI) ||
-				(detid == EEM_DET_2L_HI))
-				&& (i >= 8))
-				continue;
-#endif
 #endif
 			verr = 1;
 			aee_kernel_warning("mt_eem",
@@ -2270,10 +1937,6 @@ div_u64((unsigned long long)tscpu_get_temp_by_bank(THERMAL_BANK3), 1000);
 		 *}
 		 */
 	}
-#if 0
-	eem_isr_info("ISR : EEM_TEMPSPARE1 = 0x%08X\n",
-		eem_read(EEM_TEMPSPARE1));
-#endif
 	if (verr == 1) {
 #if ENABLE_LOO
 		if (detid == EEM_DET_2L_HI) {
@@ -2378,11 +2041,6 @@ static inline void eem_isr_handler(struct eem_det *det)
 	eemintsts = eem_read(EEMINTSTS);
 	eemen = eem_read(EEMEN);
 
-#if 0
-	eem_debug("Bk_# = %d %s-isr, 0x%X, 0x%X\n",
-		det->ctrl_id, ((char *)(det->name) + 8), eemintsts, eemen);
-#endif
-
 	if (eemintsts == 0x1) { /* EEM init1 or init2 */
 		if ((eemen & 0x7) == 0x1) /* EEM init1 */
 			handle_init01_isr(det);
@@ -2445,7 +2103,7 @@ void eem_init02(const char *str)
 	struct eem_det *det;
 
 	FUNC_ENTER(FUNC_LV_LOCAL);
-	eem_debug("eem_init02 called by [%s]\n", str);
+	eem_debug("%s called by [%s]\n", __func__, str);
 
 	for_each_det(det) {
 		if (HAS_FEATURE(det, FEA_INIT02)) {
@@ -2478,6 +2136,10 @@ static void eem_buck_set_mode(unsigned int mode)
 {
 	/* set pwm mode for each buck */
 	eem_debug("pmic set mode (%d)\n", mode);
+	if (buck_fail) {
+		eem_error("get regulator fail\n");
+		return;
+	}
 	if (mode)
 		regulator_set_mode(eem_regulator_vproc, REGULATOR_MODE_FAST);
 	else
@@ -2511,7 +2173,6 @@ void eem_init01(void)
 #endif
 			}
 			timeout = 0;
-#if 1
 			while (det->real_vboot != det->VBOOT) {
 				det->real_vboot = det->ops->volt_2_eem(det,
 					det->ops->get_volt(det));
@@ -2520,7 +2181,6 @@ void eem_init01(void)
 ("@%s():%d, get_volt(%s) = 0x%08X, VBOOT = 0x%08X\n",
 __func__, __LINE__, det->name, det->real_vboot, det->VBOOT);
 			}
-#endif
 			/* BUG_ON(det->real_vboot != det->VBOOT); */
 			WARN_ON(det->real_vboot != det->VBOOT);
 
@@ -2568,12 +2228,6 @@ __func__, __LINE__, det->name, det->real_vboot, det->VBOOT);
 
 #if ENABLE_LOO
 	/* save CPU L/B init01 info to HIGHL/HIGHB */
-#if 0
-	eem_detectors[EEM_DET_L_HI].DCVOFFSETIN =
-		eem_detectors[EEM_DET_L].DCVOFFSETIN;
-	eem_detectors[EEM_DET_L_HI].AGEVOFFSETIN =
-		eem_detectors[EEM_DET_L].AGEVOFFSETIN;
-#endif
 	eem_detectors[EEM_DET_2L_HI].DCVOFFSETIN =
 		eem_detectors[EEM_DET_2L].DCVOFFSETIN;
 	eem_detectors[EEM_DET_2L_HI].AGEVOFFSETIN =
@@ -2634,9 +2288,10 @@ static int eem_probe(struct platform_device *pdev)
 	mt_ppm_ptpod_policy_activate();
 
 	ret = eem_buck_get(pdev);
-	if (ret != 0)
+	if (ret != 0) {
+		buck_fail = 1;
 		eem_error("eem_buck_get failed\n");
-
+	}
 	eem_buck_set_mode(1);
 
 	/* for slow idle */
@@ -2666,7 +2321,7 @@ static int eem_probe(struct platform_device *pdev)
 			PTR_ERR(threadStress));
 #endif
 
-	eem_debug("eem_probe ok\n");
+	eem_debug("%s ok\n", __func__);
 	FUNC_EXIT(FUNC_LV_MODULE);
 
 	return 0;
@@ -2746,10 +2401,6 @@ void mt_eem_opp_status(enum eem_det_id id, unsigned int *temp,
 	if (id == EEM_DET_2L)
 		*temp = tscpu_get_temp_by_bank(THERMAL_BANK0);
 #if ENABLE_LOO
-#if 0
-	else if (id == EEM_DET_L_HI)
-		*temp = tscpu_get_temp_by_bank(THERMAL_BANK0);
-#endif
 	else if (id == EEM_DET_2L_HI)
 		*temp = tscpu_get_temp_by_bank(THERMAL_BANK0);
 #endif

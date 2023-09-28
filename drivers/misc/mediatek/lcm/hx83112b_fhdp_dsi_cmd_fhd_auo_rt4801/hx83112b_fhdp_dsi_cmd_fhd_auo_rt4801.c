@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define LOG_TAG "LCM"
@@ -42,6 +34,7 @@
 #  define LCM_LOGD(fmt, args...)  pr_debug("[KERNEL/"LOG_TAG"]"fmt, ##args)
 #endif
 
+#define LCM_ID_HX83112B 0x83
 static struct LCM_UTIL_FUNCS lcm_util;
 
 #define SET_RESET_PIN(v)	(lcm_util.set_reset_pin((v)))
@@ -78,9 +71,12 @@ static struct LCM_UTIL_FUNCS lcm_util;
 
 #include <linux/i2c.h>
 #include <linux/i2c-dev.h>
+#include "lcm_i2c.h"
 
 #define FRAME_WIDTH			(1080)
 #define FRAME_HEIGHT			(1920)
+#define VIRTUAL_WIDTH		(1080)
+#define VIRTUAL_HEIGHT	(2160)
 
 /* physical size in um */
 #define LCM_PHYSICAL_WIDTH		(64500)
@@ -107,8 +103,6 @@ static struct LCM_UTIL_FUNCS lcm_util;
 #define LCM_I2C_ADDR 0x3E
 #define LCM_I2C_BUSNUM  1	/* for I2C channel 0 */
 #define LCM_I2C_ID_NAME "I2C_LCD_BIAS"
-
-static struct i2c_client *_lcm_i2c_client;
 
 
 /*****************************************************************************
@@ -222,9 +216,9 @@ struct LCM_setting_table {
 
 static struct LCM_setting_table lcm_suspend_setting[] = {
 	{0x28, 0, {} },
-	{REGFLAG_DELAY, 50, {} },
+	{REGFLAG_DELAY, 20, {} },
 	{0x10, 0, {} },
-	{REGFLAG_DELAY, 150, {} },
+	{REGFLAG_DELAY, 120, {} },
 };
 
 static struct LCM_setting_table init_setting_vdo[] = {
@@ -352,14 +346,14 @@ static struct LCM_setting_table init_setting_vdo[] = {
 	{0x44, 2, {0x08, 0x66} }, /* set TE event @ line 0x866(2150) */
 
 	{0x11, 0, {} },
-	{REGFLAG_DELAY, 150, {} },
+	{REGFLAG_DELAY, 120, {} },
 
 	{0xE9, 0x01, {0xC2} },
 	{0xB0, 0x01, {0x01} },
 	{0xE9, 0x01, {0x00} },
 
 	{0x29, 0, {} },
-	{REGFLAG_DELAY, 50, {} },
+	{REGFLAG_DELAY, 20, {} },
 };
 
 static struct LCM_setting_table
@@ -423,6 +417,8 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 
 	params->width = FRAME_WIDTH;
 	params->height = FRAME_HEIGHT;
+	params->virtual_width = VIRTUAL_WIDTH;
+	params->virtual_height = VIRTUAL_HEIGHT;
 	params->physical_width = LCM_PHYSICAL_WIDTH / 1000;
 	params->physical_height = LCM_PHYSICAL_HEIGHT / 1000;
 	params->physical_width_um = LCM_PHYSICAL_WIDTH;
@@ -454,12 +450,12 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	params->dsi.vertical_backporch = 8;
 	params->dsi.vertical_frontporch = 40;
 	params->dsi.vertical_frontporch_for_low_power = 620;
-	params->dsi.vertical_active_line = FRAME_HEIGHT;
+	params->dsi.vertical_active_line = VIRTUAL_HEIGHT;
 
 	params->dsi.horizontal_sync_active = 10;
 	params->dsi.horizontal_backporch = 20;
 	params->dsi.horizontal_frontporch = 40;
-	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
+	params->dsi.horizontal_active_pixel = VIRTUAL_WIDTH;
 	/* params->dsi.ssc_disable = 1; */
 #ifndef CONFIG_FPGA_EARLY_PORTING
 	/* this value must be in MTK suggested table */
@@ -621,7 +617,33 @@ static void lcm_update(unsigned int x, unsigned int y, unsigned int width,
 	data_array[0] = 0x002c3909;
 	dsi_set_cmdq(data_array, 1, 0);
 }
+static unsigned int lcm_compare_id(void)
+{
+	unsigned int id = 0;
+	unsigned char buffer[1];
+	unsigned int array[16];
 
+	SET_RESET_PIN(1);
+	SET_RESET_PIN(0);
+	MDELAY(1);
+
+	SET_RESET_PIN(1);
+	MDELAY(20);
+
+	array[0] = 0x00013700;  /* read id return 1byte */
+	dsi_set_cmdq(array, 1, 1);
+
+	read_reg_v2(0xDA, buffer, 1);
+	id = buffer[0];     /* we only need ID */
+
+	LCM_LOGI("%s,hx83112b id = 0x%08x\n", __func__, id);
+
+	if (id == LCM_ID_HX83112B)
+		return 1;
+	else
+		return 0;
+
+}
 struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_fhd_auo_rt4801_lcm_drv = {
 	.name = "hx83112b_fhdp_dsi_cmd_fhd_auo_rt4801_drv",
 	.set_util_funcs = lcm_set_util_funcs,
@@ -632,6 +654,7 @@ struct LCM_DRIVER hx83112b_fhdp_dsi_cmd_fhd_auo_rt4801_lcm_drv = {
 	.init_power = lcm_init_power,
 	.resume_power = lcm_resume_power,
 	.suspend_power = lcm_suspend_power,
+	.compare_id = lcm_compare_id,
 	.set_backlight_cmdq = lcm_setbacklight_cmdq,
 	.ata_check = lcm_ata_check,
 	.update = lcm_update,

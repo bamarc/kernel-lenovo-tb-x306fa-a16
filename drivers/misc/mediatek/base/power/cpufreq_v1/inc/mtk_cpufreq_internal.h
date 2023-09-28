@@ -1,14 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (C) 2020 MediaTek Inc.
  */
 
 #ifndef __MTK_CPUFREQ_INTERNAL_H__
@@ -39,7 +31,7 @@
 #include <linux/suspend.h>
 #include <linux/topology.h>
 #include <mt-plat/sync_write.h>
-#include <mt-plat/mtk_io.h>
+//#include <mt-plat/mtk_io.h>
 #include <mt-plat/aee.h>
 
 #ifdef CONFIG_OF
@@ -102,6 +94,7 @@ do {						\
 	if (func_lv_mask)			\
 		tag_pr_info(fmt, ##args);	\
 } while (0)
+
 
 #define GEN_DB_ON(condition, fmt, args...)			\
 ({								\
@@ -178,7 +171,8 @@ static const struct file_operations name ## _proc_fops = {		\
 /*
  * REG ACCESS
  */
-#define cpufreq_read(addr)                  __raw_readl(IOMEM(addr))
+//#define cpufreq_read(addr)                  __raw_readl(IOMEM(addr))
+#define cpufreq_read(addr) __raw_readl(((void __force __iomem *)((addr))))
 #define cpufreq_write(addr, val)            \
 mt_reg_sync_writel((val), ((void *)addr))
 #define cpufreq_write_mask(addr, mask, val) \
@@ -236,6 +230,14 @@ enum mt_cpu_dvfs_action_id {
 	NR_MT_CPU_DVFS_ACTION,
 };
 
+enum hp_action {
+	CPUFREQ_CPU_ONLINE,
+	CPUFREQ_CPU_DOWN_PREPARE,
+	CPUFREQ_CPU_DOWN_FAIED,
+
+	NR_HP_ACTION,
+};
+
 enum hp_action_type {
 	FREQ_NONE,
 	FREQ_HIGH,
@@ -281,7 +283,6 @@ extern struct mt_cpu_dvfs *id_to_cpu_dvfs(enum mt_cpu_dvfs_id id);
 extern struct buck_ctrl_t *id_to_buck_ctrl(enum mt_cpu_dvfs_buck_id id);
 extern struct pll_ctrl_t *id_to_pll_ctrl(enum mt_cpu_dvfs_pll_id id);
 
-extern u32 get_devinfo_with_index(u32 index);
 extern int turbo_flag;
 
 extern void _kick_PBM_by_cpu(void);

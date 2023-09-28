@@ -1,16 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2020 MediaTek Inc.
  */
-
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -18,6 +9,7 @@
 
 #include "mtk_ppm_internal.h"
 
+#define MAGIC_NUM	0x1605FAFA
 
 static void ppm_ptpod_update_limit_cb(void);
 static void ppm_ptpod_status_change_cb(bool enable);
@@ -116,7 +108,7 @@ static int ppm_ptpod_test_proc_show(struct seq_file *m, void *v)
 static ssize_t ppm_ptpod_test_proc_write(struct file *file,
 	const char __user *buffer, size_t count, loff_t *pos)
 {
-	unsigned int enabled;
+	unsigned int enabled = 0;
 
 	char *buf = ppm_copy_from_user_for_proc(buffer, count);
 
@@ -127,7 +119,7 @@ static ssize_t ppm_ptpod_test_proc_write(struct file *file,
 #ifdef PPM_SSPM_SUPPORT
 		ppm_ipi_ptpod_test(enabled);
 #else
-		if (enabled)
+		if (enabled == MAGIC_NUM)
 			mt_ppm_ptpod_policy_activate();
 		else
 			mt_ppm_ptpod_policy_deactivate();

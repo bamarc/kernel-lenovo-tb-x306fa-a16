@@ -1,15 +1,6 @@
-/* accelhub motion sensor driver
- *
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #define pr_fmt(fmt) "[Gsensor] " fmt
@@ -30,13 +21,13 @@
 #define ACCELHUB_DEV_NAME                                                      \
 	"accel_hub_pl" /* name must different with accel accelhub */
 /* dadadadada */
-typedef enum {
+enum ACCELHUB_TRC {
 	ACCELHUB_TRC_FILTER = 0x01,
 	ACCELHUB_TRC_RAWDATA = 0x02,
 	ACCELHUB_TRC_IOCTL = 0x04,
 	ACCELHUB_TRC_CALI = 0X08,
 	ACCELHUB_TRC_INFO = 0X10,
-} ACCELHUB_TRC;
+};
 struct accelhub_ipi_data {
 	/*misc */
 	atomic_t trace;
@@ -235,7 +226,7 @@ static int accelhub_ReadSensorData(char *buf, int bufsize)
 
 	return 0;
 }
-static ssize_t show_chipinfo_value(struct device_driver *ddri, char *buf)
+static ssize_t chipinfo_show(struct device_driver *ddri, char *buf)
 {
 	char strbuf[ACCELHUB_BUFSIZE];
 
@@ -248,7 +239,7 @@ static ssize_t show_chipinfo_value(struct device_driver *ddri, char *buf)
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
 
-static ssize_t show_sensordata_value(struct device_driver *ddri, char *buf)
+static ssize_t sensordata_show(struct device_driver *ddri, char *buf)
 {
 	char strbuf[ACCELHUB_BUFSIZE];
 
@@ -256,7 +247,7 @@ static ssize_t show_sensordata_value(struct device_driver *ddri, char *buf)
 	return snprintf(buf, PAGE_SIZE, "%s\n", strbuf);
 }
 
-static ssize_t show_cali_value(struct device_driver *ddri, char *buf)
+static ssize_t cali_show(struct device_driver *ddri, char *buf)
 {
 	struct accelhub_ipi_data *obj = obj_ipi_data;
 	int len = 0;
@@ -270,7 +261,7 @@ static ssize_t show_cali_value(struct device_driver *ddri, char *buf)
 	return len;
 }
 
-static ssize_t store_trace_value(struct device_driver *ddri, const char *buf,
+static ssize_t trace_store(struct device_driver *ddri, const char *buf,
 				 size_t count)
 {
 	struct accelhub_ipi_data *obj = obj_ipi_data;
@@ -299,7 +290,7 @@ static ssize_t store_trace_value(struct device_driver *ddri, const char *buf,
 	return count;
 }
 
-static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
+static ssize_t chip_orientation_show(struct device_driver *ddri, char *buf)
 {
 	ssize_t _tLength = 0;
 	struct accelhub_ipi_data *obj = obj_ipi_data;
@@ -310,7 +301,7 @@ static ssize_t show_chip_orientation(struct device_driver *ddri, char *buf)
 	return _tLength;
 }
 
-static ssize_t store_chip_orientation(struct device_driver *ddri,
+static ssize_t chip_orientation_store(struct device_driver *ddri,
 				      const char *buf, size_t tCount)
 {
 	int _nDirection = 0, ret = 0;
@@ -339,7 +330,7 @@ static ssize_t store_chip_orientation(struct device_driver *ddri,
 }
 
 static int gsensor_factory_enable_calibration(void);
-static ssize_t store_test_cali(struct device_driver *ddri, const char *buf,
+static ssize_t test_cali_store(struct device_driver *ddri, const char *buf,
 			       size_t tCount)
 {
 	int enable = 0, ret = 0;
@@ -354,20 +345,20 @@ static ssize_t store_test_cali(struct device_driver *ddri, const char *buf,
 	return tCount;
 }
 
-static DRIVER_ATTR(chipinfo, 0444, show_chipinfo_value, NULL);
-static DRIVER_ATTR(sensordata, 0444, show_sensordata_value, NULL);
-static DRIVER_ATTR(cali, 0644, show_cali_value, NULL);
-static DRIVER_ATTR(trace, 0644, NULL, store_trace_value);
-static DRIVER_ATTR(orientation, 0644, show_chip_orientation,
-		   store_chip_orientation);
-static DRIVER_ATTR(test_cali, 0644, NULL, store_test_cali);
+static DRIVER_ATTR_RO(chipinfo);
+static DRIVER_ATTR_RO(sensordata);
+static DRIVER_ATTR_RO(cali);
+static DRIVER_ATTR_WO(trace);
+static DRIVER_ATTR_RW(chip_orientation);
+static DRIVER_ATTR_WO(test_cali);
 
 static struct driver_attribute *accelhub_attr_list[] = {
 	&driver_attr_chipinfo,   /*chip information */
 	&driver_attr_sensordata, /*dump sensor data */
 	&driver_attr_cali,       /*show calibration data */
 	&driver_attr_trace,      /*trace log */
-	&driver_attr_orientation, &driver_attr_test_cali,
+	&driver_attr_chip_orientation,
+	&driver_attr_test_cali,
 };
 
 static int accelhub_create_attr(struct device_driver *driver)
@@ -524,7 +515,7 @@ static int gsensor_factory_get_data(int32_t data[3], int *status)
 }
 static int gsensor_factory_get_raw_data(int32_t data[3])
 {
-	pr_debug("don't support gsensor_factory_get_raw_data!\n");
+	pr_debug("%s don't support!\n", __func__);
 	return 0;
 }
 static int gsensor_factory_enable_calibration(void)
@@ -575,7 +566,7 @@ static int gsensor_factory_get_cali(int32_t data[3])
 	err = wait_for_completion_timeout(&obj->calibration_done,
 					  msecs_to_jiffies(3000));
 	if (!err) {
-		pr_err("gsensor_factory_get_cali fail!\n");
+		pr_err("%s fail!\n", __func__);
 		return -1;
 	}
 	spin_lock(&calibration_lock);
@@ -662,10 +653,10 @@ static int gsensor_set_delay(u64 ns)
 	delayms = (unsigned int)ns / 1000 / 1000;
 	err = sensor_set_delay_to_hub(ID_ACCELEROMETER, delayms);
 	if (err < 0) {
-		pr_err("gsensor_set_delay fail!\n");
+		pr_err("%s fail!\n", __func__);
 		return err;
 	}
-	pr_debug("gsensor_set_delay (%d)\n", delayms);
+	pr_debug("%s (%d)\n", __func__, delayms);
 	return 0;
 #elif defined CONFIG_NANOHUB
 	return 0;

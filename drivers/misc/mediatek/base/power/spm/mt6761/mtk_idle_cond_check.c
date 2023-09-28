@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
+ * Copyright (c) 2017 MediaTek Inc.
  */
 
 #include <linux/module.h>
@@ -19,7 +11,7 @@
 #include <linux/of_address.h>
 #include <linux/io.h>
 
-#include <trace/events/mtk_idle_event.h>
+//#include <trace/events/mtk_idle_event.h>
 
 #include <mtk_idle.h> /* IDLE_TYPE_xxx */
 #include <mtk_idle_internal.h>
@@ -32,7 +24,7 @@
 
 static void __iomem *infrasys_base;    /* INFRA_REG, INFRA_SW_CG_x_STA */
 static void __iomem *mmsys_base;       /* MM_REG, DISP_CG_CON_x */
-static void __iomem *imgsys_base;      /* IMGSYS_REG, IMG_CG_CON */
+//static void __iomem *imgsys_base;      /* IMGSYS_REG, IMG_CG_CON */
 static void __iomem *mfgsys_base;      /* MFGSYS_REG, MFG_CG_CON */
 static void __iomem *vencsys_base;     /* VENCSYS_REG, VENCSYS_CG_CON */
 static void __iomem *sleepsys_base;    /* SPM_REG */
@@ -43,7 +35,7 @@ static void __iomem *apmixedsys_base;  /* APMIXEDSYS */
 
 #define INFRA_REG(ofs)      (infrasys_base + ofs)
 #define MM_REG(ofs)         (mmsys_base + ofs)
-#define IMGSYS_REG(ofs)     (imgsys_base + ofs)
+//#define IMGSYS_REG(ofs)     (imgsys_base + ofs)
 #define MFGSYS_REG(ofs)     (mfgsys_base + ofs)
 #define VENCSYS_REG(ofs)    (vencsys_base + ofs)
 #define SPM_REG(ofs)        (sleepsys_base + ofs)
@@ -254,6 +246,9 @@ int mtk_idle_cond_append_info(
 		s -= l; \
 	} while (0)
 
+	if (unlikely(idle_type < 0 || idle_type >= NR_IDLE_TYPES))
+		return 0;
+
 	if (short_log) {
 		for (i = 0; i < NR_CG_GRPS; i++)
 			log("0x%08x, ", idle_block_mask[idle_type][i]);
@@ -280,6 +275,9 @@ int mtk_idle_cond_append_info(
 void mtk_idle_cond_update_mask(
 	int idle_type, unsigned int reg, unsigned int mask)
 {
+	if (unlikely(idle_type < 0 || idle_type >= NR_IDLE_TYPES))
+		return;
+
 	if (reg < NR_CG_GRPS)
 		idle_cond_mask[idle_type][reg] = mask;
 	/* special case for sodi3 pll check */
@@ -302,13 +300,13 @@ void mtk_idle_cg_monitor(int sel)
 	spin_unlock_irqrestore(&cgmon_spin_lock, flags);
 }
 
-
+/* FIXME
 #define TRACE_CGMON(_g, _n, _cond)\
 	trace_idle_cg(_g * 32 + _n, ((1 << _n) & _cond) ? 1 : 0)
 
 static void mtk_idle_cgmon_trace_log(void)
 {
-	/* Note: trace tag is defined at trace/events/mtk_idle_event.h */
+	// Note: trace tag is defined at trace/events/mtk_idle_event.h
 	#if MTK_IDLE_TRACE_TAG_ENABLE
 	unsigned int diff, block, g, n;
 
@@ -331,7 +329,7 @@ static void mtk_idle_cgmon_trace_log(void)
 	}
 	#endif
 }
-
+*/
 /* update secure cg state by secure call */
 static void update_secure_cg_state(unsigned int clk[NR_CG_GRPS])
 {
@@ -383,13 +381,18 @@ void mtk_idle_cond_update_state(void)
 	}
 
 	/* cg monitor: print cg change info to ftrace log */
+	/* FIXME
 	mtk_idle_cgmon_trace_log();
+	*/
 }
 
 /* return final idle condition check result for each idle type */
 bool mtk_idle_cond_check(int idle_type)
 {
 	bool ret = false;
+
+	if (unlikely(idle_type < 0 || idle_type >= NR_IDLE_TYPES))
+		return false;
 
 	/* check cg state */
 	ret = !(idle_block_mask[idle_type][NR_CG_GRPS]);
@@ -440,14 +443,14 @@ static int get_base_from_node(
 
 int __init mtk_idle_cond_check_init(void)
 {
-	get_base_from_node("mediatek,infracfg_ao", &infrasys_base, 0);
-	get_base_from_node("mediatek,mmsys_config", &mmsys_base, 0);
-	get_base_from_node("mediatek,imgsys", &imgsys_base, 0);
+	get_base_from_node("mediatek,mt6761-infracfg", &infrasys_base, 0);
+	get_base_from_node("mediatek,mt6761-mmsys_config", &mmsys_base, 0);
+	//get_base_from_node("mediatek,imgsys", &imgsys_base, 0);
 	get_base_from_node("mediatek,mfgcfg", &mfgsys_base, 0);
-	get_base_from_node("mediatek,venc_gcon", &vencsys_base, 0);
-	get_base_from_node("mediatek,apmixed", &apmixedsys_base, 0);
+	get_base_from_node("mediatek,mt6761-vcodecsys", &vencsys_base, 0);
+	get_base_from_node("mediatek,mt6761-apmixedsys", &apmixedsys_base, 0);
 	get_base_from_node("mediatek,sleep", &sleepsys_base, 0);
-	get_base_from_node("mediatek,topckgen", &topck_base, 0);
+	get_base_from_node("mediatek,mt6761-topckgen", &topck_base, 0);
 	/* update cg address in idle_cg_info */
 	get_cg_addrs();
 

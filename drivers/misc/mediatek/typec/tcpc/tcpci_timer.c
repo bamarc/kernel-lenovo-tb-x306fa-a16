@@ -1,16 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * TCPC Interface for timer handler
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -22,6 +12,7 @@
 #include <linux/version.h>
 
 #include <linux/sched/rt.h>
+#include <uapi/linux/sched/types.h>
 
 #include "inc/tcpci.h"
 #include "inc/tcpci_timer.h"
@@ -138,8 +129,8 @@ static inline void tcpc_set_timer_tick(struct tcpc_device *tcpc, int nr)
 	spin_unlock_irqrestore(&tcpc->timer_tick_lock, flags);
 }
 
+#if TCPC_TIMER_DBG_EN || TCPC_TIMER_INFO_EN
 static const char *const tcpc_timer_name[] = {
-
 #ifdef CONFIG_USB_POWER_DELIVERY
 	"PD_TIMER_DISCOVER_ID",
 	"PD_TIMER_BIST_CONT_MODE",
@@ -212,6 +203,9 @@ static const char *const tcpc_timer_name[] = {
 	"TYPEC_RT_TIMER_LOW_POWER_MODE",
 #ifdef CONFIG_USB_POWER_DELIVERY
 	"TYPEC_RT_TIMER_PE_IDLE",
+#ifdef CONFIG_TYPEC_WAIT_BC12
+	"TYPEC_RT_TIMER_SINK_WAIT_BC12",
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 	"TYPEC_TIMER_ERROR_RECOVERY",
 /* TYPEC-TRY-TIMER */
@@ -230,6 +224,7 @@ static const char *const tcpc_timer_name[] = {
 	"TYPEC_TIMER_NORP_SRC",
 #endif	/* CONFIG_TYPEC_CAP_NORP_SRC */
 };
+#endif /* TCPC_TIMER_DBG_EN || TCPC_TIMER_INFO_EN */
 /* CONFIG_USB_PD_SAFE0V_DELAY */
 #ifdef CONFIG_TCPC_VSAFE0V_DETECT
 #define PD_TIMER_VSAFE0V_DLY_TOUT		50
@@ -281,7 +276,7 @@ DECL_TCPC_TIMEOUT(PD_TIMER_VCONN_STABLE, 50),
 
 DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_VDM_MODE_ENTRY, 40, 50),
 DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_VDM_MODE_EXIT, 40, 50),
-DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_VDM_RESPONSE, 24, 30),
+DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_VDM_RESPONSE, 28, 30),	/* 24 ~ 30 */
 
 DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_SOURCE_TRANSITION, 25, 35),
 DECL_TCPC_TIMEOUT_RANGE(PD_TIMER_SRC_RECOVER, 660, 1000),
@@ -349,6 +344,9 @@ DECL_TCPC_TIMEOUT(TYPEC_RT_TIMER_LOW_POWER_MODE, 500),
 
 #ifdef CONFIG_USB_POWER_DELIVERY
 DECL_TCPC_TIMEOUT(TYPEC_RT_TIMER_PE_IDLE, 1),
+#ifdef CONFIG_TYPEC_WAIT_BC12
+DECL_TCPC_TIMEOUT(TYPEC_RT_TIMER_SINK_WAIT_BC12, 50),
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 DECL_TCPC_TIMEOUT_RANGE(TYPEC_TIMER_ERROR_RECOVERY, 25, 25),
 
@@ -959,6 +957,18 @@ static enum hrtimer_restart tcpc_timer_rt_pe_idle(struct hrtimer *timer)
 	TCPC_TIMER_TRIGGER();
 	return HRTIMER_NORESTART;
 }
+
+#ifdef CONFIG_TYPEC_WAIT_BC12
+static enum hrtimer_restart tcpc_timer_rt_sink_wait_bc12(struct hrtimer *timer)
+{
+	int index = TYPEC_RT_TIMER_SINK_WAIT_BC12;
+	struct tcpc_device *tcpc_dev =
+		container_of(timer, struct tcpc_device, tcpc_timer[index]);
+
+	TCPC_TIMER_TRIGGER();
+	return HRTIMER_NORESTART;
+}
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
 /* TYPEC-TRY-TIMER */
@@ -1058,7 +1068,7 @@ static void wake_up_work_func(struct work_struct *work)
 	tcpc_typec_enter_lpm_again(tcpc_dev);
 
 	mutex_unlock(&tcpc_dev->typec_lock);
-	__pm_relax(&tcpc_dev->wakeup_wake_lock);
+	__pm_relax(tcpc_dev->wakeup_wake_lock);
 }
 
 static enum alarmtimer_restart
@@ -1067,7 +1077,7 @@ static enum alarmtimer_restart
 	struct tcpc_device *tcpc_dev =
 		container_of(alarm, struct tcpc_device, wake_up_timer);
 
-	__pm_wakeup_event(&tcpc_dev->wakeup_wake_lock, 1000);
+	__pm_wakeup_event(tcpc_dev->wakeup_wake_lock, 1000);
 	schedule_delayed_work(&tcpc_dev->wake_up_work, 0);
 	return ALARMTIMER_NORESTART;
 }
@@ -1167,6 +1177,9 @@ static tcpc_hrtimer_call tcpc_timer_call[PD_TIMER_NR] = {
 	tcpc_timer_rt_low_power_mode,
 #ifdef CONFIG_USB_POWER_DELIVERY
 	tcpc_timer_rt_pe_idle,
+#ifdef CONFIG_TYPEC_WAIT_BC12
+	tcpc_timer_rt_sink_wait_bc12,
+#endif /* CONFIG_TYPEC_WAIT_BC12 */
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 	tcpc_timer_error_recovery,
 /* TYPEC-TRY-TIMER */
@@ -1380,8 +1393,8 @@ static int tcpc_timer_thread(void *param)
 	while (true) {
 		wait_event_interruptible(tcpc_dev->timer_wait_que,
 				((*timer_tick) ? true : false) |
-				tcpc_dev->timer_thead_stop);
-		if (kthread_should_stop() || tcpc_dev->timer_thead_stop)
+				tcpc_dev->timer_thread_stop);
+		if (kthread_should_stop() || tcpc_dev->timer_thread_stop)
 			break;
 		do {
 			tcpc_handle_timer_triggered(tcpc_dev);
@@ -1408,8 +1421,8 @@ int tcpci_timer_init(struct tcpc_device *tcpc_dev)
 					CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 		tcpc_dev->tcpc_timer[i].function = tcpc_timer_call[i];
 	}
-	wakeup_source_init(&tcpc_dev->wakeup_wake_lock,
-		"wakeup_wake_lock");
+	tcpc_dev->wakeup_wake_lock =
+		wakeup_source_register(&tcpc_dev->dev, "wakeup_wake_lock");
 	INIT_DELAYED_WORK(&tcpc_dev->wake_up_work, wake_up_work_func);
 	alarm_init(&tcpc_dev->wake_up_timer, ALARM_REALTIME, tcpc_timer_wakeup);
 
@@ -1425,12 +1438,14 @@ int tcpci_timer_deinit(struct tcpc_device *tcpc_dev)
 	mask = tcpc_get_timer_enable_mask(tcpc_dev);
 
 	mutex_lock(&tcpc_dev->timer_lock);
+	tcpc_dev->timer_thread_stop = true;
 	wake_up_interruptible(&tcpc_dev->timer_wait_que);
 	kthread_stop(tcpc_dev->timer_task);
 	for (i = 0; i < PD_TIMER_NR; i++) {
 		if (mask & RT_MASK64(i))
 			hrtimer_try_to_cancel(&tcpc_dev->tcpc_timer[i]);
 	}
+	wakeup_source_unregister(tcpc_dev->wakeup_wake_lock);
 
 	pr_info("%s : de init OK\n", __func__);
 	mutex_unlock(&tcpc_dev->timer_lock);

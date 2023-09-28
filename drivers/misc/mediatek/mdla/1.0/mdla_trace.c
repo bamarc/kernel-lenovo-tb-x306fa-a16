@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2018 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include "mdla_debug.h"
@@ -17,7 +9,6 @@
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <mt-plat/met_drv.h>
 
 #include "mdla.h"
 #include "mdla_hw_reg.h"
@@ -44,7 +35,7 @@ static int timer_started;
 
 static noinline int tracing_mark_write(const char *buf)
 {
-	TRACE_PUTS(buf);
+	trace_printk(buf);
 	return 0;
 }
 
@@ -52,12 +43,14 @@ void mdla_trace_custom(const char *fmt, ...)
 {
 	char buf[TRACE_LEN];
 	va_list args;
+	int len;
 
 	va_start(args, fmt);
-	vsnprintf(buf, TRACE_LEN, fmt, args);
+	len = vsnprintf(buf, TRACE_LEN, fmt, args);
 	va_end(args);
 
-	tracing_mark_write(buf);
+	if (len > 0)
+		tracing_mark_write(buf);
 }
 
 void mdla_trace_begin(struct command_entry *ce)
@@ -83,8 +76,10 @@ void mdla_trace_begin(struct command_entry *ce)
 		1,
 		cmd_num);
 
-	if (len >= TRACE_LEN)
-		len = TRACE_LEN - 1;
+	if (len <= 0)
+		return;
+	else if (len >= TRACE_LEN)
+		buf[TRACE_LEN - 1] = '\0';
 
 	mdla_perf_debug("%s\n", __func__);
 	tracing_mark_write(buf);
@@ -119,7 +114,7 @@ void mdla_trace_end(struct command_entry *ce)
 void mdla_dump_prof(struct seq_file *s)
 {
 	int i;
-	u32 c[MDLA_PMU_COUNTERS];
+	u32 c[MDLA_PMU_COUNTERS] = {0};
 
 #define _SHOW_VAL(t) \
 	mdla_print_seq(s, "%s=%lu\n", #t, (unsigned long)cfg_##t)
@@ -140,7 +135,7 @@ void mdla_dump_prof(struct seq_file *s)
  */
 static void mdla_profile_pmu_counter(int core)
 {
-	u32 c[MDLA_PMU_COUNTERS];
+	u32 c[MDLA_PMU_COUNTERS] = {0};
 
 	pmu_counter_read_all(c);
 	mdla_perf_debug("_id=c%d, c1=%u, c2=%u, c3=%u, c4=%u, c5=%u, c6=%u, c7=%u, c8=%u, c9=%u, c10=%u, c11=%u, c12=%u, c13=%u, c14=%u, c15=%u\n",
@@ -192,9 +187,10 @@ int mdla_profile_init(void)
 	return 0;
 }
 
+#define MDLA_TRACE_TAG_EN 0
 void mdla_trace_tag_begin(const char *format, ...)
 {
-#if 0
+#if MDLA_TRACE_TAG_EN
 	char buf[TRACE_LEN];
 
 	int len = snprintf(buf, sizeof(buf),
@@ -209,7 +205,7 @@ void mdla_trace_tag_begin(const char *format, ...)
 
 void mdla_trace_tag_end(void)
 {
-#if 0
+#if MDLA_TRACE_TAG_EN
 	char buf[TRACE_LEN];
 
 	int len = snprintf(buf, sizeof(buf), "E\n");

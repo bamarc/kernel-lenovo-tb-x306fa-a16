@@ -67,7 +67,11 @@ struct snd_dbmdx {
 
 struct snd_dbmdx_runtime_data {
 	struct snd_pcm_substream *substream;
-	struct timer_list *timer;
+#ifdef SND_SOC_COMPONENT    
+		struct timer_list timer;
+#else
+		struct timer_list *timer;
+#endif 
 	bool timer_is_active;
 	struct delayed_work pcm_start_capture_work;
 	struct delayed_work pcm_stop_capture_work;
@@ -167,8 +171,20 @@ void stream_set_position(struct snd_pcm_substream *substream,
 	*(u32 *)&(runtime->dma_area[MAX_BUFFER_SIZE]) = position;
 }
 
+#ifdef SND_SOC_COMPONENT 
+static void dbmdx_pcm_timer(struct timer_list *t)
+#else
 static void dbmdx_pcm_timer(unsigned long _substream)
+#endif
 {
+#ifdef SND_SOC_COMPONENT
+	struct snd_dbmdx_runtime_data *prtd = from_timer(prtd, t, timer);
+	struct snd_pcm_substream *substream = prtd->substream;	
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct timer_list *timer = &(prtd->timer); 	
+	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	struct snd_soc_component *component = rtd->codec_dai->component;
+#else
 	struct snd_pcm_substream *substream =
 				(struct snd_pcm_substream *)_substream;
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -176,6 +192,7 @@ static void dbmdx_pcm_timer(unsigned long _substream)
 	struct timer_list *timer = prtd->timer;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_codec *codec = rtd->codec_dai->codec;
+#endif
 
 	unsigned int size = snd_pcm_lib_buffer_bytes(substream);
 	u32 pos;
@@ -190,7 +207,11 @@ static void dbmdx_pcm_timer(unsigned long _substream)
 	pos = stream_get_position(substream);
 	to_copy = frames_to_bytes(runtime, runtime->period_size);
 
+#ifdef SND_SOC_COMPONENT
+	if (dbmdx_get_samples(component, runtime->dma_area + pos,
+#else
 	if (dbmdx_get_samples(codec, runtime->dma_area + pos,
+#endif
 		runtime->channels * runtime->period_size)) {
 		memset(runtime->dma_area + pos, 0, to_copy);
 		pr_debug("%s Inserting %d bytes of silence\n",
@@ -255,7 +276,11 @@ static int dbmdx_start_period_timer(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_dbmdx_runtime_data *prtd = runtime->private_data;
+#ifdef SND_SOC_COMPONENT
+    struct timer_list *timer = &(prtd->timer);
+#else
 	struct timer_list *timer = prtd->timer;
+#endif
 	unsigned long msecs;
 
 	pr_debug("%s\n", __func__);
@@ -272,7 +297,11 @@ static int dbmdx_stop_period_timer(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_dbmdx_runtime_data *prtd = runtime->private_data;
-	struct timer_list *timer = prtd->timer;
+#ifdef SND_SOC_COMPONENT
+		struct timer_list *timer = &(prtd->timer);
+#else
+		struct timer_list *timer = prtd->timer;
+#endif
 
 	pr_debug("%s\n", __func__);
 
@@ -354,8 +383,11 @@ static void  dbmdx_pcm_start_capture_work(struct work_struct *work)
 			pcm_start_capture_work.work);
 	struct snd_pcm_substream *substream = prtd->substream;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+#ifdef SND_SOC_COMPONENT
+    struct snd_soc_component *component = rtd->codec_dai->component;
+#else
 	struct snd_soc_codec *codec = rtd->codec_dai->codec;
-
+#endif
 
 	pr_debug("%s:\n", __func__);
 
@@ -368,7 +400,11 @@ static void  dbmdx_pcm_start_capture_work(struct work_struct *work)
 
 	prtd->capture_in_progress = 1;
 
+#ifdef SND_SOC_COMPONENT
+    ret = dbmdx_start_pcm_streaming(component, substream);
+#else
 	ret = dbmdx_start_pcm_streaming(codec, substream);
+#endif
 	if (ret < 0) {
 		prtd->capture_in_progress = 0;
 		pr_err("%s: failed to start capture device\n", __func__);
@@ -388,7 +424,11 @@ static void dbmdx_pcm_stop_capture_work(struct work_struct *work)
 			pcm_stop_capture_work.work);
 	struct snd_pcm_substream *substream = prtd->substream;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec_dai->codec;
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = rtd->codec_dai->component;
+#else
+		struct snd_soc_codec *codec = rtd->codec_dai->codec;
+#endif
 
 	pr_debug("%s:\n", __func__);
 
@@ -399,7 +439,11 @@ static void dbmdx_pcm_stop_capture_work(struct work_struct *work)
 		goto out;
 	}
 
+#ifdef SND_SOC_COMPONENT
+    ret = dbmdx_stop_pcm_streaming(component);
+#else
 	ret = dbmdx_stop_pcm_streaming(codec);
+#endif
 	if (ret < 0)
 		pr_err("%s: failed to stop pcm streaming\n", __func__);
 
@@ -419,14 +463,22 @@ static int dbmdx_pcm_open(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_codec *codec = rtd->codec_dai->codec;
+#ifdef SND_SOC_COMPONENT
+		struct snd_soc_component *component = rtd->codec_dai->component;
+#else
+		struct snd_soc_codec *codec = rtd->codec_dai->codec;
+#endif
 	struct snd_dbmdx_runtime_data *prtd;
 	struct timer_list *timer;
 	int ret;
 
 	pr_debug("%s\n", __func__);
 
+#ifdef SND_SOC_COMPONENT
+    if (dbmdx_component_lock(component)) {
+#else
 	if (dbmdx_codec_lock(codec)) {
+#endif
 		ret = -EBUSY;
 		goto out;
 	}
@@ -437,6 +489,10 @@ static int dbmdx_pcm_open(struct snd_pcm_substream *substream)
 		goto out_unlock;
 	}
 
+#ifdef SND_SOC_COMPONENT
+	timer = &(prtd->timer);
+	timer_setup(timer, dbmdx_pcm_timer, 0);
+#else
 	timer = kzalloc(sizeof(*timer), GFP_KERNEL);
 	if (!timer) {
 		ret = -ENOMEM;
@@ -448,6 +504,8 @@ static int dbmdx_pcm_open(struct snd_pcm_substream *substream)
 	timer->data = (unsigned long)substream;
 
 	prtd->timer = timer;
+#endif
+
 	prtd->substream = substream;
 	atomic_set(&prtd->command_in_progress, 0);
 	atomic_set(&prtd->number_of_cmds_in_progress, 0);
@@ -460,7 +518,11 @@ static int dbmdx_pcm_open(struct snd_pcm_substream *substream)
 	if (!prtd->dbmdx_pcm_workq) {
 		pr_err("%s: Could not create pcm workqueue\n", __func__);
 		ret = -EIO;
+#ifdef SND_SOC_COMPONENT
+		goto out_free_prtd;
+#else
 		goto out_free_timer;
+#endif
 	}
 
 	runtime->private_data = prtd;
@@ -473,14 +535,21 @@ static int dbmdx_pcm_open(struct snd_pcm_substream *substream)
 		pr_debug("%s Error setting pcm constraint int\n", __func__);
 
 	return 0;
-out_free_timer:
-	kfree(timer);
-out_free_prtd:
-	kfree(prtd);
-out_unlock:
+
+#ifndef SND_SOC_COMPONENT
+	out_free_timer:
+		kfree(timer);
+#endif
+	out_free_prtd:
+		kfree(prtd);
+	out_unlock:
+#ifdef SND_SOC_COMPONENT
+	dbmdx_component_unlock(component);
+#else
 	dbmdx_codec_unlock(codec);
-out:
-	return ret;
+#endif
+	out:
+		return ret;
 }
 
 static int dbmdx_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
@@ -547,8 +616,13 @@ static int dbmdx_pcm_close(struct snd_pcm_substream *substream)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_dbmdx_runtime_data *prtd = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+
+#ifdef SND_SOC_COMPONENT
+	struct snd_soc_component *component = rtd->codec_dai->component;
+#else
 	struct snd_soc_codec *codec = rtd->codec_dai->codec;
 	struct timer_list *timer = prtd->timer;
+#endif
 
 	pr_debug("%s\n", __func__);
 
@@ -561,12 +635,19 @@ static int dbmdx_pcm_close(struct snd_pcm_substream *substream)
 	flush_workqueue(prtd->dbmdx_pcm_workq);
 	usleep_range(10000, 11000);
 	destroy_workqueue(prtd->dbmdx_pcm_workq);
+	
+#ifdef SND_SOC_COMPONENT
+	kfree(prtd);
+	prtd = NULL;
+	dbmdx_component_unlock(component);
+#else
 	kfree(timer);
 	kfree(prtd);
 	timer = NULL;
 	prtd = NULL;
 
 	dbmdx_codec_unlock(codec);
+#endif
 
 	return 0;
 }
@@ -619,7 +700,11 @@ static int dbmdx_pcm_preallocate_dma_buffer(struct snd_pcm *pcm, int stream)
 	return 0;
 }
 
+#ifdef SND_SOC_COMPONENT
+static int dbmdx_pcm_probe(struct snd_soc_component *c)
+#else
 static int dbmdx_pcm_probe(struct snd_soc_platform *pt)
+#endif
 {
 	struct snd_dbmdx *dbmdx;
 
@@ -629,28 +714,42 @@ static int dbmdx_pcm_probe(struct snd_soc_platform *pt)
 	dbmdx = kzalloc(sizeof(*dbmdx), GFP_KERNEL);
 	if (!dbmdx)
 		return -ENOMEM;
-#if USE_ALSA_API_3_10_XX
-	dbmdx->card = pt->card;
-#else
-	dbmdx->card = pt->component.card;
-#endif
-	dbmdx->pcm_hw = dbmdx_pcm_hardware;
-	snd_soc_platform_set_drvdata(pt, dbmdx);
 
+#ifdef SND_SOC_COMPONENT
+	dbmdx->card = c->card;
+	dbmdx->pcm_hw = dbmdx_pcm_hardware;
+	snd_soc_component_set_drvdata(c, dbmdx);
+#else
+	#if USE_ALSA_API_3_10_XX
+		dbmdx->card = pt->card;
+	#else
+		dbmdx->card = pt->component.card;
+	#endif
+		dbmdx->pcm_hw = dbmdx_pcm_hardware;
+		snd_soc_platform_set_drvdata(pt, dbmdx);
+#endif
 	return 0;
 }
 
+#ifdef SND_SOC_COMPONENT
+static void dbmdx_pcm_remove(struct snd_soc_component *c)
+#else
 static int dbmdx_pcm_remove(struct snd_soc_platform *pt)
+#endif
 {
 	struct snd_dbmdx *dbmdx;
 
 	pr_debug("%s\n", __func__);
 
-
+#ifdef SND_SOC_COMPONENT
+	dbmdx = snd_soc_component_get_drvdata(c);
+	kfree(dbmdx);
+#else
 	dbmdx = snd_soc_platform_get_drvdata(pt);
 	kfree(dbmdx);
 
 	return 0;
+#endif
 }
 
 static int dbmdx_pcm_new(struct snd_soc_pcm_runtime *runtime)
@@ -704,7 +803,11 @@ static void dbmdx_pcm_free(struct snd_pcm *pcm)
 	}
 }
 
+#ifdef SND_SOC_COMPONENT
+static const struct snd_soc_component_driver dbmdx_soc_component_drv = {
+#else
 static struct snd_soc_platform_driver dbmdx_soc_platform = {
+#endif
 	.probe		= &dbmdx_pcm_probe,
 	.remove		= &dbmdx_pcm_remove,
 	.ops		= &dbmdx_pcm_ops,
@@ -718,7 +821,12 @@ static int dbmdx_pcm_platform_probe(struct platform_device *pdev)
 
 	pr_debug("%s\n", __func__);
 
+#ifdef SND_SOC_COMPONENT
+	err = snd_soc_register_component(&pdev->dev, &dbmdx_soc_component_drv,
+		NULL, 0);
+#else
 	err = snd_soc_register_platform(&pdev->dev, &dbmdx_soc_platform);
+#endif
 	if (err)
 		dev_err(&pdev->dev, "%s: snd_soc_register_platform() failed",
 			__func__);
@@ -728,8 +836,9 @@ static int dbmdx_pcm_platform_probe(struct platform_device *pdev)
 
 static int dbmdx_pcm_platform_remove(struct platform_device *pdev)
 {
+#ifndef SND_SOC_COMPONENT
 	snd_soc_unregister_platform(&pdev->dev);
-
+#endif
 	pr_debug("%s\n", __func__);
 
 

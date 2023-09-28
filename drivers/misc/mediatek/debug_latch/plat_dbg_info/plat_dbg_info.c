@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (C) 2019 MediaTek Inc.
  */
 
 #include <linux/kernel.h>
@@ -51,7 +43,8 @@ static int __init plat_dbg_info_init(void)
 		    (plat_dbg_info_size == NULL) ||
 		    (plat_dbg_info_base == NULL)) {
 			pr_debug("[PLAT DBG INFO] cannot allocate memory\n");
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto alloc_fail;
 		}
 
 		ret |= of_property_read_u32_array(
@@ -65,7 +58,8 @@ static int __init plat_dbg_info_init(void)
 			plat_dbg_info_size, plat_dbg_info_max);
 		if (ret != 0) {
 			pr_debug("[PLAT DBG INFO] cannot find property\n");
-			return -ENODEV;
+			ret = -ENODEV;
+			goto alloc_fail;
 		}
 
 		for (i = 0; i < plat_dbg_info_max; i++) {
@@ -87,6 +81,14 @@ static int __init plat_dbg_info_init(void)
 	}
 
 	return 0;
+
+alloc_fail:
+	kfree(temp_base);
+	kfree(plat_dbg_info_key);
+	kfree(plat_dbg_info_size);
+	kfree(plat_dbg_info_base);
+
+	return ret;
 }
 
 void __iomem *get_dbg_info_base(unsigned int key)

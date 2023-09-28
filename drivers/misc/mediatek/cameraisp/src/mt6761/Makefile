@@ -16,27 +16,20 @@
 #
 
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/
-ccflags-y += -I$(srctree)/drivers/misc/mediatek/smi/
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/smi/ \
+             -I$(srctree)/drivers/misc/mediatek/mmdvfs
 
 ifeq ($(CONFIG_MACH_MT6761),y)
-    ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/mt6765/
+    ccflags-$(CONFIG_MTK_CMDQ_V3) += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/mt6761/
 else
-    ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/$(MTK_PLATFORM)/
+    ccflags-$(CONFIG_MTK_CMDQ_V3) += -I$(srctree)/drivers/misc/mediatek/cmdq/v3/$(MTK_PLATFORM)/
 endif
 
 ccflags-$(CONFIG_MTK_M4U) += -I$(srctree)/drivers/misc/mediatek/m4u/$(MTK_PLATFORM)/
 ccflags-$(CONFIG_IOMMU_API) += -I$(srctree)/drivers/iommu
 ccflags-$(CONFIG_IOMMU_API) += -I$(srctree)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 
-ifneq ($(CONFIG_ARM64), y)
-# For arm32
-  obj-y += camera_isp.o
-#  obj-y += camera_sysram.o
-else
-# For arm64
-  obj-y += camera_isp.o
-#  obj-y += camera_sysram.o
-endif
+obj-y += camera_isp.o
 
 
 $(info cameraisp drv by platform $(platform_drv))

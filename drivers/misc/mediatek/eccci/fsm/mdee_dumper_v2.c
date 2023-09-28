@@ -1,20 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
  */
 
 #include <linux/kernel.h>
 #include <linux/rtc.h>
 #include <linux/timer.h>
 #include "ccci_config.h"
+#include "ccci_common_config.h"
 #if defined(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
@@ -22,7 +15,6 @@
 #include <mach/emi_mpu.h>
 #endif
 #include "mdee_dumper_v2.h"
-#include "ccci_aee_handle.h"
 
 #ifndef DB_OPT_DEFAULT
 #define DB_OPT_DEFAULT    (0)	/* Dummy macro define to avoid build error */
@@ -53,7 +45,13 @@ static void ccci_aed_v2(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 	struct ccci_mem_layout *mem_layout = ccci_md_get_mem(mdee->md_id);
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data(mdee->md_id);
 	int md_dbg_dump_flag = per_md_data->md_dbg_dump_flag;
+	int ret = 0;
 
+	if (!mem_layout) {
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s:ccci_md_get_mem fail\n", __func__);
+		return;
+	}
 	buff = kmalloc(AED_STR_LEN, GFP_ATOMIC);
 	if (buff == NULL) {
 		CCCI_ERROR_LOG(md_id, FSM, "Fail alloc Mem for buff, %d!\n",
@@ -70,8 +68,11 @@ static void ccci_aed_v2(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 		/* Cut string length to AED_STR_LEN */
 		buff[AED_STR_LEN - 1] = '\0';
 
-	snprintf(buff, AED_STR_LEN, "md%d:%s%s",
+	ret = snprintf(buff, AED_STR_LEN, "md%d:%s%s",
 		md_id + 1, aed_str, img_inf);
+	if (ret < 0 || ret >= AED_STR_LEN)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret = %d\n", __func__, __LINE__, ret);
 	/* MD ID must sync with aee_dump_ccci_debug_info() */
  err_exit1:
 	if (dump_flag & CCCI_AED_DUMP_CCIF_REG) {
@@ -88,7 +89,7 @@ static void ccci_aed_v2(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 	}
 	if (dump_flag & CCCI_AED_DUMP_EX_PKT) {
 		ex_log_addr = (void *)dumper->ex_pl_info;
-		ex_log_len = MD_HS1_FAIL_DUMP_SIZE/*sizeof(EX_PL_LOG_T)*/;
+		ex_log_len = MD_HS1_FAIL_DUMP_SIZE;
 	}
 	if (dump_flag & CCCI_AED_DUMP_MD_IMG_MEM) {
 		md_img_addr = (void *)mem_layout->md_bank0.base_ap_view_vir;
@@ -97,31 +98,33 @@ static void ccci_aed_v2(struct ccci_fsm_ee *mdee, unsigned int dump_flag,
 	if (buff == NULL) {
 #if defined(CONFIG_MTK_AEE_FEATURE)
 		if (md_dbg_dump_flag & (1 << MD_DBG_DUMP_SMEM))
-			ccci_aed_md_exception_api(ex_log_addr, ex_log_len,
+			aed_md_exception_api(ex_log_addr, ex_log_len,
 				md_img_addr, md_img_len, buf_fail, db_opt);
 		else
-			ccci_aed_md_exception_api(NULL, 0, md_img_addr,
-				md_img_len, buf_fail, db_opt);
+			aed_md_exception_api(NULL, 0, md_img_addr, md_img_len,
+				buf_fail, db_opt);
 #endif
 	} else {
 #if defined(CONFIG_MTK_AEE_FEATURE)
 		if (md_dbg_dump_flag & (1 << MD_DBG_DUMP_SMEM))
-			ccci_aed_md_exception_api(ex_log_addr, ex_log_len,
+			aed_md_exception_api(ex_log_addr, ex_log_len,
 				md_img_addr, md_img_len, buff, db_opt);
 		else
-			ccci_aed_md_exception_api(NULL, 0, md_img_addr,
-				md_img_len,	buff, db_opt);
+			aed_md_exception_api(NULL, 0, md_img_addr, md_img_len,
+				buff, db_opt);
 #endif
 		kfree(buff);
 	}
 }
 
 static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
-	DEBUG_INFO_T *debug_info, char *ex_info)
+	struct debug_info_t *debug_info, char *ex_info)
 {
 	int md_id = mdee->md_id;
 	struct ccci_mem_layout *mem_layout;
 	char *ex_info_temp = NULL;
+	int ret = 0;
+	int val = 0;
 
 	switch (debug_info->type) {
 	case MD_EX_DUMP_ASSERT:
@@ -134,7 +137,7 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 			debug_info->assert.parameters[0],
 			debug_info->assert.parameters[1],
 			debug_info->assert.parameters[2]);
-		snprintf(ex_info, EE_BUF_LEN_UMOLY,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 			"%s\n[%s] file:%s line:%d\np1:0x%08x\np2:0x%08x\np3:0x%08x\n\n",
 			debug_info->core_name,
 			debug_info->name,
@@ -155,7 +158,7 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 		CCCI_ERROR_LOG(md_id, FSM, "fatal error offender %s\n",
 			debug_info->fatal_error.offender);
 		if (debug_info->fatal_error.offender[0] != '\0') {
-			snprintf(ex_info, EE_BUF_LEN_UMOLY,
+			ret = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 				"%s\n[%s] err_code1:0x%08X err_code2:0x%08X erro_code3:0x%08X\nMD Offender:%s\n%s",
 				debug_info->core_name, debug_info->name,
 				debug_info->fatal_error.err_code1,
@@ -164,7 +167,7 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 				debug_info->fatal_error.offender,
 				debug_info->fatal_error.ExStr);
 		} else {
-			snprintf(ex_info, EE_BUF_LEN_UMOLY,
+			ret = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 				"%s\n[%s] err_code1:0x%08X err_code2:0x%08X err_code3:0x%08X\n%s\n",
 				debug_info->core_name, debug_info->name,
 				debug_info->fatal_error.err_code1,
@@ -179,12 +182,31 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 					"Fail alloc Mem for ex_info_temp!\n");
 				break;
 			}
-			snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+			val = snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+			if (val < 0 || val >= EE_BUF_LEN_UMOLY) {
+				CCCI_ERROR_LOG(-1, FSM,
+					"%s-%d;snprintf fail,val = %d\n",
+					__func__, __LINE__, val);
+				kfree(ex_info_temp);
+				return;
+			}
 			mem_layout = ccci_md_get_mem(mdee->md_id);
-			snprintf(ex_info, EE_BUF_LEN_UMOLY,
+			if (mem_layout == NULL) {
+				CCCI_ERROR_LOG(-1, FSM, "ccci_md_get_mem fail\n");
+				kfree(ex_info_temp);
+				return;
+			}
+			val = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 			"%s%s, MD base = 0x%08X\n\n", ex_info_temp,
 			mdee->ex_mpu_string,
 			(unsigned int)mem_layout->md_bank0.base_ap_view_phy);
+			if (val < 0 || val >= EE_BUF_LEN_UMOLY) {
+				CCCI_ERROR_LOG(-1, FSM,
+					"%s-%d;snprintf fail,val = %d\n",
+					__func__, __LINE__, val);
+				kfree(ex_info_temp);
+				return;
+			}
 			memset(mdee->ex_mpu_string, 0x0,
 				sizeof(mdee->ex_mpu_string));
 			kfree(ex_info_temp);
@@ -196,7 +218,7 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 		CCCI_ERROR_LOG(md_id, FSM, "fatal error code 2 = 0x%08X\n\n",
 			debug_info->fatal_error.err_code2);
 
-		snprintf(ex_info, EE_BUF_LEN_UMOLY,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 			"%s\n[%s] err_code1:0x%08X err_code2:0x%08X\n\n",
 			debug_info->core_name, debug_info->name,
 			debug_info->fatal_error.err_code1,
@@ -207,7 +229,7 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 		"md_emi_check: 0x%08X, 0x%08X, %02d, 0x%08X\n\n",
 		debug_info->data.data0, debug_info->data.data1,
 		debug_info->data.channel, debug_info->data.reserved);
-		snprintf(ex_info, EE_BUF_LEN_UMOLY,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY,
 		"%s\n[emi_chk] 0x%08X, 0x%08X, %02d, 0x%08X\n\n",
 		debug_info->core_name, debug_info->data.data0,
 		debug_info->data.data1,
@@ -215,10 +237,14 @@ static void mdee_output_debug_info_to_buf(struct ccci_fsm_ee *mdee,
 		break;
 	case MD_EX_DUMP_UNKNOWN:
 	default:	/* Only display exception name */
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s\n[%s]\n",
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s\n[%s]\n",
 			debug_info->core_name, debug_info->name);
 		break;
 	}
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d,type=%d\n",
+			__func__, __LINE__, ret, debug_info->type);
 }
 
 static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
@@ -232,11 +258,11 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 	int core_id;
 	char *ex_info_temp = NULL;/*[EE_BUF_LEN] = "";*/
 	char *ex_info_buf = NULL;
-	DEBUG_INFO_T *debug_info = NULL;
+	struct debug_info_t *debug_info = NULL;
 	unsigned char c;
 	struct mdee_dumper_v2 *dumper = mdee->dumper_obj;
 	int md_id = mdee->md_id;
-	EX_PL_LOG_T *ex_pl_info = (EX_PL_LOG_T *)dumper->ex_pl_info;
+	struct ex_PL_log *ex_pl_info = (struct ex_PL_log *)dumper->ex_pl_info;
 	int md_state = ccci_fsm_get_md_state(mdee->md_id);
 	struct ccci_smem_region *mdccci_dbg =
 		ccci_md_get_smem_by_user_id(mdee->md_id,
@@ -251,6 +277,8 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 	struct ccci_per_md *per_md_data =
 		ccci_get_per_md_data(mdee->md_id);
 	int md_dbg_dump_flag = per_md_data->md_dbg_dump_flag;
+	int ret = 0;
+	int val = 0;
 
 	ex_info = kmalloc(EE_BUF_LEN_UMOLY, GFP_ATOMIC);
 	if (ex_info == NULL) {
@@ -285,13 +313,18 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 		tm_android.tm_sec, (unsigned int)tv_android.tv_usec);
 	for (core_id = 0; core_id < dumper->ex_core_num; core_id++) {
 		if (core_id == 1)
-			snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+			ret = snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
 		else if (core_id > 1) {
-			snprintf(ex_info_buf, EE_BUF_LEN_UMOLY, "%smd%d:%s",
+			ret = snprintf(ex_info_buf, EE_BUF_LEN_UMOLY, "%smd%d:%s",
 				ex_info_temp, md_id + 1, ex_info);
-			snprintf(ex_info_temp, EE_BUF_LEN_UMOLY,
+			val = snprintf(ex_info_temp, EE_BUF_LEN_UMOLY,
 				"%s", ex_info_buf);
 		}
+		if (val < 0 || val >= EE_BUF_LEN_UMOLY ||
+			ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+			CCCI_ERROR_LOG(md_id, FSM,
+				"%s-%d:snprintf fail,val=%d,ret=%d,core_id=%d\n",
+				__func__, __LINE__, val, ret, core_id);
 		debug_info = &dumper->debug_info[core_id];
 		CCCI_ERROR_LOG(md_id, FSM,
 			"exception type(%d):%s\n", debug_info->type,
@@ -302,22 +335,34 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 	if (dumper->ex_core_num > 1) {
 		CCCI_NORMAL_LOG(md_id, FSM,
 			"%s+++++++%s", ex_info_temp, ex_info);
-		snprintf(ex_info_buf, EE_BUF_LEN_UMOLY,
+		ret = snprintf(ex_info_buf, EE_BUF_LEN_UMOLY,
 			"%smd%d:%s", ex_info_temp, md_id + 1, ex_info);
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s", ex_info_buf);
+		val = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s", ex_info_buf);
+		if (val < 0 || val >= EE_BUF_LEN_UMOLY)
+			CCCI_ERROR_LOG(md_id, FSM,
+				"%s-%d:snprintf fail,val=%d\n",
+				__func__, __LINE__, val);
 
 		debug_info = &dumper->debug_info[0];
 	} else if (dumper->ex_core_num == 0)
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "\n");
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "\n");
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d,ex_core_num=%d\n",
+			__func__, __LINE__, ret, dumper->ex_core_num);
 	/* Add additional info */
-	snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+	ret = snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d\n",
+			__func__, __LINE__, ret);
 	switch (dumper->more_info) {
 	case MD_EE_CASE_ONLY_SWINT:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s",
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s",
 			ex_info_temp, "\nOnly SWINT case\n");
 		break;
 	case MD_EE_CASE_ONLY_EX:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s",
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s",
 			ex_info_temp, "\nOnly EX case\n");
 		break;
 	case MD_EE_CASE_NO_RESPONSE:
@@ -335,31 +380,43 @@ static void mdee_info_dump_v2(struct ccci_fsm_ee *mdee)
 	default:
 		break;
 	}
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d,more_info=%d\n",
+			__func__, __LINE__, ret, dumper->more_info);
 
 	/* get ELM_status field from MD side */
-	snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+	ret = snprintf(ex_info_temp, EE_BUF_LEN_UMOLY, "%s", ex_info);
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d\n",
+			__func__, __LINE__, ret);
 	c = ex_pl_info->envinfo.ELM_status;
 	CCCI_NORMAL_LOG(md_id, FSM, "ELM_status: %x\n", c);
 	switch (c) {
 	case 0xFF:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
 			"\nno ELM info\n");
 		break;
 	case 0xAE:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
 			"\nELM rlat:FAIL\n");
 		break;
 	case 0xBE:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
 			"\nELM wlat:FAIL\n");
 		break;
 	case 0xDE:
-		snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
+		ret = snprintf(ex_info, EE_BUF_LEN_UMOLY, "%s%s", ex_info_temp,
 			"\nELM r/wlat:PASS\n");
 		break;
 	default:
 		break;
 	}
+	if (ret < 0 || ret >= EE_BUF_LEN_UMOLY)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d,c=%d\n",
+			__func__, __LINE__, ret, c);
 
 	/* Dump MD EE info */
 	CCCI_MEM_LOG_TAG(md_id, FSM,
@@ -417,7 +474,8 @@ err_exit:
 	kfree(i_bit_ex_info);
 }
 
-static char mdee_plstr[MD_EX_PL_FATALE_TOTAL + MD_EX_OTHER_CORE_EXCEPTIN - MD_EX_CC_INVALID_EXCEPTION][32] = {
+static char mdee_plstr[MD_EX_PL_FATALE_TOTAL + MD_EX_OTHER_CORE_EXCEPTIN -
+	MD_EX_CC_INVALID_EXCEPTION][32] = {
 	"INVALID",
 	"Fatal error (undefine)",
 	"Fatal error (swi)",
@@ -450,8 +508,8 @@ static void strmncopy(char *src, char *dst, int src_len, int dst_len)
 	CCCI_DEBUG_LOG(-1, FSM, "copy str(%d) %s\n", temp_i, dst);
 }
 
-static int mdee_pl_core_parse(int md_id, DEBUG_INFO_T *debug_info,
-	EX_PL_LOG_T *ex_PLloginfo)
+static int mdee_pl_core_parse(int md_id, struct debug_info_t *debug_info,
+	struct ex_PL_log *ex_PLloginfo)
 {
 	int ee_type = 0;
 	int ee_case = 0;
@@ -573,14 +631,14 @@ static int mdee_pl_core_parse(int md_id, DEBUG_INFO_T *debug_info,
 		break;
 	}
 	debug_info->ext_mem = ex_PLloginfo;
-	debug_info->ext_size = sizeof(EX_PL_LOG_T);
+	debug_info->ext_size = sizeof(struct ex_PL_log);
 
 	return ee_case;
 }
 
 
-static int mdee_cs_core_parse(int md_id, DEBUG_INFO_T *debug_info,
-	EX_CS_LOG_T *ex_csLogInfo)
+static int mdee_cs_core_parse(int md_id, struct debug_info_t *debug_info,
+	struct ex_cs_log *ex_csLogInfo)
 {
 	int ee_type = 0;
 	int ee_case = 0;
@@ -625,35 +683,44 @@ static int mdee_cs_core_parse(int md_id, DEBUG_INFO_T *debug_info,
 		break;
 	}
 	debug_info->ext_mem = ex_csLogInfo;
-	debug_info->ext_size = sizeof(EX_CS_LOG_T);
+	debug_info->ext_size = sizeof(struct ex_cs_log);
 	return ee_case;
 }
 
-static int mdee_md32_core_parse(int md_id, DEBUG_INFO_T *debug_info,
-	EX_MD32_LOG_T *ex_md32LogInfo)
+static int mdee_md32_core_parse(int md_id, struct debug_info_t *debug_info,
+	struct ex_md32_log *ex_md32LogInfo)
 {
 	int ee_type = 0;
 	int ee_case = 0;
 	char core_name_temp[MD_CORE_NAME_DEBUG];
+	int ret = 0;
 
 	ee_type = ex_md32LogInfo->except_type;
 	CCCI_ERROR_LOG(md_id, FSM,
 		"md32 ex type(0x%x), name: %s\n", ee_type,
 		ex_md32LogInfo->except_content.assert.file_name);
-	snprintf(core_name_temp,
+	ret = snprintf(core_name_temp,
 		MD_CORE_NAME_DEBUG, "%s", debug_info->core_name);
+	if (ret < 0 || ret >= MD_CORE_NAME_DEBUG)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d\n",
+			__func__, __LINE__, ret);
 	switch (ex_md32LogInfo->md32_active_mode) {
 	case 1:
-		snprintf(debug_info->core_name, MD_CORE_NAME_DEBUG, "%s%s",
+		ret = snprintf(debug_info->core_name, MD_CORE_NAME_DEBUG, "%s%s",
 			core_name_temp, MD32_FDD_ROCODE);
 		break;
 	case 2:
-		snprintf(debug_info->core_name, MD_CORE_NAME_DEBUG, "%s%s",
+		ret = snprintf(debug_info->core_name, MD_CORE_NAME_DEBUG, "%s%s",
 			core_name_temp, MD32_TDD_ROCODE);
 		break;
 	default:
 		break;
 	}
+	if (ret < 0 || ret >= MD_CORE_NAME_DEBUG)
+		CCCI_ERROR_LOG(md_id, FSM,
+			"%s-%d:snprintf fail,ret=%d,mode=%d\n",
+			__func__, __LINE__, ret, ex_md32LogInfo->md32_active_mode);
 	switch (ee_type) {
 	case CMIF_MD32_EX_ASSERT_LINE:
 		/* Fall through */
@@ -694,12 +761,12 @@ static int mdee_md32_core_parse(int md_id, DEBUG_INFO_T *debug_info,
 		break;
 	}
 	debug_info->ext_mem = ex_md32LogInfo;
-	debug_info->ext_size = sizeof(EX_MD32_LOG_T);
+	debug_info->ext_size = sizeof(struct ex_md32_log);
 
 	return ee_case;
 }
 
-static void mdee_set_core_name(int md_id, DEBUG_INFO_T *debug_info,
+static void mdee_set_core_name(int md_id, struct debug_info_t *debug_info,
 	char *core_name)
 {
 	unsigned int temp_i;
@@ -718,19 +785,20 @@ static void mdee_set_core_name(int md_id, DEBUG_INFO_T *debug_info,
 
 static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 {
-	EX_OVERVIEW_T *ex_overview;
+	struct ex_overview_t *ex_overview;
 	int ee_case = 0;
 	struct mdee_dumper_v2 *dumper = mdee->dumper_obj;
 	int md_id = mdee->md_id;
-	DEBUG_INFO_T *debug_info = NULL;
+	struct debug_info_t *debug_info = NULL;
 	int core_id;
 	/* number of offender core: need parse */
 	unsigned char off_core_num = 0;
+	int ret = 0;
 
-	EX_PL_LOG_T *ex_pl_info = (EX_PL_LOG_T *)dumper->ex_pl_info;
-	EX_PL_LOG_T *ex_PLloginfo;
-	EX_CS_LOG_T *ex_csLogInfo;
-	EX_MD32_LOG_T *ex_md32LogInfo;
+	struct ex_PL_log *ex_pl_info = (struct ex_PL_log *)dumper->ex_pl_info;
+	struct ex_PL_log *ex_PLloginfo;
+	struct ex_cs_log *ex_csLogInfo;
+	struct ex_md32_log *ex_md32LogInfo;
 	struct ccci_smem_region *mdss_dbg =
 	ccci_md_get_smem_by_user_id(mdee->md_id, SMEM_USER_RAW_MDSS_DBG);
 
@@ -743,8 +811,12 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 		debug_info = &dumper->debug_info[0];
 		ex_PLloginfo = ex_pl_info;
 		off_core_num++;
-		snprintf(debug_info->core_name,
-		MD_CORE_NAME_DEBUG, "(MCU_PCORE)");
+		ret = snprintf(debug_info->core_name,
+			MD_CORE_NAME_DEBUG, "(MCU_PCORE)");
+		if (ret < 0 || ret >= MD_CORE_NAME_DEBUG)
+			CCCI_ERROR_LOG(md_id, FSM,
+				"%s-%d:snprintf fail,ret=%d\n",
+				__func__, __LINE__, ret);
 		ee_case = mdee_pl_core_parse(md_id,
 		debug_info, ex_PLloginfo);
 		mdee->ex_type = ee_case;
@@ -754,7 +826,7 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 		return;
 	}
 
-	ex_overview = (EX_OVERVIEW_T *) mdss_dbg->base_ap_view_vir;
+	ex_overview = (struct ex_overview_t *) mdss_dbg->base_ap_view_vir;
 	for (core_id = 0; core_id < MD_CORE_NUM; core_id++) {
 		CCCI_DEBUG_LOG(md_id, FSM,
 		"core_id(%x/%x): offset=%x, if_offender=%d, %s\n",
@@ -766,7 +838,7 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 		if (ex_overview->main_reson[core_id].is_offender == 0)
 			continue;
 		debug_info = &dumper->debug_info[off_core_num];
-		memset(debug_info, 0, sizeof(DEBUG_INFO_T));
+		memset(debug_info, 0, sizeof(struct debug_info_t));
 
 		off_core_num++;
 		mdee_set_core_name(md_id, debug_info,
@@ -780,7 +852,7 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 		case MD_PCORE:
 		case MD_L1CORE:
 			ex_PLloginfo =
-			    (EX_PL_LOG_T *) ((char *)ex_overview +
+			    (struct ex_PL_log *) ((char *)ex_overview +
 				ex_overview->main_reson[core_id].core_offset);
 			ex_pl_info->envinfo.ELM_status =
 				ex_PLloginfo->envinfo.ELM_status;
@@ -793,7 +865,7 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 			/* Fall through */
 		case MD_CS_MPC:
 			ex_csLogInfo =
-			    (EX_CS_LOG_T *) ((char *)ex_overview +
+			    (struct ex_cs_log *) ((char *)ex_overview +
 				ex_overview->main_reson[core_id].core_offset);
 			ee_case = mdee_cs_core_parse(md_id,
 				debug_info, ex_csLogInfo);
@@ -804,7 +876,7 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 			/* Fall through */
 		case MD_MD32_RAKE:
 			ex_md32LogInfo =
-				(EX_MD32_LOG_T *) ((char *)ex_overview +
+				(struct ex_md32_log *) ((char *)ex_overview +
 				ex_overview->main_reson[core_id].core_offset);
 			ee_case = mdee_md32_core_parse(md_id,
 				debug_info, ex_md32LogInfo);
@@ -822,14 +894,18 @@ static void mdee_info_prepare_v2(struct ccci_fsm_ee *mdee)
 
 	if (off_core_num == 0) {
 		debug_info = &dumper->debug_info[0];
-		ex_PLloginfo = (EX_PL_LOG_T *) ((char *)ex_overview +
+		ex_PLloginfo = (struct ex_PL_log *) ((char *)ex_overview +
 				ex_overview->main_reson[MD_PCORE].core_offset);
 		ex_pl_info->envinfo.ELM_status =
 				ex_PLloginfo->envinfo.ELM_status;
 		off_core_num++;
 		core_id = MD_CORE_NUM;
-		snprintf(debug_info->core_name,
+		ret = snprintf(debug_info->core_name,
 			MD_CORE_NAME_DEBUG, "(MCU_PCORE)");
+		if (ret < 0 || ret >= MD_CORE_NAME_DEBUG)
+			CCCI_ERROR_LOG(md_id, FSM,
+				"%s-%d:snprintf fail,ret=%d\n",
+				__func__, __LINE__, ret);
 		ee_case = mdee_pl_core_parse(md_id,
 			debug_info, ex_PLloginfo);
 		mdee->ex_type = ee_case;
@@ -851,7 +927,7 @@ static void mdee_dumper_v2_set_ee_pkg(struct ccci_fsm_ee *mdee,
 }
 
 static void mdee_dumper_v2_dump_ee_info(struct ccci_fsm_ee *mdee,
-	MDEE_DUMP_LEVEL level, int more_info)
+	enum MDEE_DUMP_LEVEL level, int more_info)
 {
 	struct mdee_dumper_v2 *dumper = mdee->dumper_obj;
 	int md_id = mdee->md_id;
@@ -866,11 +942,12 @@ static void mdee_dumper_v2_dump_ee_info(struct ccci_fsm_ee *mdee,
 	struct ccci_per_md *per_md_data =
 		ccci_get_per_md_data(mdee->md_id);
 	int md_dbg_dump_flag = per_md_data->md_dbg_dump_flag;
+	int ret = 0;
 
 	dumper->more_info = more_info;
 	if (level == MDEE_DUMP_LEVEL_BOOT_FAIL) {
 		if (md_state == BOOT_WAITING_FOR_HS1) {
-			snprintf(ex_info, EE_BUF_LEN,
+			ret = snprintf(ex_info, EE_BUF_LEN,
 				"\n[Others] MD_BOOT_UP_FAIL(HS%d)\n", 1);
 			/* Handshake 1 fail */
 			ccci_aed_v2(mdee,
@@ -879,7 +956,7 @@ static void mdee_dumper_v2_dump_ee_info(struct ccci_fsm_ee *mdee,
 			| CCCI_AED_DUMP_EX_MEM,
 			ex_info, DB_OPT_DEFAULT);
 		} else if (md_state == BOOT_WAITING_FOR_HS2) {
-			snprintf(ex_info, EE_BUF_LEN,
+			ret = snprintf(ex_info, EE_BUF_LEN,
 				"\n[Others] MD_BOOT_UP_FAIL(HS%d)\n", 2);
 			/* Handshake 2 fail */
 			CCCI_MEM_LOG_TAG(md_id, FSM, "Dump MD EX log\n");
@@ -897,6 +974,10 @@ static void mdee_dumper_v2_dump_ee_info(struct ccci_fsm_ee *mdee,
 			| CCCI_AED_DUMP_EX_MEM,
 			ex_info, DB_OPT_FTRACE);
 		}
+		if (ret < 0 || ret >= EE_BUF_LEN)
+			CCCI_ERROR_LOG(md_id, FSM,
+				"%s-%d:snprintf fail,ret=%d,md_state=%d\n",
+				__func__, __LINE__, ret, md_state);
 	} else if (level == MDEE_DUMP_LEVEL_STAGE1) {
 		if (md_dbg_dump_flag & (1 << MD_DBG_DUMP_SMEM)) {
 			CCCI_MEM_LOG_TAG(md_id, FSM,

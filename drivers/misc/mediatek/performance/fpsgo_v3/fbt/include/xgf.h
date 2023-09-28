@@ -1,17 +1,6 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #ifndef _XGF_H_
@@ -26,6 +15,10 @@
 #define EMA_DIVIDEND 7
 #define EMA_REST_DIVIDEND (EMA_DIVISOR - EMA_DIVIDEND)
 #define SP_ALLOW_NAME "UnityMain"
+#define SP_ALLOW_NAME2 "Thread-"
+#define XGF_DEP_FRAMES_MIN 2
+#define XGF_DEP_FRAMES_MAX 20
+#define XGF_DO_SP_SUB 0
 
 enum XGF_ERROR {
 	XGF_NOTIFY_OK,
@@ -67,6 +60,7 @@ struct xgf_render {
 	struct hlist_node hlist;
 	pid_t parent;
 	pid_t render;
+	unsigned long long bufID;
 
 	struct hlist_head sector_head;
 	int sector_nr;
@@ -91,6 +85,7 @@ struct xgf_render {
 	unsigned long long ema_runtime;
 
 	int spid;
+	int dep_frames;
 };
 
 struct xgf_dep {
@@ -98,6 +93,7 @@ struct xgf_dep {
 
 	pid_t tid;
 	int render_dep;
+	int frame_idx;
 };
 
 struct xgf_runtime_sect {
@@ -175,6 +171,8 @@ int xgf_stat_xchg(int enable);
 void *xgf_alloc(int size);
 void xgf_free(void *block);
 void *xgf_atomic_val_assign(int select);
+int *xgf_extra_sub_assign(void);
+int *xgf_spid_sub_assign(void);
 int xgf_atomic_read(atomic_t *val);
 int xgf_atomic_inc_return(atomic_t *val);
 void xgf_atomic_set(atomic_t *val, int i);
@@ -186,6 +184,7 @@ long xgf_get_task_state(struct task_struct *t);
 unsigned long xgf_lookup_name(const char *name);
 void notify_xgf_ko_ready(void);
 unsigned long long xgf_get_time(void);
+int xgf_dep_frames_mod(struct xgf_render *render, int pos);
 struct xgf_dep *xgf_get_dep(pid_t tid, struct xgf_render *render,
 	int pos, int force);
 void xgf_clean_deps_list(struct xgf_render *render, int pos);
@@ -195,7 +194,7 @@ void fpsgo_ctrl2xgf_switch_xgf(int val);
 void fpsgo_ctrl2xgf_nn_job_begin(unsigned int tid, unsigned long long mid);
 int fpsgo_ctrl2xgf_nn_job_end(unsigned int tid, unsigned long long mid);
 
-int fpsgo_comp2xgf_qudeq_notify(int rpid, int cmd,
+int fpsgo_comp2xgf_qudeq_notify(int rpid, unsigned long long bufID, int cmd,
 	unsigned long long *run_time, unsigned long long *mid,
 	unsigned long long ts);
 void fpsgo_fstb2xgf_do_recycle(int fstb_active);

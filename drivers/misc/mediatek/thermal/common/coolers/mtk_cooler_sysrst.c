@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2017 MediaTek Inc.
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * Copyright (c) 2019 MediaTek Inc.
  */
 
 #include <linux/version.h>
@@ -75,7 +67,7 @@ struct thermal_cooling_device *cdev, unsigned long state)
 	cl_dev_sysrst_state = state;
 
 	if (cl_dev_sysrst_state == 1) {
-		tscpu_printk("sysrst_cpu_set_cur_state = 1\n");
+		tscpu_printk("%s = 1\n", __func__);
 		tscpu_printk("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 		tscpu_printk("*****************************************\n");
 		tscpu_printk("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
@@ -113,7 +105,7 @@ struct thermal_cooling_device *cdev, unsigned long state)
 	cl_dev_sysrst_state_buck = state;
 
 	if (cl_dev_sysrst_state_buck == 1) {
-		tscpu_printk("sysrst_buck_set_cur_state = 1\n");
+		tscpu_printk("%s = 1\n", __func__);
 		tscpu_printk("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 		tscpu_printk("*****************************************\n");
 		tscpu_printk("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
@@ -231,7 +223,7 @@ static struct thermal_cooling_device_ops mtktsbif_cooling_sysrst_ops = {
 
 static int __init mtk_cooler_sysrst_init(void)
 {
-	tscpu_dprintk("mtk_cooler_sysrst_init: Start\n");
+	tscpu_dprintk("%s: Start\n", __func__);
 	cl_dev_sysrst = mtk_thermal_cooling_device_register(
 						"mtktscpu-sysrst", NULL,
 						&mtktscpu_cooling_sysrst_ops);
@@ -250,13 +242,13 @@ static int __init mtk_cooler_sysrst_init(void)
 						&mtktsbif_cooling_sysrst_ops);
 #endif
 
-	tscpu_dprintk("mtk_cooler_sysrst_init: End\n");
+	tscpu_dprintk("%s: End\n", __func__);
 	return 0;
 }
 
 static void __exit mtk_cooler_sysrst_exit(void)
 {
-	tscpu_dprintk("mtk_cooler_sysrst_exit\n");
+	tscpu_dprintk("%s\n", __func__);
 	if (cl_dev_sysrst) {
 		mtk_thermal_cooling_device_unregister(cl_dev_sysrst);
 		cl_dev_sysrst = NULL;

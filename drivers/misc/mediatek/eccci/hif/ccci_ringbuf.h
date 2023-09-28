@@ -1,19 +1,11 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2016 MediaTek Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
 #ifndef __CCCI_RINGBUF_H__
 #define __CCCI_RINGBUF_H__
-typedef enum {
+enum ccci_ringbuf_error {
 	CCCI_RINGBUF_OK = 0,
 	CCCI_RINGBUF_PARAM_ERR,
 	CCCI_RINGBUF_NOT_ENOUGH,
@@ -21,7 +13,7 @@ typedef enum {
 	CCCI_RINGBUF_BAD_FOOTER,
 	CCCI_RINGBUF_NOT_COMPLETE,
 	CCCI_RINGBUF_EMPTY,
-} ccci_ringbuf_error;
+};
 
 struct ccci_ringbuf {
 	struct {
