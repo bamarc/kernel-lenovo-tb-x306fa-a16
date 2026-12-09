@@ -1,0 +1,2 @@
+# Append to /vendor/build.prop to eliminate screen-off DBMDX DSP screech
+persist.vendor.dspg.low_power_mode=1
